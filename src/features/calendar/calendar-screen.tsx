@@ -1,10 +1,168 @@
+import { Stack } from 'expo-router'
+import { useRef, useState } from 'react'
+import { Pressable, RefreshControl, SectionList, StyleSheet, View } from 'react-native'
+
+import type { CalendarEntry, MediaType } from '@/api/calendar'
+import { addDays, dayLabel, entryDetail, entryHref, entryStatus, groupByDay, windowDays, type Kind } from '@/features/calendar/agenda'
+import { useAgenda, useToday } from '@/features/calendar/queries'
+import { useSession } from '@/session/session'
+import { colors, space } from '@/theme/tokens'
+import { Button } from '@/ui/button'
 import { EmptyState } from '@/ui/empty-state'
+import { formatDate } from '@/ui/format'
+import { List, ListRow } from '@/ui/list'
+import { Poster } from '@/ui/poster'
+import { QueryView } from '@/ui/query-view'
 import { Screen } from '@/ui/screen'
+import { Segmented } from '@/ui/segmented'
+import { StatusLabel } from '@/ui/status'
+import { Text } from '@/ui/text'
+
+const kinds: { value: Kind; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'movie', label: 'Movies' },
+  { value: 'tv', label: 'TV' },
+  { value: 'music', label: 'Music' },
+]
+
+const hues: Record<MediaType, string> = { movie: colors.hueMovies, tv: colors.hueTv, music: colors.hueMusic }
 
 export function CalendarScreen() {
+  const allowed = useSession().can('library.read')
+  const today = useToday()
+  const query = useAgenda(today, allowed)
+  const [kind, setKind] = useState<Kind>('all')
+  const [refreshing, setRefreshing] = useState(false)
+  const list = useRef<SectionList<CalendarEntry[], { day: string }>>(null)
+  const retry = useRef(false)
+
+  if (!allowed) {
+    return (
+      <Screen>
+        <EmptyState title="You don’t have access to the calendar" note="Ask an administrator to let your role see the library." />
+      </Screen>
+    )
+  }
+
+  const data = query.data
+  const range = data && { from: data.pageParams[0] as string, to: addDays(data.pageParams.at(-1) as string, windowDays - 1) }
+  const days = range ? groupByDay(data.pages.flatMap((page) => page.entries), kind, today, range) : []
+  const sections = days.map((group) => ({ key: group.day, day: group.day, data: [group.entries] }))
+  const available = new Set(data?.pages[0].sources.filter((source) => source.available).map((source) => source.mediaType))
+  const options = kinds.filter((option) => option.value === 'all' || available.has(option.value))
+
+  const jumpToToday = (again = true) => {
+    retry.current = again
+    const index = days.findIndex((group) => group.day >= today)
+    if (index !== -1) list.current?.scrollToLocation({ sectionIndex: index, itemIndex: 0, viewOffset: 0 })
+  }
+  const refresh = async () => {
+    setRefreshing(true)
+    await query.refetch().catch(() => undefined)
+    setRefreshing(false)
+  }
+
   return (
-    <Screen>
-      <EmptyState title="Calendar is not built yet" note="Upcoming movies, episodes, and albums." />
-    </Screen>
+    <>
+      <Stack.Screen
+        options={{
+          headerRight: () => (
+            <Pressable onPress={() => jumpToToday()} hitSlop={space.sm} accessibilityRole="button" accessibilityLabel="Jump to today">
+              <Text style={styles.today}>Today</Text>
+            </Pressable>
+          ),
+        }}
+      />
+      <SectionList
+        ref={list}
+        style={styles.screen}
+        contentContainerStyle={styles.content}
+        contentInsetAdjustmentBehavior="automatic"
+        sections={sections}
+        stickySectionHeadersEnabled
+        keyExtractor={(_, index) => String(index)}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} />}
+        onEndReached={() => range && !query.isFetching && query.fetchNextPage()}
+        // An entry far from the rendered rows cannot be measured; land near it, then try once more.
+        onScrollToIndexFailed={({ index, averageItemLength }) => {
+          list.current?.getScrollResponder()?.scrollTo({ y: index * averageItemLength, animated: false })
+          if (retry.current) setTimeout(() => jumpToToday(false), 100)
+        }}
+        renderSectionHeader={({ section }) => (
+          <View style={styles.dayHeader}>
+            <Text variant="section" accessibilityRole="header" numberOfLines={1}>
+              {dayLabel(section.day, today)}
+            </Text>
+          </View>
+        )}
+        renderItem={({ item }) =>
+          item.length > 0 ? (
+            <List>
+              {item.map((entry) => (
+                <EntryRow key={entry.id} entry={entry} today={today} />
+              ))}
+            </List>
+          ) : (
+            <Text tone="mutedForeground">Nothing today</Text>
+          )
+        }
+        ListHeaderComponent={
+          <View style={styles.block}>
+            {options.length > 2 && <Segmented options={options} value={kind} onChange={setKind} />}
+            {/* Keeps a failed refresh visible above rows that are still shown; the empty and loading cases are below. */}
+            {sections.length > 0 && <QueryView query={query}>{() => null}</QueryView>}
+            {range && <Button label="Show earlier" variant="outline" busy={query.isFetchingPreviousPage} onPress={() => query.fetchPreviousPage()} />}
+          </View>
+        }
+        ListEmptyComponent={
+          <QueryView query={query} empty={{ when: () => true, title: 'Nothing in this window', note: range && `${formatDate(range.from)} – ${formatDate(range.to)}` }}>
+            {() => null}
+          </QueryView>
+        }
+        ListFooterComponent={
+          range && (
+            <View style={styles.block}>
+              <Button label="Show later" variant="outline" busy={query.isFetchingNextPage} onPress={() => query.fetchNextPage()} />
+              <Text variant="label" tone="faintForeground">
+                Showing {formatDate(range.from)} to {formatDate(range.to)}
+              </Text>
+            </View>
+          )
+        }
+      />
+    </>
   )
 }
+
+function EntryRow({ entry, today }: { entry: CalendarEntry; today: string }) {
+  const status = entryStatus(entry, today)
+  return (
+    <ListRow
+      title={entry.title}
+      href={entryHref(entry)}
+      leading={<Poster src={entry.poster} title={entry.title} kind={entry.mediaType} width={36} />}
+      subtitle={
+        <>
+          <View style={styles.detail}>
+            <View style={[styles.dot, { backgroundColor: hues[entry.mediaType] }]} />
+            <Text variant="label" tone="mutedForeground" numberOfLines={1} style={styles.detailText}>
+              {entryDetail(entry)}
+            </Text>
+          </View>
+          {status && <StatusLabel status={status} />}
+        </>
+      }
+    />
+  )
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  content: { paddingHorizontal: space.lg, paddingBottom: space.xl },
+  block: { gap: space.md, paddingVertical: space.md },
+  today: { color: colors.foreground, fontWeight: '600' },
+  dayHeader: { backgroundColor: colors.background, paddingTop: space.md, paddingBottom: space.sm },
+  detail: { flexDirection: 'row', alignItems: 'center', gap: space.xs + 2, minWidth: 0 },
+  dot: { width: 6, height: 6, borderRadius: 3 },
+  detailText: { flexShrink: 1, fontVariant: ['tabular-nums'] },
+})
