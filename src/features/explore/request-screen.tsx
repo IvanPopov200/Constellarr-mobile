@@ -8,7 +8,19 @@ import { getMovie } from '@/api/movies'
 import { approveRequest, commentOnRequest, declineRequest, getRequest, type ApproveInput, type MediaRequest } from '@/api/requests'
 import { getSeries } from '@/api/tv'
 import { AddChoices, chosenPlaces, useAddOptions } from '@/features/explore/add-choices'
-import { approvalChoice, approvePayload, decisionLabel, decisions, describeApproval, requesterName, requestLibraryHref, requestState, type LibraryEntry } from '@/features/explore/state'
+import {
+  approvalChoice,
+  approvePayload,
+  decisionLabel,
+  decisions,
+  describeApproval,
+  editedFields,
+  requesterName,
+  requestLibraryHref,
+  requestState,
+  type ChoiceField,
+  type LibraryEntry,
+} from '@/features/explore/state'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
@@ -28,14 +40,21 @@ import { TextField } from '@/ui/text-field'
 type TitleRequest = MediaRequest & { mediaType: TitleType }
 
 // The library entry an approval would change, so its confirmation says what the server will really do; unreadable
-// without library.read, unknown when Explore cannot say whether the title is in the library, loading until it is known.
+// when the title is in the library but this account cannot read it, unknown when Explore cannot say whether it is there,
+// loading until it is known. Explore's title lookup needs library.read too, so without it only the request can tell.
 function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: LibraryEntry | null | 'unreadable' } {
   const client = useApi()
-  const title = useQuery({ queryKey: ['explore', 'title', request.mediaType, request.providerId], queryFn: ({ signal }) => getTitle(client, request.mediaType, { imdb: request.providerId }, signal) })
+  const readable = useSession().can('library.read')
+  const title = useQuery({
+    queryKey: ['explore', 'title', request.mediaType, request.providerId],
+    queryFn: ({ signal }) => getTitle(client, request.mediaType, { imdb: request.providerId }, signal),
+    enabled: readable,
+  })
   const id = title.data?.card.libraryId
   const movie = useQuery({ queryKey: ['movies', 'detail', id], queryFn: ({ signal }) => getMovie(client, id!, signal), enabled: !!id && request.mediaType === 'movie' })
   const series = useQuery({ queryKey: ['tv', 'detail', id], queryFn: ({ signal }) => getSeries(client, id!, signal), enabled: !!id && request.mediaType === 'tv' })
   const item = request.mediaType === 'movie' ? movie : series
+  if (!readable) return { loading: false, entry: request.libraryId ? 'unreadable' : undefined }
   if (title.isPending || (id && item.isPending)) return { loading: true }
   if (!title.data) return { loading: false }
   if (!id) return { loading: false, entry: null }
@@ -49,15 +68,20 @@ function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: Lib
 function TitleApproval({ request, busy, disabled, onApprove }: { request: TitleRequest; busy: boolean; disabled: boolean; onApprove: (message: string, input: ApproveInput) => void }) {
   const options = useAddOptions(request.mediaType)
   const [choice, setChoice] = useState(() => approvalChoice(request.mediaType, request.delivery.approval))
+  const [edited, setEdited] = useState<ChoiceField[]>([])
   const library = useLibraryEntry(request)
+  const change = (next: typeof choice) => {
+    setEdited([...new Set([...edited, ...editedFields(choice, next)])])
+    setChoice(next)
+  }
   return (
     <>
-      <AddChoices choice={choice} onChange={setChoice} options={options} />
+      <AddChoices choice={choice} onChange={change} options={options} />
       <Button
         label="Approve"
         busy={busy || library.loading}
         disabled={disabled || library.loading}
-        onPress={() => onApprove(describeApproval(request.title, choice, library.entry, chosenPlaces(choice, options, !library.entry)), approvePayload(choice, request.delivery.approval))}
+        onPress={() => onApprove(describeApproval(request.title, choice, library.entry, chosenPlaces(choice, options, !library.entry)), approvePayload(choice, request.delivery.approval && edited))}
       />
     </>
   )

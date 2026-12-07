@@ -10,6 +10,8 @@ export const reportDeadline = 10_000
 const seekSlack = 2
 // For this long after a seek the clock is believed only near the seek or where it landed, since samples from before it are still arriving.
 const seekPatience = 5_000
+// A stop within this many seconds of the runtime is the end of the film; credits often run that long.
+const endSlack = 30
 
 let reports: Promise<unknown> = Promise.resolve()
 
@@ -99,10 +101,15 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
       requested = { position: seconds, at: seekAt }
       jump = undefined
     },
-    // The film reached its end, which the engine's clock may not show.
-    ended(seconds: number) {
-      clock = { position: seconds, at: Date.now() }
+    // Where the engine last confirmed it was, which a quality switch or retry resumes from.
+    position: () => clock.position,
+    // The engine stopped by itself. Only a confirmed clock near the runtime makes that the end, which the clock may not quite show;
+    // a stream that drops mid-film, or ends before a seek is confirmed, returns false and must not mark the title watched.
+    ended(duration: number) {
+      if (duration > 0 && clock.position < duration - endSlack) return false
+      clock = { position: Math.max(clock.position, duration), at: Date.now() }
       requested = undefined
+      return true
     },
     // After an error only the stop is sent, and it says playback failed, so Jellyfin neither moves the resume point nor marks the title watched.
     failed() {

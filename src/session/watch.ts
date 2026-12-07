@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query'
+import type { QueryClient, QueryFilters } from '@tanstack/react-query'
 
 import { ApiError, type ApiClient } from '@/api/client'
 import { streamEvents, type ServerEvent } from '@/api/events'
@@ -27,13 +27,14 @@ export function watchEvents({ client, queries, opened, onEvent, onConnected, rec
   let retry: ReturnType<typeof setTimeout> | undefined
   let attempt = 0
 
-  const refreshAll = () => queries.invalidateQueries({ predicate: (query) => followed.has(query.queryKey[0]) })
+  const refresh = (filters: QueryFilters) => void refreshQueries(queries, filters, controller.signal)
+  const refreshAll = () => refresh({ predicate: (query) => followed.has(query.queryKey[0]) })
   // A burst of changes, such as a whole season importing, becomes one refetch per root.
   const markStale = (roots: QueryRoot[]) => {
     roots.forEach((root) => pending.add(root))
     flush ??= setTimeout(() => {
       flush = undefined
-      pending.forEach((root) => queries.invalidateQueries({ queryKey: [root] }))
+      pending.forEach((root) => refresh({ queryKey: [root] }))
       pending.clear()
     }, 250)
   }
@@ -69,6 +70,13 @@ export function watchEvents({ client, queries, opened, onEvent, onConnected, rec
     clearTimeout(flush)
     onConnected(false)
   }
+}
+
+// Refreshes what matches without cancelling a fetch under way, such as a calendar window loading: it finishes first, and
+// is then fetched again, since it may have read before the change. Only a deliberate reset cancels paging.
+export async function refreshQueries(queries: QueryClient, filters: QueryFilters, signal?: AbortSignal) {
+  await Promise.all(queries.getQueryCache().findAll(filters).map((query) => query.promise?.catch(() => undefined)))
+  if (!signal?.aborted) await queries.invalidateQueries(filters, { cancelRefetch: false })
 }
 
 // A query refused with 401 may mean the token was revoked, or only that Jellyfin refused; one refused with 403 may mean the

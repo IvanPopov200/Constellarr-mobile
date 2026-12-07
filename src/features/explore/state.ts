@@ -81,14 +81,26 @@ export function titleAction(card: Pick<ExploreCard, 'libraryId' | 'requestId'>, 
   return can('requests.write') ? 'request' : null
 }
 
-// Approval reuses the title page's choices. A retry leaves out monitoring the approver did not change, so the server
-// keeps exactly what it saved.
-export function approvePayload(choice: AddChoice, saved?: ApprovalState): ApproveInput {
-  const common = { profileId: choice.profileId || undefined, rootId: choice.rootId || undefined }
-  if (choice.mediaType === 'movie') return { ...common, monitored: choice.monitored }
-  const kept = saved && approvalChoice('tv', saved)
-  if (kept?.mediaType === 'tv' && kept.monitor === choice.monitor) return common
-  return { ...common, monitored: choice.monitor !== 'none', monitorMode: choice.monitor }
+export type ChoiceField = 'monitor' | 'profileId' | 'rootId'
+
+// The choices one edit changed, so a retry can send only what the approver touched.
+export function editedFields(before: AddChoice, after: AddChoice): ChoiceField[] {
+  const monitor = (choice: AddChoice) => (choice.mediaType === 'movie' ? choice.monitored : choice.monitor)
+  return [monitor(before) !== monitor(after) && 'monitor', before.profileId !== after.profileId && 'profileId', before.rootId !== after.rootId && 'rootId'].filter(
+    (field): field is ChoiceField => !!field,
+  )
+}
+
+// Approval reuses the title page's choices. A retry (edited given) sends only the fields the approver changed, so the
+// server keeps what it saved for the rest, even what another approver saved after this form opened.
+export function approvePayload(choice: AddChoice, edited?: readonly ChoiceField[]): ApproveInput {
+  const sends = (field: ChoiceField) => !edited || edited.includes(field)
+  const input: ApproveInput = {
+    profileId: (sends('profileId') && choice.profileId) || undefined,
+    rootId: (sends('rootId') && choice.rootId) || undefined,
+  }
+  if (!sends('monitor')) return input
+  return choice.mediaType === 'movie' ? { ...input, monitored: choice.monitored } : { ...input, monitored: choice.monitor !== 'none', monitorMode: choice.monitor }
 }
 
 export const defaultChoice = (type: TitleType): AddChoice =>
@@ -129,7 +141,7 @@ export function describeAdd(title: string, choice: AddChoice, where: Places = {}
 }
 
 // A library entry as approval sees it; null when the title is not in the library, 'unreadable' when it is but this
-// account cannot read it (no library.read), undefined when even that is unknown.
+// account cannot read it (no library.read), undefined when even that is unknown, as it is to an account without library.read.
 export type LibraryEntry = { monitored: boolean; autoDownload: boolean; complete: boolean }
 
 // What approving does as the server applies it (approval.go): a new title takes the choices; one already in the library
@@ -141,7 +153,8 @@ export function describeApproval(title: string, choice: AddChoice, entry: Librar
   const tv = choice.mediaType === 'tv'
   const change = tv && monitors ? `It will be monitored for ${episodes[choice.monitor]}.` : monitors ? 'It will be monitored.' : 'It keeps its current monitoring.'
   const unknown = `${change} It keeps its own download setting: if that downloads automatically, Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}.`
-  if (entry === undefined) return `${added} If it is already in the library instead, its settings are kept. ${unknown}`
+  // Unknown leads with what may download, so None never opens with a promise that nothing is.
+  if (entry === undefined) return `If ${title} is already in the library, its settings are kept. ${unknown} If not, ${added}`
   const place = placeText(where)
   const intro = `${title} is already in the library${place ? `; it will use ${place}` : ''}.`
   if (entry === 'unreadable') return `${intro} Its library settings are not visible to you, so they are kept. ${unknown}`

@@ -54,10 +54,10 @@ export function PlayButton({ target, title }: { target: Parameters<typeof player
   const supported = usePlaybackSupported()
   return (
     <View style={styles.play}>
-      <Button label="Play" accessibilityLabel={`Play ${title}`} busy={supported === undefined} disabled={!supported} onPress={() => router.push(playerHref(target))} />
-      {supported === false && (
+      <Button label="Play" accessibilityLabel={`Play ${title}`} busy={supported === undefined} disabled={supported !== 'supported'} onPress={() => router.push(playerHref(target))} />
+      {supported && supported !== 'supported' && (
         <Text variant="label" tone="mutedForeground">
-          This Constellarr server can’t stream to the app yet.
+          {supported === 'forbidden' ? 'This server streams only to a phone signed in with a password or pairing code, not with an API token.' : 'This Constellarr server can’t stream to the app yet.'}
         </Text>
       )}
     </View>
@@ -67,7 +67,7 @@ export function PlayButton({ target, title }: { target: Parameters<typeof player
 // A small play control for a row, beside its own link; left out where the server cannot stream.
 export function PlayIcon({ target, title }: { target: Parameters<typeof playerHref>[0]; title: string }) {
   const router = useRouter()
-  if (!usePlaybackSupported()) return null
+  if (usePlaybackSupported() !== 'supported') return null
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Play ${title}`} hitSlop={10} onPress={() => router.push(playerHref(target))} style={({ pressed }) => pressed && styles.pressed}>
       <Icon ios="play.circle.fill" android="play_circle" size={26} />

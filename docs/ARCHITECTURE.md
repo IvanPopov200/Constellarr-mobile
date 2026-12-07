@@ -47,7 +47,9 @@ element does not type-check. Calendar, Explore, and Home keys start with
 `GET /api/v1/events` stream open while the app is signed in and in front. Each
 change event marks the roots in `staleAfter` stale, so whatever is on screen
 refetches; `resync` and every reconnection refetch every root in `staleAfter`,
-never `playback`, whose refetch would open a new play session. To add a root
+never `playback`, whose refetch would open a new play session. A query already loading, such as a
+calendar window, finishes and is then refetched, never cancelled (`refreshQueries` in `src/session/watch.ts`, which
+pull to refresh uses too); only a deliberate reset, like Calendar's Today, cancels paging. To add a root
 that should follow events, add it to `staleAfter`. A stream that answers
 anything but `text/event-stream`, or sends nothing for 50 s (the server comments
 every 20 s), is dropped and retried, so polling takes over.

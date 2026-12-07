@@ -15,7 +15,7 @@ import { ErrorState, QueryView } from '@/ui/query-view'
 import { SkeletonRows } from '@/ui/skeleton'
 import { StatusLabel, statuses } from '@/ui/status'
 
-import { fileName, subtitleLabel } from './library-model'
+import { subtitleLabel, subtitleReplacement } from './library-model'
 import { useSubtitleJob, useSubtitles } from './queries'
 import { Section } from './title-parts'
 
@@ -30,22 +30,21 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
   const [jobId, setJobId] = useState<string>()
   const job = useSubtitleJob(jobId).data
   const done = job?.status === 'done'
-  // One download at a time, so a second cannot hide how the first ended or race it for the same file name.
-  const downloading = Boolean(jobId) && !(job && finished(job))
+  // One download at a time, so a second cannot hide how the first ended or race it for the same file name: a choice locks
+  // the others from the tap, through the request, until its job has finished.
+  const [choosing, setChoosing] = useState(false)
+  const downloading = choosing || (Boolean(jobId) && !(job && finished(job)))
   useEffect(() => {
     if (done) void queries.invalidateQueries({ queryKey: ['subtitles', 'detail', kind, id] })
   }, [done, queries, kind, id])
   if (!can('subtitles.read')) return null
 
-  const choose = (result: SubtitleResult) => {
-    const existing = detail.data?.sidecars.find((sidecar) => sidecar.language.toLowerCase() === result.language.toLowerCase() && sidecar.forced === result.forced && sidecar.hi === result.hi)
-    // The list may be missing or out of date, so a replacement is always disclosed.
-    const replaces = existing
-      ? ` ${fileName(existing.path)} is already there; a new file with the same name replaces it, and the old one moves to the .recycle folder inside the library folder.`
-      : ' If a file for this language is already there, the new one replaces it, and the old one moves to the .recycle folder inside the library folder.'
-    return confirm({
+  const choose = async (result: SubtitleResult) => {
+    if (downloading) return
+    setChoosing(true)
+    await confirm({
       title: 'Download these subtitles?',
-      message: `${subtitleLabel(result)} subtitles from ${result.providerName} (${result.release || result.fileName}) will be saved next to the video file.${replaces}`,
+      message: `${subtitleLabel(result)} subtitles from ${result.providerName} (${result.release || result.fileName}) will be saved next to the video file. ${subtitleReplacement(detail.data?.sidecars, result)}`,
       confirmLabel: 'Download',
       destructive: false,
       action: async () => {
@@ -53,6 +52,8 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
         search.reset()
       },
     })
+    // A started job holds the lock from here until it finishes.
+    setChoosing(false)
   }
 
   return (
@@ -103,7 +104,8 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
                   wrap
                   title={`${subtitleLabel(result)} · ${result.providerName}`}
                   subtitle={[result.release || result.fileName, `${result.downloads.toLocaleString()} downloads`].filter(Boolean).join(' · ')}
-                  onPress={() => choose(result)}
+                  disabled={downloading}
+                  onPress={() => void choose(result)}
                 />
               ))}
             </List>

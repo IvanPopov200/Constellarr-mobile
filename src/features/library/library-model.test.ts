@@ -1,5 +1,5 @@
 import type { MediaFile, Movie, Release } from '@/api/movies'
-import type { Stream } from '@/api/subtitles'
+import type { Sidecar, Stream } from '@/api/subtitles'
 import type { Episode, Series } from '@/api/tv'
 import { statuses } from '@/ui/status'
 
@@ -16,6 +16,7 @@ import {
   movieMonitorWarning,
   movieState,
   movieStatus,
+  refreshWarning,
   releaseDay,
   releaseFacts,
   removalMessage,
@@ -25,6 +26,7 @@ import {
   seriesState,
   streamSummary,
   subtitleLabel,
+  subtitleReplacement,
   upcomingDay,
   withTransfer,
 } from './library-model'
@@ -236,6 +238,16 @@ describe('confirmations', () => {
     expect(episodesMonitorWarning('Show Season 2', true, false)).toBeNull()
   })
 
+  it('asks before a refresh that can search, including today’s episode of a series monitoring only future ones', () => {
+    const monitoring = (monitorMode: string, extra: object = {}) => ({ monitored: true, autoDownload: true, monitorMode, ...extra })
+    expect(refreshWarning(monitoring('all'))).toMatch(/^Episodes listed since the last refresh that have already aired will be monitored and searched for\. .*queue a download/)
+    expect(refreshWarning(monitoring('future'))).toMatch(/^Episodes listed since the last refresh that air today will be monitored/)
+    expect(refreshWarning(monitoring('none'))).toBeNull()
+    expect(refreshWarning(monitoring('existing'))).toBeNull()
+    expect(refreshWarning(monitoring('all', { monitored: false }))).toBeNull()
+    expect(refreshWarning(monitoring('all', { autoDownload: false }))).toBeNull()
+  })
+
   it('warns when indexers failed, so partial results are not taken for all there is', () => {
     expect(indexerWarning([])).toBeNull()
     expect(indexerWarning([{ indexer: 'NZBGeek', error: 'timed out' }])).toBe('Not every indexer answered, so results may be missing. NZBGeek: timed out.')
@@ -255,6 +267,22 @@ describe('confirmations', () => {
     expect(canGrab(release(false))).toBe(true)
     expect(canGrab(release(false, { overridable: false }))).toBe(false)
     expect(canGrab(release(true, { overridable: false }))).toBe(true)
+  })
+})
+
+describe('subtitle downloads', () => {
+  const sidecar = (extra: Partial<Sidecar>): Sidecar => ({ path: 'Heat/Heat.en.srt', language: 'en', format: 'srt', forced: false, hi: false, source: 'manual', size: 1, updatedAt: '', ...extra })
+  const result = { providerId: 'os', providerName: 'OpenSubtitles', fileId: '1', language: 'EN', format: 'srt', forced: false, hi: false, downloads: 1, release: '', fileName: '', score: 0 }
+  it('names the file a download replaces only when its whole name matches', () => {
+    expect(subtitleReplacement([sidecar({ format: 'ass', path: 'Heat/Heat.en.ass' }), sidecar({})], result)).toBe(
+      'Heat.en.srt is already there with the same name, so the new file replaces it, and the old one moves to the .recycle folder inside the library folder.',
+    )
+  })
+  it('still discloses a replacement when no listed file has the same name', () => {
+    for (const other of [sidecar({ format: 'ass' }), sidecar({ hi: true }), sidecar({ forced: true }), sidecar({ language: 'de' })]) {
+      expect(subtitleReplacement([other], result)).toMatch(/^If a file with exactly the same name is already there, meaning the same language, forced and hearing-impaired flags, and format, the new one replaces it/)
+    }
+    expect(subtitleReplacement(undefined, result)).toMatch(/^If a file with exactly the same name/)
   })
 })
 

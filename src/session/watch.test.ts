@@ -1,4 +1,4 @@
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 
 import { ApiError, createClient } from '@/api/client'
 import { recheckOnRefusal, watchEvents } from '@/session/watch'
@@ -27,7 +27,7 @@ const watch = (fetcher: jest.Mock, opened = { current: false }, connected = jest
   const onEvent = jest.fn()
   const stop = watchEvents({ client, queries, opened, onEvent, onConnected: connected, recheck, fetcher: fetcher as never })
   const invalidated = (key: readonly unknown[]) => queries.getQueryState(key as never)?.isInvalidated
-  return { stop, connected, recheck, onEvent, invalidated }
+  return { stop, connected, recheck, onEvent, invalidated, queries }
 }
 // The server's first frame, which proves the body is flowing and not held by a proxy.
 const hello = ': connected\n\n'
@@ -97,6 +97,30 @@ it('keeps polling while a proxy forwards the headers but holds the body', async 
   send(hello)
   await jest.advanceTimersByTimeAsync(0)
   expect(connected).toHaveBeenLastCalledWith(true)
+  stop()
+})
+
+it('lets a load under way, such as a calendar window, finish and then refetches it, rather than cancelling it', async () => {
+  const { fetcher, send } = server()
+  const { stop, queries } = watch(fetcher)
+  const answers: (() => void)[] = []
+  const signals: AbortSignal[] = []
+  const observer = new QueryObserver(queries, {
+    queryKey: ['calendar', 'agenda', '2026-12-07'],
+    queryFn: ({ signal }) => (signals.push(signal), new Promise((resolve) => answers.push(() => resolve([])))),
+  })
+  const unsubscribe = observer.subscribe(() => undefined)
+  await jest.advanceTimersByTimeAsync(0)
+  send(hello)
+  send('event: movies\ndata: {}\n\n')
+  await jest.advanceTimersByTimeAsync(300)
+  expect(signals).toHaveLength(1)
+  expect(signals[0].aborted).toBe(false)
+  answers[0]()
+  await jest.advanceTimersByTimeAsync(0)
+  expect(signals).toHaveLength(2)
+  answers[1]()
+  unsubscribe()
   stop()
 })
 

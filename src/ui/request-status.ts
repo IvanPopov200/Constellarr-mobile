@@ -39,6 +39,9 @@ export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' |
       return statuses.unmonitored
     case 'removed':
       return { label: 'Removed', tone: 'faint', detail: message || undefined }
+    // The server could not read the library, so an earlier Available no longer holds.
+    case 'unknown':
+      return { label: 'Unknown', tone: 'faint', detail: message || undefined }
     default:
       return request.status === 'available' ? { label: 'Available', tone: 'success' } : { label: 'Approved', tone: 'info' }
   }

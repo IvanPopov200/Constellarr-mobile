@@ -7,6 +7,7 @@ import type { CalendarEntry, MediaType } from '@/api/calendar'
 import { coverageNote, dayLabel, entryDetail, entryHref, entryStatus, groupByDay, type Kind } from '@/features/calendar/agenda'
 import { loadedRange, loadWindow, refused, todayLoaded, useAgenda, useToday } from '@/features/calendar/queries'
 import { useSession } from '@/session/session'
+import { refreshQueries } from '@/session/watch'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { EmptyState } from '@/ui/empty-state'
@@ -60,9 +61,10 @@ export function CalendarScreen() {
     const index = days.findIndex((group) => group.day >= today)
     if (index !== -1) list.current?.scrollToLocation({ sectionIndex: index, itemIndex: 0, viewOffset: 0 })
   }
+  // Waits for a window still loading instead of cancelling it; only the Today reset cancels paging.
   const refresh = async () => {
     setRefreshing(true)
-    await query.refetch().catch(() => undefined)
+    await refreshQueries(queries, { queryKey: ['calendar', 'agenda', today], exact: true })
     setRefreshing(false)
   }
 
