@@ -17,7 +17,8 @@ type Session = {
   user: AuthUser | null
   unreachable: boolean
   can: (permission: Permission) => boolean
-  // Resolves once the server has accepted the token; rejects with the ApiError otherwise. An aborted signal saves nothing.
+  // Resolves once the server has accepted the token; rejects with the ApiError otherwise. An aborted signal, even one
+  // that arrives while the keystore is saving, leaves the phone signed out.
   connect: (connection: Saved, signal?: AbortSignal) => Promise<void>
   // Signs out at once; resolves when the server has had its chance to revoke a token this app minted.
   signOut: () => Promise<SignOut>
@@ -71,7 +72,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       can: (permission) => state.user?.permissions.includes(permission) ?? false,
       connect: async (next, signal) => {
         const user = await me(createClient(next), signal)
-        if (!signal?.aborted) await credentials.replace(next, user)
+        await credentials.replace(next, user, signal)
       },
       signOut: async () => (state.connection && state.client ? signOut(state.connection, state.client, credentials.forget) : { token: 'revoked', forgotten: true }),
       recheck: credentials.check,

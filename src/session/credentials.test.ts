@@ -155,6 +155,21 @@ it('never lets a sign-out that finishes late erase a newer sign-in', async () =>
   expect(current()?.connection).toBe(next)
 })
 
+it('leaves the phone signed out when a sign-in is cancelled while the keystore saves it', async () => {
+  const saving = deferred<undefined>()
+  const save = jest.fn((connection: Saved | null) => (connection ? saving.promise : Promise.resolve(undefined)))
+  const { credentials, current } = setUp(save)
+  await credentials.forget(old)
+  const controller = new AbortController()
+  const signIn = credentials.replace(next, account, controller.signal)
+  await flush()
+  controller.abort()
+  saving.resolve(undefined)
+  await signIn
+  expect(save.mock.calls).toEqual([[null], [next], [null]])
+  expect(current()?.connection).toBeNull()
+})
+
 describe('a check that never answers', () => {
   beforeEach(() => jest.useFakeTimers())
   afterEach(() => jest.useRealTimers())

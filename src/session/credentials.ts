@@ -49,9 +49,12 @@ export function createCredentials(save: (connection: Saved | null) => Promise<vo
 
   return {
     load: (connection: Saved | null) => set(connection, null),
-    replace: (connection: Saved, user: AuthUser) =>
+    // A sign-in cancelled while its save was pending puts back what memory holds, so it never comes back on the next launch.
+    replace: (connection: Saved, user: AuthUser, signal?: AbortSignal) =>
       serial(async () => {
+        if (signal?.aborted) return
         await save(connection)
+        if (signal?.aborted) return save(state.connection)
         set(connection, user)
       }),
     forget,
