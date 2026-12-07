@@ -13,7 +13,7 @@ export function describeError(error: unknown): Problem {
     case 'notFound':
       return { title: 'This is no longer here', note: 'It may have been removed from the server.', retry: false }
     case 'unauthorized':
-      return { title: 'This phone was signed out', note: 'Connect again with a new device token from the web app.', retry: false }
+      return { title: 'This phone was signed out', note: 'Sign in again to keep using it.', retry: false }
     case 'rateLimited':
       return { title: 'The server is busy', note: error.message, retry: true }
     default:
