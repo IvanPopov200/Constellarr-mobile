@@ -16,11 +16,14 @@ type Confirmation = {
 export function confirm({ title, message, confirmLabel, destructive = true, action }: Confirmation) {
   return new Promise<boolean>((resolve) => {
     const cancel = { text: 'Cancel', style: 'cancel' as const, onPress: () => resolve(false) }
-    const run = () =>
-      action().then(
-        () => resolve(true),
-        (error: unknown) => Alert.alert(`${confirmLabel} failed`, describeError(error).note, [cancel, { text: 'Try again', onPress: run }], { onDismiss: () => resolve(false) }),
-      )
+    const run = async () => {
+      try {
+        await action()
+        resolve(true)
+      } catch (error) {
+        Alert.alert(`${confirmLabel} failed`, describeError(error).note, [cancel, { text: 'Try again', onPress: run }], { onDismiss: () => resolve(false) })
+      }
+    }
     Alert.alert(title, message, [cancel, { text: confirmLabel, style: destructive ? 'destructive' : 'default', onPress: run }], { cancelable: true, onDismiss: () => resolve(false) })
   })
 }

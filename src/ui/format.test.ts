@@ -9,7 +9,7 @@ describe('formatBytes', () => {
     [1536, '1.5 KB'],
     [25 * 1024 ** 2, '25 MB'],
     [4.2 * 1024 ** 3, '4.2 GB'],
-    [3 * 1024 ** 6, '3,072 PB'],
+    [3 * 1024 ** 6, `${(3072).toLocaleString()} PB`],
   ])('%p bytes reads %p', (bytes, text) => {
     expect(formatBytes(bytes)).toBe(text)
   })
@@ -51,10 +51,14 @@ describe('instants', () => {
     expect([day?.getFullYear(), day?.getMonth(), day?.getDate()]).toEqual([2026, 11, 8])
   })
 
-  it.each(['', 'soon', '0001-01-01T00:00:00Z', null, undefined])('treats %p as unknown', (value) => {
+  it.each(['', 'soon', '0001-01-01T00:00:00Z', '0001-01-01', '2026-02-31', '2026-02-31T10:00:00Z', '2026-13-01', null, undefined])('treats %p as unknown', (value) => {
     expect(parseInstant(value)).toBeNull()
     expect(formatDate(value, now)).toBe(unknown)
     expect(formatRelative(value, now)).toBe(unknown)
+  })
+
+  it('accepts a leap day', () => {
+    expect(parseInstant('2028-02-29')?.getDate()).toBe(29)
   })
 
   it('names the year only outside the current one', () => {

@@ -9,6 +9,10 @@ describe('artworkSource', () => {
     expect(artworkSource(authorized, '/api/v1/movie-poster?imdbId=tt0111161', 192)?.uri).toBe('http://nas:8080/base/api/v1/movie-poster?imdbId=tt0111161&w=192')
   })
 
+  it('never asks for more than the largest cached thumbnail, so a wide poster does not download the original', () => {
+    expect(artworkSource(authorized, '/api/v1/music/albums/7/cover', 450)?.uri).toBe('http://nas:8080/base/api/v1/music/albums/7/cover?w=384')
+  })
+
   it('never sends the token to another host', () => {
     expect(artworkSource(authorized, 'https://image.example/poster.jpg', 192)).toEqual({ uri: 'https://image.example/poster.jpg' })
   })

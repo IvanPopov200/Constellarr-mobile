@@ -13,9 +13,12 @@ const hues: Record<MediaKind, string> = { movie: colors.hueMovies, tv: colors.hu
 
 // Server artwork ("/api/v1/…") goes with the token and asks for a thumbnail at the rendered pixel width,
 // which the server snaps to a cached 96/192/384 px copy; anything else is fetched as-is, without credentials.
+// Wider requests are capped because the server answers them with the original (backlog #27 asks for larger sizes).
+const largestThumbnail = 384
+
 export function artworkSource(authorized: ApiClient['authorized'], src: string | null | undefined, pixels: number) {
   if (!src) return null
-  if (src.startsWith('/api/v1/')) return authorized(`${src.slice('/api/v1'.length)}${src.includes('?') ? '&' : '?'}w=${Math.ceil(pixels)}`)
+  if (src.startsWith('/api/v1/')) return authorized(`${src.slice('/api/v1'.length)}${src.includes('?') ? '&' : '?'}w=${Math.min(largestThumbnail, Math.ceil(pixels))}`)
   return /^https?:\/\//.test(src) ? { uri: src } : null
 }
 

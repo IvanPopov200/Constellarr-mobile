@@ -38,10 +38,14 @@ export function formatDuration(seconds: number | null | undefined) {
 
 // A date-only value such as an air date ("2026-12-08") is a calendar day where the user is, not UTC midnight.
 export function parseInstant(iso: string | null | undefined) {
-  if (!iso) return null
-  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
-  const date = day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])) : new Date(iso)
-  return Number.isFinite(date.getTime()) && date.getFullYear() > 1 ? date : null
+  const parts = iso ? /^(\d{4})-(\d{2})-(\d{2})(T.+)?$/.exec(iso) : null
+  if (!iso || !parts) return null
+  const [year, month, day] = parts.slice(1, 4).map(Number)
+  // Go's zero time (year 1) and days that do not exist, such as 31 February, are unknown rather than rolled over.
+  const calendar = new Date(Date.UTC(year, month - 1, day))
+  if (year < 1000 || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return null
+  const date = parts[4] ? new Date(iso) : new Date(year, month - 1, day)
+  return Number.isFinite(date.getTime()) ? date : null
 }
 
 // "8 Dec", or "8 Dec 2025" outside the current year, in the device's locale order.

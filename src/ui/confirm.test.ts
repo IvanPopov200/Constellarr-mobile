@@ -34,3 +34,15 @@ it('keeps a failure on screen and can try again', async () => {
   await expect(result).resolves.toBe(true)
   expect(action).toHaveBeenCalledTimes(2)
 })
+
+it('keeps an action that throws before returning a promise on screen as a failure', async () => {
+  const action = jest.fn(() => {
+    throw new ApiError('invalid', 'Nothing is selected.')
+  })
+  const result = deleting(action)
+  press(0, 'Delete')
+  await flush()
+  expect(Alert.alert).toHaveBeenLastCalledWith('Delete failed', 'Nothing is selected.', expect.any(Array), expect.anything())
+  jest.mocked(Alert.alert).mock.calls[1][3]?.onDismiss?.()
+  await expect(result).resolves.toBe(false)
+})
