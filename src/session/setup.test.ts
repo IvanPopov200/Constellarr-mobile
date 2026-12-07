@@ -1,4 +1,4 @@
-import { normalizeServerURL, parseSetup } from '@/session/setup'
+import { deviceName, normalizeCode, normalizeServerURL, parseSetup } from '@/session/setup'
 
 describe('normalizeServerURL', () => {
   it('keeps the host and base path and drops trailing slashes', () => {
@@ -17,5 +17,25 @@ describe('parseSetup', () => {
 
   it.each(['not json', '{"version":2,"serverURL":"http://nas","token":"ctlr_abc"}', '{"version":1,"serverURL":"http://nas","token":""}', '{"version":1,"serverURL":"nas","token":"ctlr_abc"}'])('refuses %j', (input) => {
     expect(parseSetup(input)).toHaveProperty('error')
+  })
+})
+
+describe('deviceName', () => {
+  it('uses the name the phone gives itself, within the server’s 64 characters', () => {
+    expect(deviceName('  Ivan’s Pixel ', 'android')).toBe('Ivan’s Pixel')
+    expect(deviceName('x'.repeat(80), 'ios')).toHaveLength(64)
+  })
+
+  it.each([
+    [undefined, 'ios', 'iPhone'],
+    ['  ', 'android', 'Android phone'],
+  ])('falls back when the phone has no name (%j on %s)', (name, os, expected) => {
+    expect(deviceName(name, os)).toBe(expected)
+  })
+})
+
+describe('normalizeCode', () => {
+  it('ignores spacing, dashes, and case typed by hand', () => {
+    expect(normalizeCode(' abcd-ef23 45 ')).toBe('ABCDEF2345')
   })
 })
