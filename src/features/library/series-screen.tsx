@@ -1,13 +1,118 @@
-import { Stack } from 'expo-router'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 
-import { EmptyState } from '@/ui/empty-state'
+import { deleteSeries, grabTvRelease, refreshSeries, searchTvReleases, setSeriesMonitored, type Series } from '@/api/tv'
+import { useApi, useSession } from '@/session/session'
+import { confirm } from '@/ui/confirm'
+import { List, ListRow } from '@/ui/list'
+import { QueryView } from '@/ui/query-view'
+import { routes } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
+import { StatusLabel } from '@/ui/status'
+import { Text } from '@/ui/text'
+
+import { removalMessage, seasonLabel, seasonState, seasons, seriesStatus, statusFor, usableFiles } from './library-model'
+import { useSeries, useSeriesHistory } from './queries'
+import { ReleaseSearch } from './release-search'
+import { ActionRow, Failure, HistorySection, Section, SwitchRow, TitleHero } from './title-parts'
 
 export function SeriesScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>()
+  const series = useSeries(id)
   return (
-    <Screen>
-      <Stack.Screen options={{ title: 'Series' }} />
-      <EmptyState title="This series page is not built yet" note="Seasons, monitoring, and files for one series." />
+    <Screen onRefresh={series.refetch}>
+      <Stack.Screen options={{ title: series.data?.metadata.title ?? '', headerLargeTitle: false }} />
+      <QueryView query={series}>{(data) => <SeriesDetail series={data} />}</QueryView>
     </Screen>
+  )
+}
+
+function SeriesDetail({ series }: { series: Series }) {
+  const api = useApi()
+  const { can } = useSession()
+  const queries = useQueryClient()
+  const router = useRouter()
+  const history = useSeriesHistory(series.id)
+  const key = ['tv', 'detail', series.id] as const
+  const changed = () => queries.invalidateQueries({ queryKey: ['tv'] })
+
+  const monitor = useMutation({
+    mutationFn: (monitored: boolean) => setSeriesMonitored(api, series, monitored),
+    onMutate: (monitored) => queries.setQueryData<Series>(key, (current) => current && { ...current, monitored }),
+    onError: () => queries.setQueryData(key, series),
+    onSettled: changed,
+  })
+  const refresh = useMutation({ mutationFn: () => refreshSeries(api, series.id), onSettled: changed })
+
+  const title = series.metadata.title || 'Untitled'
+  const episodes = series.episodes ?? []
+  const files = episodes.flatMap((episode) => usableFiles(episode.files))
+  const grouped = seasons(episodes)
+  const regular = grouped.filter(({ season }) => season > 0).length
+  const write = can('library.write')
+  const { year, rating } = series.metadata
+
+  const remove = (deleteFiles: boolean) =>
+    confirm({
+      title: `Remove ${title}?`,
+      message: removalMessage(title, files, deleteFiles),
+      confirmLabel: deleteFiles ? 'Remove and delete' : 'Remove',
+      action: async () => {
+        await deleteSeries(api, series.id, deleteFiles)
+        router.back()
+        queries.removeQueries({ queryKey: key })
+        await changed()
+      },
+    })
+
+  return (
+    <>
+      <TitleHero
+        poster={series.metadata.poster}
+        kind="tv"
+        title={title}
+        facts={[year > 0 && String(year), regular > 0 && `${regular} ${regular === 1 ? 'season' : 'seasons'}`, `${series.downloaded} of ${series.total} episodes`, (rating ?? 0) > 0 && `IMDb ${rating?.toFixed(1)}`]}
+        status={seriesStatus(series)}
+      />
+      {series.metadata.plot ? <Text>{series.metadata.plot}</Text> : null}
+      {write && (
+        <List>
+          <SwitchRow title="Monitored" subtitle={series.monitored ? 'Constellarr looks for the episodes it monitors' : 'Constellarr leaves it alone'} value={series.monitored} onChange={(value) => monitor.mutate(value)} />
+          <ActionRow title="Refresh episodes and metadata" busy={refresh.isPending} onPress={() => refresh.mutate()} />
+        </List>
+      )}
+      <Failure title="Monitoring was not changed" error={monitor.error} />
+      <Failure title="The series was not refreshed" error={refresh.error} />
+      <Section title="Seasons">
+        {grouped.length === 0 ? (
+          <Text tone="mutedForeground">No episodes are listed yet.</Text>
+        ) : (
+          <List>
+            {grouped.map(({ season, episodes: list }) => (
+              <ListRow
+                key={season}
+                title={seasonLabel(season)}
+                subtitle={`${list.filter((episode) => usableFiles(episode.files).length > 0).length} of ${list.length} episodes`}
+                trailing={<StatusLabel status={statusFor(seasonState(list))} />}
+                href={routes.season(series.id, season)}
+                chevron
+              />
+            ))}
+          </List>
+        )}
+      </Section>
+      {write && (
+        <Section title="Releases">
+          <ReleaseSearch label="Search for whole-series releases" root="tv" search={() => searchTvReleases(api, series.id, { season: -1, episode: 0 })} grab={(release) => grabTvRelease(api, series.id, { season: -1, episode: 0 }, release)} />
+        </Section>
+      )}
+      <HistorySection query={history} />
+      {write && (
+        <List>
+          <ListRow title="Remove from library" onPress={() => remove(false)} />
+          {files.length > 0 && <ListRow title="Remove and delete files" onPress={() => remove(true)} />}
+        </List>
+      )}
+    </>
   )
 }

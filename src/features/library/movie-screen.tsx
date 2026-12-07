@@ -1,13 +1,105 @@
-import { Stack } from 'expo-router'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 
-import { EmptyState } from '@/ui/empty-state'
+import { deleteMovie, grabMovieRelease, refreshMovie, searchMovieReleases, setMovieMonitored, type Movie } from '@/api/movies'
+import { useApi, useSession } from '@/session/session'
+import { confirm } from '@/ui/confirm'
+import { formatDuration } from '@/ui/format'
+import { List, ListRow } from '@/ui/list'
+import { QueryView } from '@/ui/query-view'
 import { Screen } from '@/ui/screen'
+import { Text } from '@/ui/text'
+
+import { bestFile, movieStatus, removalMessage, usableFiles } from './library-model'
+import { useMovie, useMovieHistory, useMovieProgress } from './queries'
+import { ReleaseSearch } from './release-search'
+import { SubtitlesSection } from './subtitles-section'
+import { ActionRow, Failure, FileSection, HistorySection, PlayButton, Section, SwitchRow, TitleHero } from './title-parts'
 
 export function MovieScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>()
+  useMovieProgress()
+  const movie = useMovie(id)
   return (
-    <Screen>
-      <Stack.Screen options={{ title: 'Movie' }} />
-      <EmptyState title="This movie page is not built yet" note="Artwork, files, history, and playback for one movie." />
+    <Screen onRefresh={movie.refetch}>
+      <Stack.Screen options={{ title: movie.data?.metadata.title ?? '', headerLargeTitle: false }} />
+      <QueryView query={movie}>{(data) => <MovieDetail movie={data} />}</QueryView>
     </Screen>
+  )
+}
+
+function MovieDetail({ movie }: { movie: Movie }) {
+  const api = useApi()
+  const { can } = useSession()
+  const queries = useQueryClient()
+  const router = useRouter()
+  const history = useMovieHistory(movie.id)
+  const key = ['movies', 'detail', movie.id] as const
+  const changed = () => queries.invalidateQueries({ queryKey: ['movies'] })
+
+  // Monitoring is one flag, so the switch moves at once and moves back if the server refuses.
+  const monitor = useMutation({
+    mutationFn: (monitored: boolean) => setMovieMonitored(api, movie, monitored),
+    onMutate: (monitored) => queries.setQueryData<Movie>(key, (current) => current && { ...current, monitored }),
+    onError: () => queries.setQueryData(key, movie),
+    onSettled: changed,
+  })
+  const refresh = useMutation({ mutationFn: () => refreshMovie(api, movie.id), onSettled: changed })
+
+  const title = movie.metadata.title || 'Untitled'
+  const files = movie.files ?? []
+  const usable = usableFiles(files)
+  const best = bestFile(files)
+  const write = can('library.write')
+  const { year, runtime, certification, rating } = movie.metadata
+
+  const remove = (deleteFiles: boolean) =>
+    confirm({
+      title: `Remove ${title}?`,
+      message: removalMessage(title, usable, deleteFiles),
+      confirmLabel: deleteFiles ? 'Remove and delete' : 'Remove',
+      action: async () => {
+        await deleteMovie(api, movie.id, deleteFiles)
+        router.back()
+        queries.removeQueries({ queryKey: key })
+        await changed()
+      },
+    })
+
+  return (
+    <>
+      <TitleHero
+        poster={movie.metadata.poster}
+        kind="movie"
+        title={title}
+        facts={[year > 0 && String(year), runtime > 0 && formatDuration(runtime * 60), certification !== 'N/A' && certification, (rating ?? 0) > 0 && `IMDb ${rating?.toFixed(1)}`]}
+        status={movieStatus(movie)}
+        progress={movie.status === 'downloading' ? movie.progress : undefined}
+      />
+      {best && <PlayButton target={{ kind: 'movie', id: movie.id }} title={title} />}
+      {movie.metadata.plot ? <Text>{movie.metadata.plot}</Text> : null}
+      {write && (
+        <List>
+          <SwitchRow title="Monitored" subtitle={movie.monitored ? 'Constellarr looks for it and its upgrades' : 'Constellarr leaves it alone'} value={movie.monitored} onChange={(value) => monitor.mutate(value)} />
+          <ActionRow title="Refresh metadata" busy={refresh.isPending} onPress={() => refresh.mutate()} />
+        </List>
+      )}
+      <Failure title="Monitoring was not changed" error={monitor.error} />
+      <Failure title="Metadata was not refreshed" error={refresh.error} />
+      {write && (
+        <Section title="Releases">
+          <ReleaseSearch label="Search for releases" root="movies" search={() => searchMovieReleases(api, movie.id)} grab={(release) => grabMovieRelease(api, movie.id, release)} />
+        </Section>
+      )}
+      {files.length > 0 && <FileSection kind="movie" id={movie.id} files={files} best={best} />}
+      {best && <SubtitlesSection kind="movie" id={movie.id} />}
+      <HistorySection query={history} />
+      {write && (
+        <List>
+          <ListRow title="Remove from library" onPress={() => remove(false)} />
+          {usable.length > 0 && <ListRow title="Remove and delete files" onPress={() => remove(true)} />}
+        </List>
+      )}
+    </>
   )
 }
