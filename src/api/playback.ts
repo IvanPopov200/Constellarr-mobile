@@ -133,11 +133,17 @@ const episodeCode = (season?: number, episode?: number) => (season === undefined
 
 // maxBitrate is in bits per second; leaving it out plays the original file. mayReach decides, before the Jellyfin token is
 // first sent, whether Jellyfin's address may carry it: Constellarr may be on https while Jellyfin is plain http on the internet.
-export async function loadPlayback(client: ApiClient, target: PlaybackTarget, mayReach: (serverURL: string) => Promise<boolean>, maxBitrate?: number, fetcher: typeof fetch = fetch): Promise<Playback> {
-  const session = await client.get<JellyfinSession>('/playback/session').catch(setupFailed('session'))
-  const { itemId } = await client.get<{ itemId: string }>(itemPath(target)).catch(setupFailed('item'))
+export async function loadPlayback(client: ApiClient, target: PlaybackTarget, mayReach: (serverURL: string) => Promise<boolean>, maxBitrate?: number, signal?: AbortSignal, fetcher: typeof fetch = fetch): Promise<Playback> {
+  // A player closed while Constellarr answered or the person was asked neither asks nor reaches Jellyfin.
+  const open = () => {
+    if (signal?.aborted) throw new Error('The player was closed.')
+  }
+  const session = await client.get<JellyfinSession>('/playback/session', { signal }).catch(setupFailed('session'))
+  const { itemId } = await client.get<{ itemId: string }>(itemPath(target), { signal }).catch(setupFailed('item'))
+  open()
   if (!(await mayReach(session.serverURL)))
     throw new ApiError('invalid', 'Playback did not start, because Jellyfin\'s address in Constellarr is unencrypted http:// across the internet. Ask an administrator to give Jellyfin an https:// address in Constellarr.', 0)
+  open()
   const { base, url, request } = jellyfin(session, fetcher)
   const id = encodeURIComponent(itemId)
   const userId = { userId: session.userId }
@@ -145,8 +151,8 @@ export async function loadPlayback(client: ApiClient, target: PlaybackTarget, ma
   // Jellyfin names an item's own version after the item.
   const body = !converted ? original(session.userId, itemId) : { UserId: session.userId, MaxStreamingBitrate: maxBitrate, EnableDirectPlay: false, EnableDirectStream: false, EnableTranscoding: true, DeviceProfile: deviceProfile(maxBitrate) }
   const [item, info] = await Promise.all([
-    request<JellyfinItem>('GET', `/Items/${id}`, userId),
-    request<{ MediaSources?: JellyfinSource[]; PlaySessionId?: string; ErrorCode?: string }>('POST', `/Items/${id}/PlaybackInfo`, userId, body),
+    request<JellyfinItem>('GET', `/Items/${id}`, userId, undefined, signal),
+    request<{ MediaSources?: JellyfinSource[]; PlaySessionId?: string; ErrorCode?: string }>('POST', `/Items/${id}/PlaybackInfo`, userId, body, signal),
   ])
 
   const source = info.MediaSources?.[0]

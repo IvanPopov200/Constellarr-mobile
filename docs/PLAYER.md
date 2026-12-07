@@ -105,7 +105,7 @@ the origin but keeps `X-Emby-Authorization`, so a proxy's sign-in page would rec
 token. A redirect is a failure that names no address. Constellarr may be on https while
 the Jellyfin address it hands over is plain http across the internet, so each load asks
 before the token first goes to Jellyfin, with the same "Not encrypted" warning as a
-password (`maySendSecret`); declining stops playback and says why. libVLC fetches the stream and
+password (`maySendSecret`); declining stops playback and says why, and a player closed in the meantime neither asks nor reaches Jellyfin. libVLC fetches the stream and
 subtitle addresses itself and follows redirects, with no option to stop it; it sends no
 token header, but the token in the query reaches a redirect's target whenever the
 `Location` repeats the address, as a sign-in page's return link does. The app cannot
