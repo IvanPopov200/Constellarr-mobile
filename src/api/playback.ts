@@ -1,0 +1,142 @@
+import Constants from 'expo-constants'
+
+import { ApiError, type ApiClient } from '@/api/client'
+
+// Constellarr resolves the title and hands over the account's Jellyfin sign-in; the phone then streams from Jellyfin directly.
+// Agreed in Constellarr-backlog#15.
+
+export type PlaybackTarget = { kind: 'movie'; id: string } | { kind: 'episode'; seriesId: string; episodeId: string }
+
+// Never stored: it lives in memory while the player is open.
+export type JellyfinSession = { serverURL: string; userId: string; accessToken: string }
+
+export type PlayMethod = 'DirectPlay' | 'Transcode'
+
+export type Playback = {
+  session: JellyfinSession
+  itemId: string
+  mediaSourceId: string
+  playSessionId: string
+  method: PlayMethod
+  // Both carry the access token: never log them, put them in an error, or pass them through a route.
+  source: string
+  externalSubtitles: { uri: string; label: string }[]
+  title: string
+  subtitle?: string
+  artworkURL: string
+  duration: number
+  resume: number
+}
+
+export type PlaybackState = { position: number; paused: boolean }
+export type PlaybackEvent = 'start' | 'progress' | 'stopped'
+
+const ticksPerSecond = 10_000_000
+
+type JellyfinStream = { Type?: string; Index: number; IsExternal?: boolean; Codec?: string; DisplayTitle?: string }
+type JellyfinSource = { Id: string; TranscodingUrl?: string; MediaStreams?: JellyfinStream[] }
+type JellyfinItem = { Name?: string; SeriesName?: string; ParentIndexNumber?: number; IndexNumber?: number; RunTimeTicks?: number; UserData?: { PlaybackPositionTicks?: number } }
+
+// The one re-encode the app asks for: HLS with H.264 and stereo AAC, which every phone plays.
+const deviceProfile = (maxBitrate: number) => ({
+  Name: 'Constellarr',
+  MaxStreamingBitrate: maxBitrate,
+  MaxStaticBitrate: maxBitrate,
+  DirectPlayProfiles: [],
+  TranscodingProfiles: [
+    { Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2', MinSegments: 1, BreakOnNonKeyFrames: true },
+  ],
+  ContainerProfiles: [],
+  CodecProfiles: [],
+  SubtitleProfiles: [],
+})
+
+function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof fetch) {
+  const base = serverURL.replace(/\/+$/, '')
+  // No DeviceId, so Jellyfin keeps the device the server registered this token under.
+  const authorization = `MediaBrowser Client="Constellarr", Device="Constellarr mobile", Version="${Constants.expoConfig?.version ?? '0'}", Token="${accessToken}"`
+  const headers = { Authorization: authorization, 'X-Emby-Authorization': authorization, Accept: 'application/json', 'Content-Type': 'application/json' }
+  const url = (path: string, query: Record<string, string> = {}) => `${base}${path}${Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''}`
+
+  async function request<T>(method: 'GET' | 'POST', path: string, query?: Record<string, string>, body?: unknown): Promise<T> {
+    let response: Response
+    try {
+      response = await fetcher(url(path, query), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    } catch {
+      throw new ApiError('network', 'Jellyfin could not be reached. Check that this phone can reach your Jellyfin server.')
+    }
+    if (response.status === 401) throw new ApiError('unauthorized', 'Jellyfin did not accept the sign-in Constellarr holds for your account. Ask an administrator to check the Jellyfin link.', 401)
+    if (!response.ok) throw new ApiError(response.status === 404 ? 'notFound' : 'server', `Jellyfin answered ${response.status}.`, response.status)
+    const text = await response.text()
+    try {
+      return (text ? JSON.parse(text) : undefined) as T
+    } catch {
+      throw new ApiError('server', 'Jellyfin sent an answer the app could not read.')
+    }
+  }
+
+  return { base, url, request }
+}
+
+const itemPath = (target: PlaybackTarget) => (target.kind === 'movie' ? `/movies/${encodeURIComponent(target.id)}/playback` : `/tv/${encodeURIComponent(target.seriesId)}/episodes/${encodeURIComponent(target.episodeId)}/playback`)
+
+const episodeCode = (season?: number, episode?: number) => (season === undefined || episode === undefined ? '' : `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`)
+
+// maxBitrate is in bits per second; leaving it out plays the original file.
+export async function loadPlayback(client: ApiClient, target: PlaybackTarget, maxBitrate?: number, fetcher: typeof fetch = fetch): Promise<Playback> {
+  const session = await client.get<JellyfinSession>('/playback/session')
+  const { itemId } = await client.get<{ itemId: string }>(itemPath(target)).catch((error: unknown) => {
+    throw error instanceof ApiError && error.kind === 'notFound' ? new ApiError('notFound', 'Jellyfin does not have this title yet.', 404) : error
+  })
+  const { base, url, request } = jellyfin(session, fetcher)
+  const id = encodeURIComponent(itemId)
+  const userId = { userId: session.userId }
+  const transcode = maxBitrate === undefined ? {} : { UserId: session.userId, MaxStreamingBitrate: maxBitrate, EnableDirectPlay: false, EnableDirectStream: false, EnableTranscoding: true, DeviceProfile: deviceProfile(maxBitrate) }
+  const [item, info] = await Promise.all([
+    request<JellyfinItem>('GET', `/Items/${id}`, userId),
+    request<{ MediaSources?: JellyfinSource[]; PlaySessionId?: string; ErrorCode?: string }>('POST', `/Items/${id}/PlaybackInfo`, userId, transcode),
+  ])
+
+  const source = info.MediaSources?.[0]
+  if (info.ErrorCode || !source || !info.PlaySessionId) throw new ApiError('server', 'Jellyfin has no playable file for this title.')
+  if (maxBitrate !== undefined && !source.TranscodingUrl) throw new ApiError('server', 'Jellyfin did not offer a converted stream for this title.')
+  const token = { api_key: session.accessToken }
+  const sourceId = encodeURIComponent(source.Id)
+  const stream = source.TranscodingUrl
+    ? `${base}${source.TranscodingUrl}${/[?&](api_key|apikey)=/i.test(source.TranscodingUrl) ? '' : `&${new URLSearchParams(token)}`}`
+    : url(`/Videos/${id}/stream`, { static: 'true', mediaSourceId: source.Id, PlaySessionId: info.PlaySessionId, ...token })
+  const episode = episodeCode(item.ParentIndexNumber, item.IndexNumber)
+
+  return {
+    session,
+    itemId,
+    mediaSourceId: source.Id,
+    playSessionId: info.PlaySessionId,
+    method: source.TranscodingUrl ? 'Transcode' : 'DirectPlay',
+    source: stream,
+    // Files beside the video, such as the ones Constellarr's subtitle search writes, are not inside the stream.
+    externalSubtitles: (source.MediaStreams ?? [])
+      .filter((s) => s.Type === 'Subtitle' && s.IsExternal && s.Codec)
+      .map((s) => ({ uri: url(`/Videos/${id}/${sourceId}/Subtitles/${s.Index}/Stream.${s.Codec === 'subrip' ? 'srt' : s.Codec}`, token), label: s.DisplayTitle ?? `Subtitle ${s.Index}` })),
+    title: item.Name ?? '',
+    subtitle: target.kind === 'episode' ? [item.SeriesName, episode].filter(Boolean).join(' · ') || undefined : undefined,
+    artworkURL: url(`/Items/${id}/Images/Primary`, { maxWidth: '600' }),
+    duration: (item.RunTimeTicks ?? 0) / ticksPerSecond,
+    resume: (item.UserData?.PlaybackPositionTicks ?? 0) / ticksPerSecond,
+  }
+}
+
+const reportPaths: Record<PlaybackEvent, string> = { start: '/Sessions/Playing', progress: '/Sessions/Playing/Progress', stopped: '/Sessions/Playing/Stopped' }
+
+// Lands on the signed-in person's Jellyfin account: resume position, watched state, and the session other clients see.
+export async function reportPlayback(playback: Playback, event: PlaybackEvent, { position, paused }: PlaybackState, fetcher: typeof fetch = fetch) {
+  await jellyfin(playback.session, fetcher).request('POST', reportPaths[event], undefined, {
+    ItemId: playback.itemId,
+    MediaSourceId: playback.mediaSourceId,
+    PlaySessionId: playback.playSessionId,
+    PositionTicks: Math.round(Math.max(0, position) * ticksPerSecond),
+    IsPaused: paused,
+    CanSeek: true,
+    PlayMethod: playback.method,
+  })
+}

@@ -4,7 +4,7 @@ import type { StyleProp, ViewStyle } from 'react-native'
 // The one seam between the player screen and whatever decodes video. Seconds everywhere; the engine converts.
 // Nothing outside src/player may import a player library, so replacing the engine touches one file.
 
-export type PlayerTrack = { id: number; label: string; language: string }
+export type PlayerTrack = { id: number; label: string; language: string; selected: boolean }
 
 export type PlayerTracks = { audio: PlayerTrack[]; subtitles: PlayerTrack[] }
 
@@ -36,6 +36,7 @@ export type EngineProps = {
   onPlayingChange?: (playing: boolean) => void
   onBuffering?: (buffering: boolean) => void
   onEnded?: () => void
+  // The message names no address, so it is safe to show and log.
   onError?: (message: string) => void
 }
 

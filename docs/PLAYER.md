@@ -59,6 +59,24 @@ The screen, not the engine, owns the controls and their auto-hide, orientation,
 resume and start over, the quality choice, and reporting progress to Jellyfin on
 a timer and immediately on pause, seek, backgrounding, and close.
 
+## Opening the player
+
+Features open it with `router.push(playerHref({ kind: 'movie', id }))` or
+`playerHref({ kind: 'episode', seriesId, episodeId })` from `@/player`. The route
+carries Constellarr ids only; the player resolves the stream itself.
+
+## Where the stream comes from
+
+Constellarr hands the phone the signed-in account's Jellyfin session
+(`GET /api/v1/playback/session`) and the title's Jellyfin item
+(`GET /api/v1/movies/{id}/playback`, `GET /api/v1/tv/{id}/episodes/{episodeId}/playback`),
+as agreed in Constellarr-backlog#15. The phone then talks to Jellyfin directly:
+the item for the resume position, `PlaybackInfo` for the play session,
+`/Videos/{id}/stream?static=true` for the original file, external subtitle files
+as extra tracks, and `/Sessions/Playing*` for progress. A converted stream is the
+same request with a bitrate cap and a device profile, offered when the original
+fails and from the quality menu. `src/api/playback.ts` holds all of it.
+
 ## Acceptance
 
 The engine is accepted on real hardware, one Android phone and one iPhone,
