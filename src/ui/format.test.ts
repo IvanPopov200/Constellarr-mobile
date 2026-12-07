@@ -57,8 +57,11 @@ describe('instants', () => {
     expect(formatRelative(value, now)).toBe(unknown)
   })
 
-  it('accepts a leap day', () => {
+  it('accepts a leap day, and a year or month alone as its first day', () => {
     expect(parseInstant('2028-02-29')?.getDate()).toBe(29)
+    const month = parseInstant('2027-05')
+    expect([month?.getFullYear(), month?.getMonth(), month?.getDate()]).toEqual([2027, 4, 1])
+    expect(parseInstant('2027')?.getMonth()).toBe(0)
   })
 
   it('names the year only outside the current one', () => {

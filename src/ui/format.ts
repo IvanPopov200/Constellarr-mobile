@@ -36,11 +36,12 @@ export function formatDuration(seconds: number | null | undefined) {
     .join(' ')
 }
 
-// A date-only value such as an air date ("2026-12-08") is a calendar day where the user is, not UTC midnight.
+// A date-only value such as an air date ("2026-12-08") is a calendar day where the user is, not UTC midnight;
+// a year or month alone, as MusicBrainz release dates can be, is its first day.
 export function parseInstant(iso: string | null | undefined) {
-  const parts = iso ? /^(\d{4})-(\d{2})-(\d{2})(T.+)?$/.exec(iso) : null
+  const parts = iso ? /^(\d{4})(?:-(\d{2})(?:-(\d{2})(T.+)?)?)?$/.exec(iso) : null
   if (!iso || !parts) return null
-  const [year, month, day] = parts.slice(1, 4).map(Number)
+  const [year, month = 1, day = 1] = parts.slice(1, 4).filter(Boolean).map(Number)
   // Go's zero time (year 1) and days that do not exist, such as 31 February, are unknown rather than rolled over.
   const calendar = new Date(Date.UTC(year, month - 1, day))
   if (year < 1000 || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return null
