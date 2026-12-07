@@ -43,13 +43,35 @@ export function apiURL(serverURL: string, path: string, query?: Query) {
   return `${serverURL.replace(/\/+$/, '')}/api/v1${path}${search ? `?${search}` : ''}`
 }
 
-// The address the server forwards to, less the API path, for the person to enter instead; undefined when it cannot be told.
-function forwardedTo(requestURL: string, location: string | null) {
+// The base a redirect moves the same API path to, for the person to enter instead; undefined when the destination is not
+// that API path, cannot be told, or is the address already entered, such as a proxy adding a trailing slash.
+function movedTo(requestURL: string, location: string | null) {
+  if (!location) return undefined
   try {
-    return location ? new URL(location, requestURL).href.split('/api/v1/')[0].replace(/\/+$/, '') : undefined
+    const plain = (url: URL) => url.pathname.replace(/\/+$/, '')
+    const from = new URL(requestURL)
+    const api = plain(from).slice(plain(from).lastIndexOf('/api/v1/'))
+    const to = new URL(location, requestURL)
+    if (to.username || to.password || !plain(to).endsWith(api)) return undefined
+    const base = (url: URL) => `${url.protocol}//${url.host}${plain(url).slice(0, -api.length)}`
+    return base(to) === base(from) ? undefined : base(to)
   } catch {
     return undefined
   }
+}
+
+// A 3xx answer, which is never followed: it would resend the token, a password, or a pairing code wherever it points,
+// http:// included, without the warning the typed address passed. Undefined for any other answer.
+export function redirection(requestURL: string, response: { type?: string; status: number; headers: Headers }) {
+  if (response.type !== 'opaqueredirect' && (response.status < 300 || response.status >= 400)) return undefined
+  const target = movedTo(requestURL, response.headers.get('location'))
+  return new ApiError(
+    'redirected',
+    target
+      ? `This server address forwards to ${target}, which the app does not follow. Connect with that address instead.`
+      : 'The server redirects requests, and the app does not follow redirects. Check the address and any proxy in front of Constellarr.',
+    response.status,
+  )
 }
 
 export function createClient(connection: Connection, fetcher: typeof fetch = fetch): ApiClient {
@@ -62,8 +84,6 @@ export function createClient(connection: Connection, fetcher: typeof fetch = fet
       response = await fetcher(url, {
         method,
         signal,
-        // A followed redirect would resend the token, a password, or a pairing code wherever it points, http:// included,
-        // without the warning the typed address passed, so the person enters the final address instead.
         redirect: 'manual',
         // The server refuses writes that are not JSON, including ones with nothing to say.
         headers: method === 'GET' ? headers : { ...headers, 'Content-Type': 'application/json' },
@@ -73,10 +93,8 @@ export function createClient(connection: Connection, fetcher: typeof fetch = fet
       if (signal?.aborted) throw error
       throw new ApiError('network', 'The server could not be reached.')
     }
-    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-      const target = forwardedTo(url, response.headers.get('location'))
-      throw new ApiError('redirected', target ? `This server address forwards to ${target}, which the app does not follow. Connect with that address instead.` : 'This server address forwards somewhere else, which the app does not follow. Connect with the address your browser ends up at instead.', response.status)
-    }
+    const redirected = redirection(url, response)
+    if (redirected) throw redirected
     const text = await response.text()
     let payload: unknown
     try {

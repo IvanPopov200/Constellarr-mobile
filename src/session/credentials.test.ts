@@ -44,14 +44,30 @@ const setUp = (save = jest.fn(async (_: Saved | null) => undefined)) => {
   return { credentials, save, current: () => published.at(-1) }
 }
 
-it('asks the server once while a check is already under way', async () => {
+it('asks once more after a check under way when another reason to ask arrives during it, however many arrive', async () => {
   const { credentials, current } = setUp()
+  credentials.check()
   credentials.check()
   credentials.check()
   expect(fetcher).toHaveBeenCalledTimes(1)
   answers[0].resolve(answer(200))
   await flush()
-  expect(current()?.user).toEqual(account)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  const lost = { ...account, permissions: [] }
+  answers[1].resolve(new Response(JSON.stringify(lost), { status: 200 }))
+  await flush()
+  expect(current()?.user).toEqual(lost)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+it('asks nothing more after a check that finds the token revoked', async () => {
+  const { credentials, current } = setUp()
+  credentials.check()
+  credentials.check()
+  answers[0].resolve(answer(401))
+  await flush()
+  expect(current()?.connection).toBeNull()
+  expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
 it('ignores a revoked answer that arrives after signing out and in again', async () => {
@@ -203,7 +219,6 @@ describe('a check that never answers', () => {
     const { credentials, current } = setUp()
     credentials.check()
     await jest.advanceTimersByTimeAsync(14_999)
-    credentials.check()
     expect(fetcher).toHaveBeenCalledTimes(1)
     await jest.advanceTimersByTimeAsync(1)
     expect(current()).toMatchObject({ connection: old, unreachable: true })

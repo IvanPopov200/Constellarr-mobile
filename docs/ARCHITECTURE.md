@@ -65,11 +65,11 @@ every 20 s), is dropped and retried, so polling takes over.
 - Polling and refetching stop in the background; returning to the app
   refetches stale queries.
 - A 401 on any query or on the event stream makes the session check the token
-  with `/auth/me`; a revoked token signs the phone out. A 403 on any query, and
-  the stream's `account` and `signed-out` events (Constellarr-backlog#43), check
-  it too, so sections the account lost are hidden. Progress never patches a
-  transfer list whose last load failed. Checks run one at a
-  time, credential changes are saved in order, and an answer about a connection
+  with `/auth/me`; a revoked token signs the phone out. A 403 on any query or
+  write, and the stream's `account` and `signed-out` events (Constellarr-backlog#43),
+  check it too, so sections the account lost are hidden. Progress never patches a
+  transfer list whose last load failed. Checks run one at a time, and a reason to
+  check that arrives during one asks once more after it; credential changes are saved in order, and an answer about a connection
   that has since been replaced is ignored (`src/session/credentials.ts`). 401, 403, 404, and 400 are not retried.
 - While `/auth/me` has not answered, `user` is null and `unreachable` says
   whether the last check failed; it is asked again when the app returns to the
@@ -84,13 +84,18 @@ every 20 s), is dropped and retried, so polling takes over.
   `src/session/consent.ts`, which asks `sendsInTheClear` in `src/session/setup.ts`).
   The address is parsed once, and the same canonical form is shown, classified,
   and contacted. Like the web app's Connect a phone, the base path must be plain:
-  no `.` or `..` segment, empty segment, or encoded separator, which Android would
-  rewrite before sending; an IPv6 zone id, which Android refuses, is not accepted
-  either. An http address that does not parse counts as public.
+  each segment, decoded, must not be empty, `.` or `..`, or hold a separator or
+  control character, which Android would rewrite before sending; other escapes,
+  such as `%20`, are kept, in one spelling. An IPv6 zone id, which Android refuses,
+  is not accepted either. An http address that does not parse counts as public.
+  A saved address is checked again at launch; one that fails is never contacted,
+  and the sign-in screen says why.
 - Requests that carry the token or a secret never follow a redirect, which would
   resend them wherever it points without that warning: the client and the event
   stream fetch with `redirect: 'manual'`, and a 3xx answer is an `ApiError` of
-  kind `redirected` naming the address to connect with instead.
+  kind `redirected` (`redirection` in `src/api/client.ts`). It names an address to
+  connect with instead only when the same API path moved to another base; a proxy
+  that adds a slash, or a login page, gets no suggestion.
 - Signing out drops the connection, its queries, and the event stream at once,
   then revokes the token in the background. Only tokens this app minted, by
   signing in or pairing, are revoked; a pasted token may be shared with scripts

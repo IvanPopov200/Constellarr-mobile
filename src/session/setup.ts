@@ -6,10 +6,27 @@ export type Parsed<T> = { value: T } | { error: string }
 // which Android's HTTP stack refuses. One parse serves the address shown, the one contacted, and the cleartext check.
 const authority = /^(https?):\/\/(?:\[([\da-f:.]+)\]|([\w-]+(?:\.[\w-]+)*\.?))(?::(\d{1,5}))?(?=[/?#]|$)(.*)$/i
 
-// The server's plain base path, as the web app's Connect a phone checks it: no empty, . or .. segment, backslash, space,
-// control character, or encoded separator, which the HTTP stack would rewrite after the address was shown.
-const plainPath = (path: string) =>
-  /^(\/[^/\\]+)*$/.test(path) && /^[!-~\u0080-\uffff]*$/.test(path) && !/(^|\/)\.\.?(\/|$)|%(?:[01][\da-f]|20|2e|2f|5c|7f)|%(?![\da-f]{2})/i.test(path)
+// A path character sent as written; any other is shown and sent percent-encoded, as UTF-8.
+const unescaped = /^[\w\-.~!$&'()*+,;=:@]$/
+
+// The server's base path in one canonical spelling, or undefined when it is not plain, as the web app's Connect a phone
+// checks it: each segment, once decoded, must be non-empty, not . or .., and free of separators and control characters,
+// which Android would rewrite or the server would read differently after the address was shown.
+function canonicalPath(path: string) {
+  try {
+    return path
+      .split('/')
+      .slice(1)
+      .map((segment) => {
+        const text = decodeURIComponent(segment)
+        if (!text || text === '.' || text === '..' || /[/\\\u0000-\u001f\u007f]/.test(text)) throw new Error('not plain')
+        return `/${[...text].map((char) => (unescaped.test(char) ? char : encodeURIComponent(char))).join('')}`
+      })
+      .join('')
+  } catch {
+    return undefined
+  }
+}
 
 function parseAuthority(url: string) {
   const match = authority.exec(url)
@@ -27,8 +44,8 @@ export function normalizeServerURL(input: string): Parsed<string> {
   if (!trimmed) return { error: 'Enter the address of your Constellarr server.' }
   const parsed = parseAuthority(trimmed)
   if (!parsed || !/^(\/[^?#\s]*)?$/.test(parsed.rest)) return { error: 'Enter a full address, for example http://192.168.1.10:8080.' }
-  const path = parsed.rest.replace(/\/+$/, '')
-  if (!plainPath(path)) return { error: 'Use the address with a plain base path, such as /constellarr, without . or .. parts or encoded characters like %2F.' }
+  const path = canonicalPath(parsed.rest.replace(/\/+$/, ''))
+  if (path === undefined) return { error: 'Use the address with a plain base path, such as /constellarr, without . or .. parts or encoded separators like %2F.' }
   return { value: `${parsed.scheme}://${parsed.host}${parsed.port ? `:${parsed.port}` : ''}${path}` }
 }
 

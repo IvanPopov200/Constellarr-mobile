@@ -10,14 +10,16 @@ describe('normalizeServerURL', () => {
     expect(normalizeServerURL('http://[FD12::1]:8080')).toEqual({ value: 'http://[fd12::1]:8080' })
   })
 
-  it('keeps escapes the HTTP stack sends as written, but not an encoded space', () => {
-    expect(normalizeServerURL('http://nas/My%20Media')).toHaveProperty('error')
-    expect(normalizeServerURL('http://nas/caf%C3%A9/media')).toEqual({ value: 'http://nas/caf%C3%A9/media' })
+  it('accepts escapes that are not separators or dot segments once decoded, and shows the one spelling it sends', () => {
+    expect(normalizeServerURL('http://nas/Media%20Archive')).toEqual({ value: 'http://nas/Media%20Archive' })
+    expect(normalizeServerURL('http://nas/media%2Earchive')).toEqual({ value: 'http://nas/media.archive' })
+    expect(normalizeServerURL('http://nas/caf%c3%a9/media')).toEqual({ value: 'http://nas/caf%C3%A9/media' })
+    expect(normalizeServerURL('http://nas/café/"x"')).toEqual({ value: 'http://nas/caf%C3%A9/%22x%22' })
     expect(normalizeServerURL('http://nas/a.b/..c')).toEqual({ value: 'http://nas/a.b/..c' })
   })
 
   // Android removes dot segments and refuses a zone id before contacting, so neither could be the address shown.
-  it.each(['http://[FE80::1%25en0]:8080/', 'http://nas/Media/%2e%2e', 'http://nas/Media/..', 'http://nas/./Media', 'http://nas/a//b', 'http://nas/a%2Fb', 'http://nas/a%5cb', 'http://nas/a%00', 'http://nas/a%zz', 'http://nas/a%', 'http://nas/a\u0001b'])(
+  it.each(['http://[FE80::1%25en0]:8080/', 'http://nas/Media/%2e%2e', 'http://nas/Media/.%2E', 'http://nas/Media/..', 'http://nas/old/../media', 'http://nas/./Media', 'http://nas/a//b', 'http://nas/a%2Fb', 'http://nas/a%5cb', 'http://nas/a%00', 'http://nas/a%1F', 'http://nas/a%7f', 'http://nas/a%zz', 'http://nas/a%', 'http://nas/a%FF', 'http://nas/a\u0001b', 'http://nas/a\\b', 'http://nas/\ud800'])(
     'refuses %j, which the HTTP stack would rewrite or refuse',
     (input) => {
       expect(normalizeServerURL(input)).toHaveProperty('error')

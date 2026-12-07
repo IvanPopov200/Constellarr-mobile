@@ -4,6 +4,8 @@ The app runs in a development build: a native shell that loads the JavaScript
 from a dev server (Metro). The shell is rebuilt only when a native dependency or
 `app.json` changes; everything else is a reload.
 
+The development client's network inspector is off (`networkInspector: false` for both platforms under `expo-build-properties` in `app.json`), because it would forward every request, passwords and tokens included, to Metro.
+
 With the Android SDK or Xcode on the machine you work on, `npm run android` and
 `npm run ios` do all of it. The rest of this page is for the other case: working
 on a Linux machine with the devices on a Mac reached over SSH.

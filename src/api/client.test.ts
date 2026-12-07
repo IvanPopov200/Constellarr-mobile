@@ -71,10 +71,25 @@ describe('redirects', () => {
     expect((failure as Error).message).toContain('forwards to http://nas:8080/constellarr, which')
   })
 
-  it('still refuses one whose target it cannot tell, as a browser reports it', async () => {
-    const failure = await createClient(connection, redirecting()).get('/movies').catch((error: unknown) => error)
-    expect(failure).toMatchObject({ kind: 'redirected', message: expect.stringContaining('somewhere else') })
+  it('suggests no address when the destination is the one entered, another page, or cannot be told', async () => {
     const opaque = jest.fn(async () => ({ type: 'opaqueredirect', status: 0, headers: new Headers() })) as unknown as typeof fetch
-    await expect(createClient(connection, opaque).get('/movies')).rejects.toMatchObject({ kind: 'redirected' })
+    const base = { serverURL: 'https://nas.example.com/Media%20Archive', token: '' }
+    for (const [fetcher, serverURL] of [
+      [redirecting('/Media%20Archive/api/v1/auth/status/'), base.serverURL],
+      [redirecting('HTTPS://NAS.example.com:443/Media%20Archive/api/v1/auth/status'), base.serverURL],
+      [redirecting('https://sso.example.com/login?next=/Media%20Archive/api/v1/auth/status'), base.serverURL],
+      [redirecting(), connection.serverURL],
+      [opaque, connection.serverURL],
+    ] as const) {
+      const failure = await createClient({ serverURL, token: '' }, fetcher).get('/auth/status').catch((error: unknown) => error)
+      expect(failure).toMatchObject({ kind: 'redirected', message: expect.stringContaining('the app does not follow redirects') })
+      expect((failure as Error).message).not.toContain('nas')
+    }
+  })
+
+  it('suggests the address when the same API moves to another scheme, host, or base path', async () => {
+    const moved = async (location: string) => ((await createClient({ serverURL: 'http://nas:8080/media', token: '' }, redirecting(location)).get('/auth/status').catch((error: unknown) => error)) as Error).message
+    expect(await moved('https://nas/media/api/v1/auth/status')).toContain('forwards to https://nas/media, which')
+    expect(await moved('/constellarr/api/v1/auth/status/')).toContain('forwards to http://nas:8080/constellarr, which')
   })
 })
