@@ -30,16 +30,26 @@ const labels: Record<Way, string> = { local: 'Password', jellyfin: 'Jellyfin', c
 // Signed-out calls need no token; the server ignores one it cannot read on its public routes.
 const anonymous = (serverURL: string) => createClient({ serverURL, token: '' })
 
-// The web app's Connect a phone link, constellarr://connect?server=…&code=…, opens here; each new link starts over.
+// The web app's Connect a phone link, constellarr://connect?server=…&code=…, opens here; each new link starts over, but a
+// cancelled sign-in the keystore kept is still reported, since it may return on the next launch.
 export function ConnectScreen() {
   const params = useLocalSearchParams()
   const link = parseLink(params)
-  return <Connect key={JSON.stringify(link)} link={link && 'value' in link ? link.value : null} linkError={link && 'error' in link ? link.error : undefined} />
+  const [undoFailed, setUndoFailed] = useState<string>()
+  return (
+    <Connect
+      key={JSON.stringify(link)}
+      link={link && 'value' in link ? link.value : null}
+      linkError={link && 'error' in link ? link.error : undefined}
+      undoFailed={undoFailed}
+      onUndoFailed={setUndoFailed}
+    />
+  )
 }
 
 // First the address, checked against the server; then a password, Jellyfin, a pairing code, or a pasted token.
 // A link only pairs with the server it names, shown in full, until the person chooses to enter an address instead.
-function Connect({ link, linkError }: { link: Link | null; linkError?: string }) {
+function Connect({ link, linkError, undoFailed, onUndoFailed }: { link: Link | null; linkError?: string; undoFailed?: string; onUndoFailed: (message: string) => void }) {
   const { connect } = useSession()
   const [linked, setLinked] = useState(link)
   const [address, setAddress] = useState('')
@@ -51,7 +61,6 @@ function Connect({ link, linkError }: { link: Link | null; linkError?: string })
   const [token, setToken] = useState('')
   const [addressError, setAddressError] = useState(linkError)
   const [error, setError] = useState<string>()
-  const [undoFailed, setUndoFailed] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [{ run, cancel }] = useState(() => createJob(setBusy))
 
@@ -118,7 +127,7 @@ function Connect({ link, linkError }: { link: Link | null; linkError?: string })
         await connect(next, signal)
       },
       () => undefined,
-      (failure) => (failure instanceof UndoFailed ? setUndoFailed(failure.message) : setError(signInProblem(failure, method))),
+      (failure) => (failure instanceof UndoFailed ? onUndoFailed(failure.message) : setError(signInProblem(failure, method))),
     )
   }
 
