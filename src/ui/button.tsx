@@ -10,6 +10,8 @@ export function Button({ label, variant = 'primary', busy = false, disabled, ...
   const primary = variant === 'primary'
   return (
     <Pressable
+      // Without a label, Android leaves "busy" as the button's spoken name after the spinner goes.
+      accessibilityLabel={label}
       {...props}
       accessibilityRole="button"
       accessibilityState={{ busy, disabled: disabled ?? false }}
