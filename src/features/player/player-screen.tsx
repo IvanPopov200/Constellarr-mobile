@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { router, useLocalSearchParams } from 'expo-router'
-import * as ScreenOrientation from 'expo-screen-orientation'
+import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
@@ -13,17 +12,6 @@ import { formatTime, resumePoint } from '@/features/player/time'
 import { targetFromParams } from '@/player/route'
 import { useApi } from '@/session/session'
 import { colors } from '@/theme/tokens'
-
-// Films want the long edge; whatever the app allowed before comes back when the player closes.
-function useLandscape() {
-  useEffect(() => {
-    const previous = ScreenOrientation.getOrientationLockAsync()
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {})
-    return () => {
-      previous.then((lock) => ScreenOrientation.lockAsync(lock)).catch(() => ScreenOrientation.unlockAsync().catch(() => {}))
-    }
-  }, [])
-}
 
 export function PlayerScreen() {
   const target = targetFromParams(useLocalSearchParams())
@@ -40,7 +28,6 @@ export function PlayerScreen() {
     gcTime: 0,
     retry: false,
   })
-  useLandscape()
 
   const close = () => router.back()
   const closeAction = { label: 'Close', onPress: close }
@@ -88,6 +75,8 @@ export function PlayerScreen() {
 
   return (
     <View style={styles.root}>
+      {/* Films want the long edge; the navigator gives back the previous screen's orientation as the player leaves. */}
+      <Stack.Screen options={{ orientation: 'landscape' }} />
       <StatusBar hidden />
       {content}
     </View>
