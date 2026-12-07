@@ -41,7 +41,7 @@ type TitleRequest = MediaRequest & { mediaType: TitleType }
 // The library entry an approval would change, so its confirmation says what the server will really do; unreadable
 // when the title is in the library but this account cannot read it, unknown when Explore cannot say whether it is there,
 // loading until it is known. Explore's title lookup needs library.read too, so without it only the request can tell.
-function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: LibraryEntry | null | 'unreadable' } {
+export function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: LibraryEntry | null | 'unreadable' } {
   const client = useApi()
   const readable = useSession().can('library.read')
   const title = useQuery({
