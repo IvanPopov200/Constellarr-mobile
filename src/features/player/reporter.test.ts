@@ -84,6 +84,28 @@ describe('createReporter', () => {
       ['progress', 101, false],
       ['stopped', 101, false],
     ])
+    expect(send).toHaveBeenLastCalledWith('stopped', expect.objectContaining({ failed: true }))
+  })
+
+  it('closes during an unconfirmed seek back from the end at the confirmed position, as failed, so it is not the end', () => {
+    const { send, reporter } = setup(5370)
+    reporter.start()
+    reporter.tick(5370)
+    reporter.seeked(100)
+    expect(reporter.ended(5400)).toBe(false)
+    reporter.stop()
+    expect(send).toHaveBeenLastCalledWith('stopped', { position: 5370, paused: false, failed: true })
+  })
+
+  it.each([
+    ['a known', 5400],
+    ['an unknown', 0],
+  ])('does not take a stop before the first sample of a resume for the end, with %s runtime', (_, duration) => {
+    const { send, reporter } = setup(5380)
+    reporter.start()
+    expect(reporter.ended(duration)).toBe(false)
+    reporter.stop()
+    expect(send).toHaveBeenLastCalledWith('stopped', { position: 5380, paused: false, failed: true })
   })
 
   it('stops once, with the last position the engine reported, and cancels a pending report', () => {
@@ -160,6 +182,7 @@ describe('createReporter', () => {
   it('stops at the end of the film when it ends near the confirmed clock, whatever the clock last said', () => {
     const { send, reporter } = setup(5370)
     reporter.start()
+    reporter.tick(5370)
     expect(reporter.ended(5400)).toBe(true)
     reporter.stop()
     expect(events(send).at(-1)).toEqual(['stopped', 5400, false])
@@ -181,6 +204,7 @@ describe('createReporter', () => {
   it('takes an end for the end of the film when the runtime is unknown', () => {
     const { reporter } = setup(100)
     reporter.start()
+    reporter.tick(100)
     expect(reporter.ended(0)).toBe(true)
   })
 
@@ -226,6 +250,7 @@ describe('createReporter', () => {
   it('says an ordinary stop did not fail', () => {
     const { send, reporter } = setup()
     reporter.start()
+    reporter.tick(0)
     reporter.stop()
     expect(send).toHaveBeenLastCalledWith('stopped', { position: 0, paused: false, failed: false })
   })

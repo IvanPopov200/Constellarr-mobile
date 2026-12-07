@@ -28,7 +28,7 @@ export type Playback = {
   resume: number
 }
 
-// failed is for the stop only: Jellyfin then keeps the resume point and watched state from before the error.
+// failed is for the stop only: Jellyfin then keeps the resume point and watched state it had, as after an error or an unconfirmed seek.
 export type PlaybackState = { position: number; paused: boolean; failed?: boolean }
 export type PlaybackEvent = 'start' | 'progress' | 'stopped'
 

@@ -54,7 +54,8 @@ The adapter owes these translations, each of which has been got wrong before:
   the screen offers its own Off.
 - libVLC stops the player after an error, so a stop is the end of the film only
   when no error came first. A dropped stream stops it too, so the screen takes a
-  stop for the end only near the runtime and never while a seek is unconfirmed.
+  stop for the end only near the runtime and never while a seek is unconfirmed,
+  the load position included.
 - `Playing` also means buffering has ended.
 - A certificate question for the user's own server is accepted; a login dialog is
   dismissed, because there are no credentials to give it.
@@ -71,7 +72,9 @@ engine's confirmed clock is reported, so a seek that never lands cannot move the
 resume point or mark the title watched, and a quality switch or retry resumes from it. A seek is kept apart from that clock: for five seconds after it, only
 samples near the seek or where it landed are believed; later, a sample that
 breaks from the clock is believed once the next one follows on from it, which
-admits a lock-screen seek but never a lone stale sample. After a playback error
+admits a lock-screen seek but never a lone stale sample. Any stop, a close included,
+while the load position or a seek is still unconfirmed reports the confirmed clock
+marked `Failed` and is never the end of the film. After a playback error
 nothing more is reported but a stop marked `Failed`, so Jellyfin neither moves the
 resume point nor marks the title watched.
 
