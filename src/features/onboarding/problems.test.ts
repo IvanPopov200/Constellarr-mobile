@@ -39,3 +39,11 @@ describe('signInProblem', () => {
     expect(signInProblem(new ApiError('unauthorized', 'authentication required', 401), 'token')).toMatch(/did not accept that token/)
   })
 })
+
+describe('a forwarding address', () => {
+  it('says where it forwards instead of blaming the password', () => {
+    const forwarded = new ApiError('redirected', 'This server address forwards to https://nas.example.com, which the app does not follow. Connect with that address instead.', 308)
+    expect(addressProblem(forwarded)).toBe(forwarded.message)
+    expect(signInProblem(forwarded, 'local')).toBe(forwarded.message)
+  })
+})

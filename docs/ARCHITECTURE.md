@@ -79,6 +79,10 @@ every 20 s), is dropped and retried, so polling takes over.
   The address is parsed once, and the same canonical form is shown, classified,
   and contacted; a `%` is allowed only as an IPv6 zone id, and an http address
   that does not parse counts as public.
+- Requests that carry the token or a secret never follow a redirect, which would
+  resend them wherever it points without that warning: the client and the event
+  stream fetch with `redirect: 'manual'`, and a 3xx answer is an `ApiError` of
+  kind `redirected` naming the address to connect with instead.
 - Signing out drops the connection, its queries, and the event stream at once,
   then revokes the token in the background. Only tokens this app minted, by
   signing in or pairing, are revoked; a pasted token may be shared with scripts

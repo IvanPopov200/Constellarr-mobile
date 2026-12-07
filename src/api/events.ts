@@ -58,7 +58,7 @@ export async function streamEvents(client: ApiClient, onOpen: () => void, onEven
   try {
     let response: Awaited<ReturnType<typeof fetcher>>
     try {
-      response = await quiet(fetcher(uri, { headers: { ...headers, Accept: 'text/event-stream' }, signal: attempt.signal }))
+      response = await quiet(fetcher(uri, { headers: { ...headers, Accept: 'text/event-stream' }, redirect: 'manual', signal: attempt.signal }))
     } catch {
       if (signal.aborted) return
       throw new ApiError('network', 'The server could not be reached.')

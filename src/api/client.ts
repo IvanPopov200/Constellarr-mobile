@@ -1,6 +1,6 @@
 export type Connection = { serverURL: string; token: string }
 
-export type ApiErrorKind = 'network' | 'unauthorized' | 'forbidden' | 'notFound' | 'rateLimited' | 'invalid' | 'server'
+export type ApiErrorKind = 'network' | 'unauthorized' | 'forbidden' | 'notFound' | 'rateLimited' | 'invalid' | 'server' | 'redirected'
 
 // Callers branch on kind; message is the server's own sentence and is safe to show. body is the decoded answer, for its structured flags.
 export class ApiError extends Error {
@@ -43,15 +43,28 @@ export function apiURL(serverURL: string, path: string, query?: Query) {
   return `${serverURL.replace(/\/+$/, '')}/api/v1${path}${search ? `?${search}` : ''}`
 }
 
+// The address the server forwards to, less the API path, for the person to enter instead; undefined when it cannot be told.
+function forwardedTo(requestURL: string, location: string | null) {
+  try {
+    return location ? new URL(location, requestURL).href.split('/api/v1/')[0].replace(/\/+$/, '') : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function createClient(connection: Connection, fetcher: typeof fetch = fetch): ApiClient {
   const headers = { Authorization: `Bearer ${connection.token}` }
 
   async function request<T>(method: string, path: string, { query, body, signal, onHeaders }: RequestOptions = {}): Promise<T> {
+    const url = apiURL(connection.serverURL, path, query)
     let response: Response
     try {
-      response = await fetcher(apiURL(connection.serverURL, path, query), {
+      response = await fetcher(url, {
         method,
         signal,
+        // A followed redirect would resend the token, a password, or a pairing code wherever it points, http:// included,
+        // without the warning the typed address passed, so the person enters the final address instead.
+        redirect: 'manual',
         // The server refuses writes that are not JSON, including ones with nothing to say.
         headers: method === 'GET' ? headers : { ...headers, 'Content-Type': 'application/json' },
         body: method === 'GET' || method === 'DELETE' ? undefined : JSON.stringify(body ?? {}),
@@ -59,6 +72,10 @@ export function createClient(connection: Connection, fetcher: typeof fetch = fet
     } catch (error) {
       if (signal?.aborted) throw error
       throw new ApiError('network', 'The server could not be reached.')
+    }
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+      const target = forwardedTo(url, response.headers.get('location'))
+      throw new ApiError('redirected', target ? `This server address forwards to ${target}, which the app does not follow. Connect with that address instead.` : 'This server address forwards somewhere else, which the app does not follow. Connect with the address your browser ends up at instead.', response.status)
     }
     const text = await response.text()
     let payload: unknown
