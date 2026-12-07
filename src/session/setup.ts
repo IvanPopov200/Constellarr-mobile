@@ -27,3 +27,13 @@ export function parseSetup(text: string): Parsed<Connection> {
   const address = normalizeServerURL(serverURL)
   return 'error' in address ? address : { value: { serverURL: address.value, token } }
 }
+
+// The name this phone gives its token, shown with the account's devices in the web app; the server allows 64 characters.
+export function deviceName(name: string | undefined, os: string) {
+  const trimmed = name?.trim().slice(0, 64)
+  return trimmed || (os === 'ios' ? 'iPhone' : 'Android phone')
+}
+
+// The link the web app's Connect a phone shows: constellarr://connect?server=<address>&code=<code>.
+// Codes are base32, so case and spacing typed by hand do not matter.
+export const normalizeCode = (code: string) => code.replace(/[\s-]/g, '').toUpperCase()
