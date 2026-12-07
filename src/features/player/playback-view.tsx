@@ -80,7 +80,7 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
     engine.current?.seek(to)
     setPosition(to)
     setWaiting(true)
-    reporter.seeked(to)
+    reporter.seeked()
   }
 
   const fail = () => {
@@ -120,8 +120,9 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
         // Jellyfin's runtime wins; a converted stream reports only what the transcoder has made so far.
         onDuration={(seconds) => setDuration((known) => (known > 0 ? known : seconds))}
         onTracks={setTracks}
+        // The screen shows a seek's target only until the engine next reports where it is.
         onProgress={(seconds) => {
-          if (!reporter.tick(seconds)) return
+          reporter.tick(seconds)
           setPosition(seconds)
           setWaiting(false)
         }}
@@ -141,7 +142,7 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
 
       <Pressable style={StyleSheet.absoluteFill} accessibilityLabel={controls ? 'Hide controls' : 'Show controls'} onPress={() => (controls ? setControls(false) : wake())} />
 
-      {/* libVLC reports buffering all through healthy playback, so the spinner follows the clock instead. */}
+      {/* libVLC reports buffering all through healthy playback, so the spinner waits for the clock to report instead. */}
       {waiting && !paused && !failed ? <ActivityIndicator style={StyleSheet.absoluteFill} size="large" color={colors.foreground} pointerEvents="none" /> : null}
 
       {controls && !failed ? (

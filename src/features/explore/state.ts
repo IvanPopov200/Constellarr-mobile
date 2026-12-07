@@ -144,7 +144,8 @@ export function describeApproval(title: string, choice: AddChoice, entry: Librar
   if (entry === null) return added
   const tv = choice.mediaType === 'tv'
   const change = tv && monitors ? `It will be monitored for ${episodes[choice.monitor]}.` : monitors ? 'It will be monitored.' : 'It keeps its current monitoring.'
-  const unknown = `${change} It keeps its own download setting: if that downloads automatically, Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}.`
+  const files = tv ? 'episode files' : 'file'
+  const unknown = `${change} It keeps its own download setting: if that downloads automatically, Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}, which may replace any ${files} it already has.`
   // Unknown leads with what may download, so None never opens with a promise that nothing is.
   if (entry === undefined) return `If ${title} is already in the library, its settings are kept. ${unknown} If not, ${added}`
   const place = placeText(where)
@@ -154,13 +155,14 @@ export function describeApproval(title: string, choice: AddChoice, entry: Librar
   const changed = tv && monitors ? change : !entry.monitored ? 'It will be monitored.' : !monitors ? (tv ? 'It keeps its current monitoring.' : 'It stays monitored.') : ''
   // Files are complete only against the profile of a monitored title, so monitoring it or changing its profile may start an upgrade.
   const upgrade = (!entry.monitored && monitors) || (!!choice.profileId && choice.profileId !== entry.profileId)
+  const replaces = `, which may replace the ${files} it already has`
   const outcome =
     entry.complete && !(tv && monitors)
       ? !upgrade
         ? 'It already has its files, so nothing new is downloaded.'
-        : `It already has its files, but its quality profile may want a better copy: ${entry.autoDownload ? 'Constellarr may search for one and download it' : 'one would wait in Wanted until someone chooses a release'}.`
+        : `It already has its files, but its quality profile may want a better copy: ${entry.autoDownload ? `Constellarr may search for one and download it${replaces}` : 'one would wait in Wanted until someone chooses a release'}.`
       : entry.autoDownload
-        ? `Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}${entry.hasFiles ? `, which may replace the ${tv ? 'episode files' : 'file'} it already has` : ''}.`
+        ? `Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}${entry.hasFiles ? replaces : ''}.`
         : `Nothing downloads automatically; ${tv ? 'episodes wait' : 'it waits'} in Wanted until someone chooses a release.`
   return [intro, changed, outcome].filter(Boolean).join(' ')
 }
