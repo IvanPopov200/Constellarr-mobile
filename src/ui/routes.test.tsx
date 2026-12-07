@@ -1,7 +1,10 @@
-import { router, Stack } from 'expo-router'
+import { router, Stack, useLocalSearchParams } from 'expo-router'
+// The step native linking applies to the URL redirectSystemPath returns; renderRouter's initialUrl skips it.
+import { extractExpoPathFromURL } from 'expo-router/build/fork/extractPathFromURL'
 import { act, getMockContext, renderRouter, testRouter } from 'expo-router/testing-library'
 
 import * as nativeIntent from '@/app/+native-intent'
+import { parseLink } from '@/session/setup'
 import * as tabs from '@/app/(tabs)/_layout'
 import * as tabStack from '@/app/(tabs)/(home,library,downloads,calendar,more)/_layout'
 
@@ -14,11 +17,19 @@ Object.assign(context, {
   '(tabs)/_layout': tabs,
   '(tabs)/(home,library,downloads,calendar,more)/_layout': tabStack,
   '+native-intent': nativeIntent,
+  connect: function Connect() {
+    linked = parseLink(useLocalSearchParams())
+    return null
+  },
 })
+let linked: ReturnType<typeof parseLink> = null
+
+// A URL handed to the app as native linking routes it: through +native-intent, then reduced to a path.
+const opened = (url: string) => `/${extractExpoPathFromURL([], nativeIntent.redirectSystemPath({ path: url, initial: true }))}`
 
 // The tab is the group after (tabs); the stack is every screen in that tab, root first.
 async function at(url: string) {
-  const screen = await renderRouter(context, { initialUrl: url })
+  const screen = await renderRouter(context, { initialUrl: opened(url) })
   return () => {
     let tabs = screen.getRouterState()!
     while (tabs.routes[tabs.index ?? 0].name !== '(tabs)') tabs = tabs.routes[tabs.index ?? 0].state!
@@ -39,6 +50,12 @@ describe('tab routes', () => {
     ['/explore/movie/603', '(more)', ['more/index', 'explore/[type]/[tmdbId]']],
     ['/requests/4', '(more)', ['more/index', 'requests/[id]']],
     ['/downloads/torrent/abc', '(downloads)', ['downloads/index', 'downloads/[protocol]/[id]']],
+    ['constellarr://movies/7', '(library)', ['library/index', 'movies/[id]']],
+    ['constellarr://requests/4?__expo_disable_fab=1', '(more)', ['more/index', 'requests/[id]']],
+    // A development build's launcher wraps the link it was asked to open.
+    [`constellarr://expo-development-client/?url=${encodeURIComponent('http://10.0.0.5:8081/--/movies/7')}`, '(library)', ['library/index', 'movies/[id]']],
+    [`constellarr://open?__expo_url=${encodeURIComponent('http://10.0.0.5:8081/--/downloads/usenet/12')}`, '(downloads)', ['downloads/index', 'downloads/[protocol]/[id]']],
+    [`constellarr://expo-development-client/?url=${encodeURIComponent('http://10.0.0.5:8081')}`, '(home)', ['index']],
   ])('a cold link to %s opens %s', async (url, tab, stack) => {
     const state = await at(url)
     expect(state()).toEqual({ tab, stack })
@@ -63,5 +80,26 @@ describe('tab routes', () => {
     await act(() => router.navigate('/downloads'))
     await testRouter.push('/downloads/usenet/12')
     expect(state()).toEqual({ tab: '(downloads)', stack: ['downloads/index', 'downloads/[protocol]/[id]'] })
+  })
+})
+
+describe('Connect a phone links', () => {
+  // The web app's pairingLink in Constellarr/frontend/src/lib/companion.ts.
+  const pairingLink = (serverURL: string, code: string) => `constellarr://connect?server=${encodeURIComponent(serverURL)}&code=${encodeURIComponent(code)}`
+
+  it.each(['http://192.168.1.10:8080', 'https://nas.example.com/Media&Archive', 'https://nas.example.com/a=b+c%20d', 'http://[fe80::1%25en0]:8080/x'])(
+    'bring %s to the pairing screen exactly as the web app encoded it',
+    async (serverURL) => {
+      linked = null
+      await renderRouter(context, { initialUrl: opened(pairingLink(serverURL, 'ABCD-EF23')) })
+      expect(linked).toEqual({ value: { serverURL, code: 'ABCDEF23' } })
+    },
+  )
+
+  it('survives a development launcher wrapping the link', async () => {
+    linked = null
+    const link = pairingLink('https://nas.example.com/Media&Archive', 'ABCD')
+    await renderRouter(context, { initialUrl: opened(`constellarr://expo-development-client/?url=${encodeURIComponent(link)}`) })
+    expect(linked).toEqual({ value: { serverURL: 'https://nas.example.com/Media&Archive', code: 'ABCD' } })
   })
 })

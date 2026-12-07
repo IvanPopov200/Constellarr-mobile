@@ -119,7 +119,10 @@ Requesting happens on Explore and title pages; Requests is the administrator's
 view (backlog #25, #26). A link from outside the app has no current tab, so
 `src/app/+native-intent.ts` sends a shared URL to the tab that owns it: movies,
 TV, and music to Library, Explore and Requests to More, transfers to Downloads.
-A link that already names a group (`/(calendar)/movies/7`) is left alone.
+A link that already names a group (`/(calendar)/movies/7`) is left alone. It first
+unwraps a development launcher's link (`?url=` or `__expo_url=`), and turns a
+Connect link into an internal `/connect` path whose query stays encoded, so an
+address holding `&`, `=`, or `%` reaches the pairing screen as the web app sent it.
 
 A feature adds its detail routes inside its folder in the shared group
 (`downloads/…`, `explore/…`, `requests/…`, `movies/…`) and its own screens under
