@@ -16,9 +16,16 @@ The server is the product; this app is a way to hold it. Server behaviour that
 makes the phone experience worse is a server task, not something to work around
 here: see Server changes below.
 
+## Version 0.1
+
+Home, Library with playback, Downloads, Calendar, Requests, and Explore.
+Administration stays in the web app. Music playback, offline downloads, widgets,
+and push notifications come later.
+
 ## Decisions
 
-Treat these as proposals until the owner has agreed to them.
+Agreed with the owner. The player engine alone is provisional until it passes
+the acceptance list in `docs/PLAYER.md`.
 
 - Expo SDK 58 (React Native 0.88, New Architecture, Hermes) with TypeScript in
   strict mode, Expo Router with native tabs, and the React Compiler.
@@ -125,6 +132,8 @@ build against the agreed shape.
   `fetch`, parsing, formatting, permission gates, playback reporting. No coverage
   targets, no snapshots of markup, no tests of trivial components.
 - Verify interface changes in the running app and say what was exercised and what
-  was not. Player changes are verified on a real device against real files.
+  was not. `docs/DEVICES.md` explains how to get the app onto an emulator or
+  simulator, including ones on another machine. Player changes are verified on a
+  real device against real files.
 - `npx expo export --platform android --platform ios` proves the app bundles when
   no device is at hand; it proves nothing about native code.

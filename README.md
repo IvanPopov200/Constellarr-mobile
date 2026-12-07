@@ -25,6 +25,9 @@ npm run ios          # macOS only
 npm start            # start the dev server for an installed development build
 ```
 
+[docs/DEVICES.md](docs/DEVICES.md) covers working on Linux with the simulator and
+emulator on a Mac.
+
 `npm run web` opens the screens in a browser for quick layout work. The browser
 build cannot play video and is not a product.
 
