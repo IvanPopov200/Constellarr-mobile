@@ -53,7 +53,7 @@ adb reverse tcp:8081 tcp:8081
 ```
 
 The first build takes several minutes; later ones are incremental. Stop the
-emulator with `adb emu kill`.
+emulator from the Mac, where its console port is: `ssh $MAC 'zsh -lc "adb emu kill"'`.
 
 ### iOS
 
