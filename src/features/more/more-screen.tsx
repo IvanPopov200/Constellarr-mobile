@@ -1,10 +1,9 @@
 import Constants from 'expo-constants'
-import { Alert } from 'react-native'
 
 import { useSession } from '@/session/session'
 import { signOutNote } from '@/session/sign-out'
 import { Button } from '@/ui/button'
-import { confirm } from '@/ui/confirm'
+import { confirm, notify } from '@/ui/confirm'
 import { List, ListRow } from '@/ui/list'
 import { routes } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
@@ -27,7 +26,7 @@ export function MoreScreen() {
       confirmLabel: 'Sign out',
       action: async () => {
         const note = signOutNote(await signOut())
-        if (note) Alert.alert(note.title, note.message)
+        if (note) notify(note.title, note.message)
       },
     })
 

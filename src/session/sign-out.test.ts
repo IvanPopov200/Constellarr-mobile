@@ -59,7 +59,7 @@ describe('a keystore that keeps the connection', () => {
       title: 'Sign-out may not last',
       message: expect.stringMatching(/signed in again the next time the app opens.*pasted token was not revoked/),
     })
-    expect(signOutNote({ token: 'unrevoked', forgotten: true })).toEqual({ title: 'Signed out on this phone', message: expect.stringContaining('token still works') })
+    expect(signOutNote({ token: 'unrevoked', forgotten: true })).toEqual({ title: 'Signed out on this phone', message: expect.stringContaining('Revocation could not be confirmed') })
     expect(signOutNote({ token: 'revoked', forgotten: true })).toBeNull()
     expect(signOutNote({ token: 'kept', forgotten: true })).toBeNull()
   })

@@ -25,6 +25,7 @@ than building a local version.
 | A search field inside content | `SearchInput` (`ui/search-input`) |
 | A note that must not be missed | `Callout` (`ui/callout`) |
 | Delete, start a download, anything consequential | `confirm()` (`ui/confirm`): says what will happen, keeps a failure on screen |
+| A notice the person must read, such as a sign-out that did not go as promised | `notify()` (`ui/confirm`): the native alert, or the browser's in the web build |
 | Icons | `Icon` (`ui/icon`): name the SF Symbol and the Material Symbol |
 | Sizes, speeds, durations, dates | `ui/format`: `formatBytes`, `formatSpeed`, `formatDuration`, `formatDate`, `formatTime`, `formatRelative` |
 | Buttons, text, fields, empty states | `Button`, `Text`, `TextField`, `EmptyState` |
