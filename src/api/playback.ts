@@ -1,6 +1,6 @@
 import Constants from 'expo-constants'
 
-import { ApiError, type ApiClient } from '@/api/client'
+import { ApiError, redirection, type ApiClient } from '@/api/client'
 
 // Constellarr resolves the title and hands over the account's Jellyfin sign-in; the phone then streams from Jellyfin directly.
 // Agreed in Constellarr-backlog#15.
@@ -72,12 +72,16 @@ function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof f
   const url = (path: string, query: Record<string, string> = {}) => `${base}${path}${Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''}`
 
   async function request<T>(method: 'GET' | 'POST', path: string, query?: Record<string, string>, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const address = url(path, query)
     let response: Response
     try {
-      response = await fetcher(url(path, query), { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) })
+      // Android drops Authorization when a redirect leaves the origin but keeps X-Emby-Authorization, so none is followed.
+      response = await fetcher(address, { method, headers, signal, redirect: 'manual', body: body === undefined ? undefined : JSON.stringify(body) })
     } catch {
       throw new ApiError('network', 'Jellyfin could not be reached. Check that this phone can reach your Jellyfin server.')
     }
+    if (redirection(address, response))
+      throw new ApiError('redirected', 'Jellyfin redirected the request, and the app does not send your Jellyfin sign-in on. Check the Jellyfin address set in Constellarr and any proxy or sign-in page in front of Jellyfin.', response.status)
     // Constellarr checks and replaces the sign-in each time the player asks for it, so trying again is the fix.
     if (response.status === 401) throw new ApiError('unauthorized', 'Jellyfin no longer accepts the sign-in Constellarr gave this phone. Try again to get a new one.', 401)
     if (!response.ok) throw new ApiError(response.status === 404 ? 'notFound' : 'server', `Jellyfin answered ${response.status}.`, response.status)

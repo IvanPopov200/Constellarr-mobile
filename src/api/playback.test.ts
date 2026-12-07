@@ -134,6 +134,23 @@ describe('loadPlayback', () => {
   })
 
   it.each([
+    ['a redirect', new Response(null, { status: 302, headers: { Location: 'https://sso.example/login' } })],
+    ['an opaque redirect', Object.defineProperty(new Response(null), 'type', { value: 'opaqueredirect' })],
+  ])('never follows %s with the Jellyfin sign-in', async (_, answer) => {
+    const { fetcher, client, calls } = server({ ...standard(), '/Items/it1': () => answer })
+    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ kind: 'redirected', message: expect.stringContaining('Jellyfin redirected') })
+    expect((failure as Error).message).not.toContain('sso.example')
+    expect(calls.filter(({ url }) => url.startsWith('https://jf.example')).every(({ init }) => init.redirect === 'manual')).toBe(true)
+  })
+
+  it('never follows a redirect when reporting progress', async () => {
+    const { fetcher, calls } = server({ '/Sessions/Playing/Progress': 307 })
+    await expect(reportPlayback({ session, itemId: 'it1', mediaSourceId: 'src1', playSessionId: 'ps1', method: 'DirectPlay' } as Playback, 'progress', { position: 1, paused: false }, undefined, fetcher)).rejects.toMatchObject({ kind: 'redirected' })
+    expect(calls[0].init.redirect).toBe('manual')
+  })
+
+  it.each([
     [401, 'unauthorized'],
     [500, 'server'],
   ])('turns Jellyfin %i into a %s error', async (status, kind) => {

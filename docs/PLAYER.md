@@ -90,7 +90,16 @@ as agreed in Constellarr-backlog#15. The phone then talks to Jellyfin directly:
 the item for the resume position, `PlaybackInfo` for the play session,
 `/Videos/{id}/stream?static=true` for the original file, external subtitle files
 as extra tracks, and `/Sessions/Playing*` for progress. Media addresses carry the
-token as `ApiKey`, because Jellyfin 12 refuses the legacy `api_key`. When Jellyfin's Quick Connect is off,
+token as `ApiKey`, because Jellyfin 12 refuses the legacy `api_key`. Requests the app
+sends to Jellyfin never follow a redirect: Android drops `Authorization` when one leaves
+the origin but keeps `X-Emby-Authorization`, so a proxy's sign-in page would receive the
+token. A redirect is a failure that names no address. libVLC fetches the stream and
+subtitle addresses itself and follows redirects, with no option to stop it; it sends no
+token header, but the token in the query reaches a redirect's target whenever the
+`Location` repeats the address, as a sign-in page's return link does. The app cannot
+prevent that; it only reaches libVLC after the item and `PlaybackInfo` answered on the
+same server without a redirect, so a proxy that guards the whole Jellyfin address fails
+before a stream address exists. Those addresses are never logged. When Jellyfin's Quick Connect is off,
 the session answers 409 with `passwordRequired`; the player then asks for the
 person's Jellyfin password and sends it once with `POST /api/v1/playback/session`,
 keeping it nowhere. The Original
