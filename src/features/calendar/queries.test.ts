@@ -1,8 +1,10 @@
 import { InfiniteQueryObserver, QueryClient } from '@tanstack/react-query'
+import { waitFor } from '@testing-library/react-native'
 
 import type { AuthUser } from '@/api/auth'
 import type { ApiClient } from '@/api/client'
-import { agendaOptions, keptWindows, loadWindow, refused } from '@/features/calendar/queries'
+import { addDays, windowDays } from '@/features/calendar/agenda'
+import { agendaOptions, keptWindows, loadedRange, loadWindow, refused, todayLoaded } from '@/features/calendar/queries'
 
 // Statuses come from a module that also draws the pulsing dot, which needs the native animation runtime.
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
@@ -36,13 +38,33 @@ describe('agenda windows', () => {
     unsubscribe()
   })
 
-  it('starts no window while another load is in flight', () => {
-    const query = { isFetching: true, fetchNextPage: jest.fn(), fetchPreviousPage: jest.fn() }
-    loadWindow(query, true)
-    loadWindow(query, false)
-    expect(query.fetchNextPage).not.toHaveBeenCalled()
-    expect(query.fetchPreviousPage).not.toHaveBeenCalled()
-    loadWindow({ ...query, isFetching: false }, false)
-    expect(query.fetchPreviousPage).toHaveBeenCalled()
+  const agenda = () => {
+    const get = jest.fn(async (_path: string, _options: { signal: AbortSignal }) => ({ entries: [], sources: [], from: '', to: '' }))
+    const queries = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } })
+    const observer = new InfiniteQueryObserver(queries, agendaOptions({ get } as unknown as ApiClient, '2026-12-07'))
+    return { get, queries, observer, unsubscribe: observer.subscribe(() => undefined) }
+  }
+
+  it('lets a window that is loading finish when another is asked for from the same render', async () => {
+    const { get, observer, unsubscribe } = agenda()
+    await observer.refetch()
+    get.mockClear()
+    await Promise.all([loadWindow(observer, true), loadWindow(observer, false)])
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(get.mock.calls[0][1].signal.aborted).toBe(false)
+    expect(observer.getCurrentResult().data?.pageParams).toEqual(['2026-12-07', addDays('2026-12-07', windowDays)])
+    unsubscribe()
+  })
+
+  it('starts again from today when paging has dropped it, and keeps loaded windows that hold it', async () => {
+    const { queries, observer, unsubscribe } = agenda()
+    await observer.refetch()
+    await observer.fetchNextPage()
+    expect(todayLoaded(queries, '2026-12-07', observer.getCurrentResult().data!.pageParams)).toBe(true)
+    for (let window = 0; window < keptWindows; window++) await observer.fetchNextPage()
+    expect(loadedRange(observer.getCurrentResult().data!.pageParams).from > '2026-12-07').toBe(true)
+    expect(todayLoaded(queries, '2026-12-07', observer.getCurrentResult().data!.pageParams)).toBe(false)
+    await waitFor(() => expect(observer.getCurrentResult().data?.pageParams).toEqual(['2026-12-07']))
+    unsubscribe()
   })
 })

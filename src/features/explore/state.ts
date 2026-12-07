@@ -41,7 +41,8 @@ export function cardStatus(card: Pick<ExploreCard, 'libraryStatus' | 'progress' 
   return card.requestStatus === 'pending' ? { label: 'Requested', tone: 'neutral' } : null
 }
 
-// A request's state in the web app's words; once approved it reports how delivery is going.
+// A request's state in the web app's words; once approved it reports how delivery is going now, since the server keeps
+// an available request available while a replacement download is paused, cancelled, or failing.
 export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' | 'decisionNote'>, canApprove: boolean): RequestState {
   const message = sentence(request.delivery.message)
   switch (request.status) {
@@ -49,15 +50,13 @@ export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' |
       return { label: canApprove ? 'Needs review' : 'Waiting for review', tone: 'neutral', detail: request.delivery.phase === 'failed' && message ? `Last approval failed: ${message}` : undefined }
     case 'approving':
       return message ? { label: 'Approval failed', tone: 'destructive', detail: `${message}. Retrying automatically.` } : { label: 'Approving', tone: 'signal', live: true }
-    case 'available':
-      if (request.delivery.phase !== 'removed') return { label: 'Available', tone: 'success' }
-      break
     case 'rejected':
       return { label: 'Declined', tone: 'neutral', detail: request.decisionNote ? sentence(request.decisionNote) : undefined }
     case 'cancelled':
       return { label: 'Cancelled', tone: 'faint' }
   }
   const progress = request.delivery.progress
+  if (request.delivery.available || request.delivery.phase === 'available') return { label: 'Available', tone: 'success' }
   switch (request.delivery.phase) {
     case 'downloading':
       return statuses.downloading(typeof progress === 'number' ? Math.min(1, Math.max(0, progress)) * 100 : null)
@@ -76,7 +75,7 @@ export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' |
     case 'removed':
       return { label: 'Removed', tone: 'faint', detail: message || undefined }
     default:
-      return { label: 'Approved', tone: 'info' }
+      return request.status === 'available' ? { label: 'Available', tone: 'success' } : { label: 'Approved', tone: 'info' }
   }
 }
 
@@ -122,10 +121,14 @@ export function titleAction(card: Pick<ExploreCard, 'libraryId' | 'requestId'>, 
   return can('requests.write') ? 'request' : null
 }
 
-// Approval reuses the title page's choices.
-export function approvePayload(choice: AddChoice): ApproveInput {
+// Approval reuses the title page's choices. A retry leaves out monitoring the approver did not change, so the server
+// keeps exactly what it saved.
+export function approvePayload(choice: AddChoice, saved?: ApprovalState): ApproveInput {
   const common = { profileId: choice.profileId || undefined, rootId: choice.rootId || undefined }
-  return choice.mediaType === 'movie' ? { ...common, monitored: choice.monitored } : { ...common, monitored: choice.monitor !== 'none', monitorMode: choice.monitor }
+  if (choice.mediaType === 'movie') return { ...common, monitored: choice.monitored }
+  const kept = saved && approvalChoice('tv', saved)
+  if (kept?.mediaType === 'tv' && kept.monitor === choice.monitor) return common
+  return { ...common, monitored: choice.monitor !== 'none', monitorMode: choice.monitor }
 }
 
 export const defaultChoice = (type: TitleType): AddChoice =>
@@ -137,10 +140,18 @@ export function approvalChoice(type: TitleType, saved?: ApprovalState): AddChoic
   if (!saved) return choice
   const places = { profileId: saved.profileId ?? '', rootId: saved.rootId ?? '' }
   if (choice.mediaType === 'movie') return { ...choice, ...places, monitored: saved.monitored }
-  return { ...choice, ...places, monitor: !saved.monitored ? 'none' : saved.monitorMode === 'future' ? 'future' : 'all' }
+  return { ...choice, ...places, monitor: !saved.monitored ? 'none' : ((saved.monitorMode || 'all') as SeriesMonitor) }
 }
 
-const episodes: Record<SeriesMonitor, string> = { all: 'every episode', future: 'episodes that air from now on', none: 'no episodes' }
+const episodes: Record<SeriesMonitor, string> = {
+  all: 'every episode',
+  future: 'episodes that air from now on',
+  none: 'no episodes',
+  missing: 'episodes without a file',
+  existing: 'episodes that already have a file',
+  first: 'the first season',
+  latest: 'the latest season',
+}
 
 type Places = { profile?: string; root?: string }
 const placeText = (where: Places) => [where.profile && `${where.profile} quality`, where.root && `in ${where.root}`].filter(Boolean).join(', ')
@@ -157,26 +168,30 @@ export function describeAdd(title: string, choice: AddChoice, where: Places = {}
   return `${added}. Constellarr will search for ${episodes[choice.monitor]} and download them.`
 }
 
-// A library entry as approval sees it; null when the title is not in the library, undefined when that is unknown.
+// A library entry as approval sees it; null when the title is not in the library, 'unreadable' when it is but this
+// account cannot read it (no library.read), undefined when even that is unknown.
 export type LibraryEntry = { monitored: boolean; autoDownload: boolean; complete: boolean }
 
 // What approving does as the server applies it (approval.go): a new title takes the choices; one already in the library
 // keeps its monitoring and download setting, takes any monitoring and places chosen, and is searched for what is monitored.
-export function describeApproval(title: string, choice: AddChoice, entry: LibraryEntry | null | undefined, where: Places = {}) {
+export function describeApproval(title: string, choice: AddChoice, entry: LibraryEntry | null | 'unreadable' | undefined, where: Places = {}) {
   const monitors = choice.mediaType === 'movie' ? choice.monitored : choice.monitor !== 'none'
   const added = describeAdd(title, { ...choice, search: monitors }, where)
   if (entry === null) return added
-  if (entry === undefined) return `${added} If it is already in the library, it keeps its monitoring and download settings instead.`
   const tv = choice.mediaType === 'tv'
+  const change = tv && monitors ? `It will be monitored for ${episodes[choice.monitor]}.` : monitors ? 'It will be monitored.' : 'It keeps its current monitoring.'
+  const unknown = `${change} It keeps its own download setting: if that downloads automatically, Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}.`
+  if (entry === undefined) return `${added} If it is already in the library instead, its settings are kept. ${unknown}`
   const place = placeText(where)
   const intro = `${title} is already in the library${place ? `; it will use ${place}` : ''}.`
+  if (entry === 'unreadable') return `${intro} Its library settings are not visible to you, so they are kept. ${unknown}`
   if (!entry.monitored && !monitors) return `${intro} It stays unmonitored, so nothing is downloaded.`
-  const change = tv && monitors ? `It will be monitored for ${episodes[choice.monitor]}.` : !entry.monitored ? 'It will be monitored.' : !monitors ? (tv ? 'It keeps its current monitoring.' : 'It stays monitored.') : ''
+  const changed = tv && monitors ? change : !entry.monitored ? 'It will be monitored.' : !monitors ? (tv ? 'It keeps its current monitoring.' : 'It stays monitored.') : ''
   const outcome =
     entry.complete && !(tv && monitors)
       ? 'It already has its files, so nothing new is downloaded.'
       : entry.autoDownload
         ? `Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}.`
         : `Nothing downloads automatically; ${tv ? 'episodes wait' : 'it waits'} in Wanted until someone chooses a release.`
-  return [intro, change, outcome].filter(Boolean).join(' ')
+  return [intro, changed, outcome].filter(Boolean).join(' ')
 }

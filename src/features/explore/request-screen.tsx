@@ -27,9 +27,9 @@ import { TextField } from '@/ui/text-field'
 
 type TitleRequest = MediaRequest & { mediaType: TitleType }
 
-// The library entry an approval would change, so its confirmation says what the server will really do; no entry when
-// that cannot be read (Explore not set up), and loading until it is known.
-function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: LibraryEntry | null } {
+// The library entry an approval would change, so its confirmation says what the server will really do; unreadable
+// without library.read, unknown when Explore cannot say whether the title is in the library, loading until it is known.
+function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: LibraryEntry | null | 'unreadable' } {
   const client = useApi()
   const title = useQuery({ queryKey: ['explore', 'title', request.mediaType, request.providerId], queryFn: ({ signal }) => getTitle(client, request.mediaType, { imdb: request.providerId }, signal) })
   const id = title.data?.card.libraryId
@@ -39,8 +39,9 @@ function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: Lib
   if (title.isPending || (id && item.isPending)) return { loading: true }
   if (!title.data) return { loading: false }
   if (!id) return { loading: false, entry: null }
-  // Series report autoDownload from Constellarr's explore-title-pages work on; before that every series downloads automatically.
-  const entry = item.data && { monitored: item.data.monitored, autoDownload: (item.data as { autoDownload?: boolean }).autoDownload !== false, complete: item.data.status === 'available' }
+  if (!item.data) return { loading: false, entry: 'unreadable' }
+  // Series without autoDownload come from servers on which every series downloads automatically.
+  const entry = { monitored: item.data.monitored, autoDownload: item.data.autoDownload !== false, complete: item.data.status === 'available' }
   return { loading: false, entry }
 }
 
@@ -56,7 +57,7 @@ function TitleApproval({ request, busy, disabled, onApprove }: { request: TitleR
         label="Approve"
         busy={busy || library.loading}
         disabled={disabled || library.loading}
-        onPress={() => onApprove(describeApproval(request.title, choice, library.entry, chosenPlaces(choice, options, !library.entry)), approvePayload(choice))}
+        onPress={() => onApprove(describeApproval(request.title, choice, library.entry, chosenPlaces(choice, options, !library.entry)), approvePayload(choice, request.delivery.approval))}
       />
     </>
   )

@@ -67,7 +67,8 @@ export type QualityProfile = { id: string; name: string }
 export type RootFolder = { id: string; path: string }
 export type AddOptions = { profiles: QualityProfile[]; roots: RootFolder[] }
 
-export type SeriesMonitor = 'all' | 'future' | 'none'
+// Every episode monitoring mode the server keeps (tv/store.go); adding offers the first three.
+export type SeriesMonitor = 'all' | 'future' | 'none' | 'missing' | 'existing' | 'first' | 'latest'
 
 // What the person chose on the title page; an empty profile or root lets the server pick its first one.
 export type AddChoice = { profileId: string; rootId: string; search: boolean } & ({ mediaType: 'movie'; monitored: boolean } | { mediaType: 'tv'; monitor: SeriesMonitor })

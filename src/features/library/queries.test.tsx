@@ -1,10 +1,12 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { renderHook } from '@testing-library/react-native'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook, waitFor } from '@testing-library/react-native'
 import type { ReactNode } from 'react'
 
 import { createClient } from '@/api/client'
+import type { ServerEvent } from '@/api/events'
+import type { Movie } from '@/api/movies'
 
-import { libraryPoll, useMovies, useSeriesList } from './queries'
+import { libraryPoll, useLiveProgress, useMovies, usePlaybackSupported, useSeriesList } from './queries'
 
 let mockLive = false
 const mockFetch = jest.fn(async () => new Response('[]', { status: 200 }))
@@ -12,7 +14,8 @@ const mockClient = createClient({ serverURL: 'http://nas:8080', token: 't' }, mo
 
 // The status words reach this module through the model; their pulse needs the native animation runtime.
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
-jest.mock('@/session/live', () => ({ usePollInterval: (ms: number) => (mockLive ? false : ms), useServerEvents: () => undefined }))
+let mockListener: ((event: ServerEvent) => void) | undefined
+jest.mock('@/session/live', () => ({ useLive: () => mockLive, usePollInterval: (ms: number) => (mockLive ? false : ms), useServerEvents: (listener: (event: ServerEvent) => void) => (mockListener = listener) }))
 jest.mock('@/session/session', () => ({ useApi: () => mockClient, useSession: () => ({ can: () => true }) }))
 
 // The interval TanStack polls this query with, as the mounted hook configured it.
@@ -35,5 +38,65 @@ describe('library grids', () => {
     expect(await pollOf(hook, key)).toBe(libraryPoll)
     mockLive = true
     expect(await pollOf(hook, key)).toBe(false)
+  })
+})
+
+describe('usePlaybackSupported', () => {
+  const answers = (...statuses: number[]) => statuses.forEach((status) => mockFetch.mockResolvedValueOnce(new Response('{}', { status })))
+
+  async function mounted(queries: QueryClient) {
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queries}>{children}</QueryClientProvider>
+    return renderHook(usePlaybackSupported, { wrapper })
+  }
+
+  beforeEach(() => mockFetch.mockClear())
+  afterEach(() => mockFetch.mockReset())
+
+  it('keeps Play disabled while asking, and asks again after a 404 when the next screen opens or the app returns', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    answers(404, 404, 200)
+    const first = await mounted(queries)
+    expect(first.result.current).toBeUndefined()
+    await waitFor(() => expect(first.result.current).toBe(false))
+    const next = await mounted(queries)
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2))
+    expect(next.result.current).toBe(false)
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await waitFor(() => expect(next.result.current).toBe(true))
+    await mounted(queries)
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    queries.clear()
+  })
+
+  it('leaves Play to the player when the check cannot reach the server', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mockFetch.mockRejectedValueOnce(new TypeError('Network request failed'))
+    const hook = await mounted(queries)
+    await waitFor(() => expect(hook.result.current).toBe(true))
+    queries.clear()
+  })
+})
+
+describe('useLiveProgress', () => {
+  const movies = [{ id: 'm1', jobId: 'j1', status: 'downloading', progress: 10 }] as Movie[]
+  const progress = (percent: number) => act(() => mockListener?.({ topic: 'progress', transfer: { topic: 'downloads', id: 'j1', state: 'downloading', percent, bytesPerSecond: 1, remainingSeconds: 1 } } as ServerEvent))
+
+  it('lets a newer catalog answer supersede a live percentage, and drops it when the stream goes down', async () => {
+    mockLive = true
+    const hook = await renderHook(({ updatedAt }: { updatedAt: number }) => useLiveProgress(movies, updatedAt), { initialProps: { updatedAt: 1 } })
+    await progress(10)
+    expect(hook.result.current).toEqual({ j1: 10 })
+    await hook.rerender({ updatedAt: 2 })
+    expect(hook.result.current).toEqual({})
+    await progress(85)
+    expect(hook.result.current).toEqual({ j1: 85 })
+    mockLive = false
+    await hook.rerender({ updatedAt: 2 })
+    expect(hook.result.current).toEqual({})
+    mockLive = true
+    await hook.rerender({ updatedAt: 2 })
+    expect(hook.result.current).toEqual({})
+    await hook.unmount()
   })
 })

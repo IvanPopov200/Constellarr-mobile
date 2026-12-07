@@ -62,10 +62,12 @@ The adapter owes these translations, each of which has been got wrong before:
 The screen, not the engine, owns the controls and their auto-hide, orientation
 (through its route's screen options, so the navigator restores the previous one),
 resume and start over, the quality choice, and reporting progress to Jellyfin on
-a timer and immediately on pause, seek, backgrounding, and close. Reports go one
+a timer and immediately on pause, backgrounding, close, and a seek once the engine
+confirms where it landed. Reports go one
 at a time, so a late progress never lands after a stop, and each has a ten-second
-deadline, so one hung request cannot hold back the stop or the next start. A seek
-is kept apart from the engine's confirmed clock: for five seconds after it, only
+deadline, so one hung request cannot hold back the stop or the next start. Only the
+engine's confirmed clock is reported, so a seek that never lands cannot move the
+resume point or mark the title watched. A seek is kept apart from that clock: for five seconds after it, only
 samples near the seek or where it landed are believed; later, a sample that
 breaks from the clock is believed once the next one follows on from it, which
 admits a lock-screen seek but never a lone stale sample. After a playback error

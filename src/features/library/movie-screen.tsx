@@ -19,7 +19,7 @@ import { ActionRow, Failure, FileSection, HistorySection, PlayButton, Section, S
 export function MovieScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const movie = useMovie(id)
-  const percents = useLiveProgress(movie.data ? [movie.data] : undefined)
+  const percents = useLiveProgress(movie.data ? [movie.data] : undefined, movie.dataUpdatedAt)
   return (
     <Screen onRefresh={movie.refetch}>
       <Stack.Screen options={{ title: movie.data?.metadata.title ?? '', headerLargeTitle: false }} />

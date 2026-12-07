@@ -54,8 +54,8 @@ export function PlayButton({ target, title }: { target: Parameters<typeof player
   const supported = usePlaybackSupported()
   return (
     <View style={styles.play}>
-      <Button label="Play" accessibilityLabel={`Play ${title}`} disabled={!supported} onPress={() => router.push(playerHref(target))} />
-      {!supported && (
+      <Button label="Play" accessibilityLabel={`Play ${title}`} busy={supported === undefined} disabled={!supported} onPress={() => router.push(playerHref(target))} />
+      {supported === false && (
         <Text variant="label" tone="mutedForeground">
           This Constellarr server can’t stream to the app yet.
         </Text>

@@ -62,7 +62,7 @@ export function LibraryScreen() {
 
 function MovieGrid({ header, query }: { header: ReactElement; query: string }) {
   const movies = useMovies()
-  const percents = useLiveProgress(movies.data)
+  const percents = useLiveProgress(movies.data, movies.dataUpdatedAt)
   return <Grid kind="movie" header={header} query={query} source={movies} cards={movies.data?.map(movieCard)} percents={percents} />
 }
 
