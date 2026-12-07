@@ -152,13 +152,13 @@ export function describeApproval(title: string, choice: AddChoice, entry: Librar
   if (entry === 'unreadable') return `${intro} Its library settings are not visible to you, so they are kept. ${unknown}`
   if (!entry.monitored && !monitors) return `${intro} It stays unmonitored, so nothing is downloaded.`
   const changed = tv && monitors ? change : !entry.monitored ? 'It will be monitored.' : !monitors ? (tv ? 'It keeps its current monitoring.' : 'It stays monitored.') : ''
-  // Its files met the current profile; another profile may want a better copy, which the next search looks for.
-  const upgrade = !!choice.profileId && choice.profileId !== entry.profileId
+  // Files are complete only against the profile of a monitored title, so monitoring it or changing its profile may start an upgrade.
+  const upgrade = (!entry.monitored && monitors) || (!!choice.profileId && choice.profileId !== entry.profileId)
   const outcome =
     entry.complete && !(tv && monitors)
       ? !upgrade
         ? 'It already has its files, so nothing new is downloaded.'
-        : `It already has its files, but the new quality profile may want a better copy: ${entry.autoDownload ? 'Constellarr may search for one and download it' : 'one would wait in Wanted until someone chooses a release'}.`
+        : `It already has its files, but its quality profile may want a better copy: ${entry.autoDownload ? 'Constellarr may search for one and download it' : 'one would wait in Wanted until someone chooses a release'}.`
       : entry.autoDownload
         ? `Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}.`
         : `Nothing downloads automatically; ${tv ? 'episodes wait' : 'it waits'} in Wanted until someone chooses a release.`
