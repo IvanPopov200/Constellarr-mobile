@@ -2,6 +2,7 @@ import Constants from 'expo-constants'
 import { Alert } from 'react-native'
 
 import { useSession } from '@/session/session'
+import { signOutNote } from '@/session/sign-out'
 import { Button } from '@/ui/button'
 import { confirm } from '@/ui/confirm'
 import { List, ListRow } from '@/ui/list'
@@ -25,9 +26,8 @@ export function MoreScreen() {
         : 'This phone will forget the server. The API token you pasted is not revoked, since other apps or scripts may use it; revoke it in the web app if nothing needs it.',
       confirmLabel: 'Sign out',
       action: async () => {
-        if ((await signOut()) === 'unrevoked') {
-          Alert.alert('Signed out on this phone', 'The server could not be reached, so this phone’s token still works. Revoke it in the web app under Settings → Connect a phone.')
-        }
+        const note = signOutNote(await signOut())
+        if (note) Alert.alert(note.title, note.message)
       },
     })
 

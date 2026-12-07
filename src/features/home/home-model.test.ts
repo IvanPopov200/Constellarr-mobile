@@ -6,21 +6,21 @@ import type { JellyfinItem } from '@/api/home'
 import type { Movie } from '@/api/movies'
 import type { MediaRequest } from '@/api/requests'
 import type { Series } from '@/api/tv'
+import { ApiError } from '@/api/client'
+import { requestState } from '@/ui/request-status'
 import { statuses } from '@/ui/status'
 import {
   activeTransfers,
   attentionItems,
   comingUp,
   homeSections,
+  homeView,
   jellyfinLabel,
   jellyfinTarget,
-  movieStatus,
   myRequests,
   recentlyAdded,
-  requestStatus,
-  seriesStatus,
   shownFailures,
-  withProgress,
+  type HomeQueries,
 } from '@/features/home/home-model'
 
 // The status vocabulary lives beside its animated dot, which needs native Reanimated.
@@ -31,6 +31,11 @@ const account = (...permissions: Permission[]) => homeSections((permission) => p
 describe('sections by permission', () => {
   it('shows a requester only their own requests', () => {
     expect(account('requests.read', 'requests.write')).toEqual({ jellyfin: false, alerts: false, downloads: false, recent: false, comingUp: false, requests: true })
+  })
+
+  it('shows a reader their own requests, which the server scopes to them, without needing to request', () => {
+    expect(account('requests.read').requests).toBe(true)
+    expect(account('requests.write').requests).toBe(false)
   })
 
   it('shows a viewer the library sections without the queue', () => {
@@ -132,14 +137,6 @@ describe('active transfers', () => {
     const [row] = activeTransfers([job({})], [], true)
     expect(row).toMatchObject({ status: { label: 'Held' }, bytesPerSecond: 0, remainingSeconds: null })
   })
-
-  it('moves a known row from a progress event and asks for a reload otherwise', () => {
-    const jobs = [job({})]
-    expect(withProgress(jobs, { topic: 'downloads', id: 'u1', state: 'downloading', percent: 60, bytesPerSecond: 70, remainingSeconds: 6 })?.[0]).toMatchObject({ bytesDone: 600, bytesPerSecond: 70 })
-    expect(withProgress([torrent({})], { topic: 'torrents', id: 't1', state: 'downloading', percent: 80, bytesPerSecond: 9, remainingSeconds: 2 })?.[0]).toMatchObject({ bytesDone: 800, downloadRate: 9, etaSeconds: 2 })
-    expect(withProgress(jobs, { topic: 'downloads', id: 'other', state: 'downloading', percent: 60, bytesPerSecond: 70, remainingSeconds: 6 })).toBeUndefined()
-    expect(withProgress([job({ bytesTotal: 0 })], { topic: 'downloads', id: 'u1', state: 'downloading', percent: 60, bytesPerSecond: 70, remainingSeconds: 6 })).toBeUndefined()
-  })
 })
 
 const alert = (patch: Partial<Alert>): Alert => ({ name: 'job_stuck', enabled: true, severity: 'warning', firing: true, value: 1, message: '1 jobs have not progressed for more than 120 minutes.', ...patch })
@@ -232,16 +229,15 @@ describe('recently added', () => {
     expect(cards[1]).toMatchObject({ title: 'Severance', meta: '2022', status: null, kind: 'tv' })
   })
 
-  it('shows the library state when a title is not simply there', () => {
-    expect(movieStatus(movie({}))).toBeNull()
-    expect(movieStatus(movie({ status: 'downloading', progress: 40 }))).toEqual(statuses.downloading(40))
-    expect(movieStatus(movie({ status: 'wanted' }))).toEqual(statuses.missing)
-    expect(movieStatus(movie({ status: 'missing' }))).toEqual(statuses.comingSoon())
-    expect(movieStatus(movie({ monitored: false }))).toEqual(statuses.unmonitored)
-    expect(movieStatus(movie({ status: 'import-failed' }))).toEqual(statuses.failed())
-    expect(seriesStatus(show({}))).toBeNull()
-    expect(seriesStatus(show({ wanted: 2 }))).toEqual(statuses.missing)
-    expect(seriesStatus(show({ downloaded: 0 }))).toEqual(statuses.comingSoon())
+  it('shows the library’s state when a title is not simply there', () => {
+    const status = (movies: Movie[], series: Series[]) => recentlyAdded(movies, series).map((card) => card.status)
+    expect(status([movie({}), movie({ id: 'm2', status: 'downloading', progress: 40 }), movie({ id: 'm3', status: 'wanted' }), movie({ id: 'm4', monitored: false })], [])).toEqual(
+      expect.arrayContaining([null, statuses.downloading(40), statuses.missing, statuses.unmonitored]),
+    )
+    expect(status([], [show({})])).toEqual([null])
+    // Every episode has a file, so the series only wants upgrades, as Library says.
+    expect(status([], [show({ wanted: 2 })])).toEqual([statuses.upgradeWanted])
+    expect(status([], [show({ wanted: 2, downloaded: 7 })])).toEqual([statuses.missing])
   })
 })
 
@@ -299,12 +295,84 @@ describe('your requests', () => {
     expect(myRequests(list, 3).map((item) => item.id)).toEqual(['new', 'approved', 'done'])
   })
 
-  it('says how each request is going in the web app’s words', () => {
-    expect(requestStatus(request({})).label).toBe('Waiting for review')
-    expect(requestStatus(request({ status: 'approving', delivery: { phase: '', available: false, message: 'no profile' } })).label).toBe('Approval failed')
-    expect(requestStatus(request({ status: 'approved', delivery: { phase: 'downloading', available: false, progress: 0.42 } }))).toEqual(statuses.downloading(42))
-    expect(requestStatus(request({ status: 'approved', delivery: { phase: 'searching', available: false } })).label).toBe('Searching')
-    expect(requestStatus(request({ status: 'approved' })).label).toBe('Approved')
-    expect(requestStatus(request({ status: 'rejected' })).label).toBe('Declined')
+  it('says how each request is going in the words Requests uses', () => {
+    const label = (patch: Partial<MediaRequest>) => requestState(request(patch), false).label
+    expect(label({})).toBe('Waiting for review')
+    expect(label({ status: 'approving', delivery: { phase: '', available: false, message: 'no profile' } })).toBe('Approval failed')
+    expect(label({ status: 'approved' })).toBe('Approved')
+    expect(label({ status: 'available', delivery: { phase: 'removed', available: false } })).toBe('Removed')
+  })
+})
+
+// A query as Home reads it: answered with data, failed after (or without) loading, or not answered yet.
+const answered = <T,>(data: T) => ({ data, error: null, isError: false, isPending: false })
+const failed = <T,>(data?: T) => ({ data, error: new ApiError('server', 'Upstream failed.'), isError: true, isPending: false })
+const waiting = { data: undefined, error: null, isError: false, isPending: true }
+
+const queries = (patch: Partial<HomeQueries> = {}): HomeQueries => ({
+  jellyfin: answered({ continueWatching: [jellyfin({})], nextUp: [] }),
+  alerts: answered([alert({})]),
+  usenet: answered([job({ id: 'u1' }), job({ id: 'u2', status: 'failed', error: 'no space' })]),
+  torrents: answered([torrent({})]),
+  policy: answered({ effective: { paused: false, held: false } } as never),
+  movies: answered([movie({})]),
+  series: answered([show({})]),
+  comingUp: answered({ entries: [entry({})], sources: [], from: '', to: '' }),
+  requests: answered({ requests: [request({})], canApprove: false, permissions: {} as never }),
+  ...patch,
+})
+
+const everything = account('library.read', 'downloads.read', 'monitoring.read', 'requests.read')
+
+describe('Home after permissions change', () => {
+  it('shows nothing it still holds from a permission the account has lost', () => {
+    const view = homeView(account('requests.read'), queries(), '2026-12-07')
+    expect([view.continueWatching, view.nextUp, view.attention, view.transfers.rows, view.recent.rows, view.comingUp.rows]).toEqual([[], [], [], [], [], []])
+    expect(view.requests.rows).toHaveLength(1)
+  })
+
+  it('drops the alerts but keeps failed downloads when only monitoring is revoked', () => {
+    const view = homeView(account('library.read', 'downloads.read'), queries(), '2026-12-07')
+    expect(view.attention.map((item) => item.key)).toEqual(['usenet:u2'])
+  })
+
+  it('links an alert to Downloads only for an account that may open it', () => {
+    expect(homeView(everything, queries(), '2026-12-07').attention[0]).toMatchObject({ title: 'Stuck downloads', href: '/downloads' })
+    const [stuck] = homeView(account('monitoring.read'), queries(), '2026-12-07').attention
+    expect(stuck.href).toBeUndefined()
+    expect(stuck.detail).toContain('Open System health in the web app.')
+  })
+})
+
+describe('Home when a source fails', () => {
+  it('shows the Usenet rows beside the torrent failure', () => {
+    const view = homeView(everything, queries({ torrents: failed([torrent({})]) }), '2026-12-07')
+    expect(view.transfers.rows.map((row) => row.key)).toEqual(['usenet:u1'])
+    expect(view.transfers.error).toBeInstanceOf(ApiError)
+  })
+
+  it('shows the movie cards beside the TV failure', () => {
+    const view = homeView(everything, queries({ series: failed() }), '2026-12-07')
+    expect(view.recent.rows.map((card) => card.key)).toEqual(['movie:m1'])
+    expect(view.recent.error).toBeInstanceOf(ApiError)
+  })
+
+  it('reports a failed refresh of a list that was empty instead of calling Home empty', () => {
+    const empty = queries({ jellyfin: answered({ continueWatching: [], nextUp: [] }), alerts: answered([]), usenet: answered([]), torrents: answered([]), movies: answered([]), series: answered([]), comingUp: answered({ entries: [], sources: [], from: '', to: '' }), requests: answered({ requests: [], canApprove: false, permissions: {} as never }) })
+    expect(homeView(everything, empty, '2026-12-07').nothing).toBe(true)
+    const view = homeView(everything, { ...empty, comingUp: failed({ entries: [], sources: [], from: '', to: '' }) }, '2026-12-07')
+    expect(view.nothing).toBe(false)
+    expect(view.comingUp).toMatchObject({ rows: [], error: expect.any(ApiError) })
+  })
+
+  it('hides the Jellyfin rails when their refresh fails, whatever was loaded before', () => {
+    const view = homeView(everything, queries({ jellyfin: failed({ continueWatching: [jellyfin({})], nextUp: [jellyfin({})] }) }), '2026-12-07')
+    expect([view.continueWatching, view.nextUp]).toEqual([[], []])
+  })
+
+  it('waits for every source of a section before showing it', () => {
+    const view = homeView(everything, queries({ series: waiting }), '2026-12-07')
+    expect(view.recent).toMatchObject({ rows: [], loading: true })
+    expect(view.nothing).toBe(false)
   })
 })

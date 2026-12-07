@@ -1,4 +1,4 @@
-import { Alert } from 'react-native'
+import { Alert, Platform } from 'react-native'
 
 import { describeError } from '@/ui/errors'
 
@@ -14,6 +14,7 @@ type Confirmation = {
 // Guards a consequential action with the native alert. A failure stays on screen with the reason until dismissed or retried.
 // Resolves true once the action succeeded, false if the person cancelled.
 export function confirm({ title, message, confirmLabel, destructive = true, action }: Confirmation) {
+  if (Platform.OS === 'web') return confirmInBrowser(title, message, confirmLabel, action)
   return new Promise<boolean>((resolve) => {
     const cancel = { text: 'Cancel', style: 'cancel' as const, onPress: () => resolve(false) }
     const run = async () => {
@@ -26,4 +27,18 @@ export function confirm({ title, message, confirmLabel, destructive = true, acti
     }
     Alert.alert(title, message, [cancel, { text: confirmLabel, style: destructive ? 'destructive' : 'default', onPress: run }], { cancelable: true, onDismiss: () => resolve(false) })
   })
+}
+
+// Alert.alert does nothing in the browser build, so the development-only web app asks with the browser's own dialog.
+async function confirmInBrowser(title: string, message: string, confirmLabel: string, action: () => Promise<unknown>) {
+  let question = `${title}\n\n${message}`
+  while (globalThis.confirm(question)) {
+    try {
+      await action()
+      return true
+    } catch (error) {
+      question = `${confirmLabel} failed\n\n${describeError(error).note}\n\nTry again?`
+    }
+  }
+  return false
 }

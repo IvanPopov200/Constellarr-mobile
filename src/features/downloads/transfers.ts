@@ -1,7 +1,6 @@
 import type { Href } from 'expo-router'
 
 import type { Job, JobLink, TorrentJob } from '@/api/downloads'
-import type { Transfer as Progress } from '@/api/events'
 import { routes } from '@/ui/routes'
 import { statuses, type Status } from '@/ui/status'
 
@@ -218,31 +217,4 @@ export function buildQueue(jobs: Job[] = [], torrents: TorrentJob[] = [], paused
     attention: pick('attention').sort(latest),
     finished: pick('finished').sort(latest).slice(0, shownHistory),
   }
-}
-
-// Moves one row's figures from a progress event; undefined means the row is unknown or has no size yet, so reload the list.
-function patch<T extends { id: string; bytesTotal: number }>(rows: T[], id: string, change: (row: T) => Partial<T>) {
-  const index = rows.findIndex((row) => row.id === id)
-  if (index === -1 || rows[index].bytesTotal <= 0) return undefined
-  const next = [...rows]
-  next[index] = { ...rows[index], ...change(rows[index]) }
-  return next
-}
-
-const doneBytes = (total: number, percent: number) => Math.min(total, Math.max(0, Math.round((total * percent) / 100)))
-
-export const patchJobs = (jobs: Job[], progress: Progress) =>
-  patch(jobs, progress.id, (job) => ({ bytesDone: doneBytes(job.bytesTotal, progress.percent), bytesPerSecond: progress.bytesPerSecond }))
-
-export const patchTorrents = (torrents: TorrentJob[], progress: Progress) =>
-  patch(torrents, progress.id, (job) => ({ bytesDone: doneBytes(job.bytesTotal, progress.percent), downloadRate: progress.bytesPerSecond, etaSeconds: progress.remainingSeconds }))
-
-// Progress heard while a list loaded may be newer than the response; it applies only to a row still in that state and behind it.
-export function replayProgress<T extends Job | TorrentJob>(rows: T[], heard: Iterable<Progress>, apply: (rows: T[], progress: Progress) => T[] | undefined) {
-  let next = rows
-  for (const progress of heard) {
-    const row = next.find((item) => item.id === progress.id)
-    if (row?.status === progress.state && row.bytesDone < doneBytes(row.bytesTotal, progress.percent)) next = apply(next, progress) ?? next
-  }
-  return next
 }

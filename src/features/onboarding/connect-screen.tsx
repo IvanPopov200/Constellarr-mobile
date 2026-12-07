@@ -180,6 +180,7 @@ function Connect({ link, linkError }: { link: Link | null; linkError?: string })
                     options={ways.map((value) => ({ value, label: labels[value] }))}
                     value={method}
                     onChange={(next) => {
+                      cancel()
                       setWay(next)
                       forgetTyped()
                     }}

@@ -1,5 +1,5 @@
 import type { Job, JobLink, TorrentJob } from '@/api/downloads'
-import { buildQueue, fromJob, fromTorrent, linkLabel, patchJobs, patchTorrents, sentence, shownHistory } from '@/features/downloads/transfers'
+import { buildQueue, fromJob, fromTorrent, linkLabel, sentence, shownHistory } from '@/features/downloads/transfers'
 
 // The status primitive animates live work; these tests only read its words.
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
@@ -138,27 +138,6 @@ describe('buildQueue', () => {
   it('shows only recent history', () => {
     const finished = Array.from({ length: shownHistory + 5 }, (_, index) => job({ id: `f${index}`, status: 'completed' }))
     expect(buildQueue(finished).finished).toHaveLength(shownHistory)
-  })
-})
-
-describe('progress events', () => {
-  const event = (id: string, topic: 'downloads' | 'torrents' = 'downloads') => ({ topic, id, state: 'downloading', percent: 60.4, bytesPerSecond: 80, remainingSeconds: 5 })
-
-  it('moves one Usenet row and leaves the rest', () => {
-    const jobs = [job(), job({ id: 'u2' })]
-    const next = patchJobs(jobs, event('u1'))!
-    expect(next[0]).toMatchObject({ bytesDone: 604, bytesPerSecond: 80 })
-    expect(next[1]).toBe(jobs[1])
-    expect(jobs[0].bytesDone).toBe(250)
-  })
-
-  it('moves a torrent with its own time left', () => {
-    expect(patchTorrents([torrent()], event('t1', 'torrents'))![0]).toMatchObject({ bytesDone: 604, downloadRate: 80, etaSeconds: 5 })
-  })
-
-  it('asks for a reload when the row is unknown or has no size yet', () => {
-    expect(patchJobs([job()], event('missing'))).toBeUndefined()
-    expect(patchJobs([job({ bytesTotal: 0 })], event('u1'))).toBeUndefined()
   })
 })
 

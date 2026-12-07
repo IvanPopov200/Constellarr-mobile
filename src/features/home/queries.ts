@@ -1,41 +1,38 @@
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useFocusEffect } from 'expo-router'
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 
 import { firingAlerts } from '@/api/alerts'
 import { getCalendar } from '@/api/calendar'
-import { getPolicy, listDownloads, listTorrents, type Job, type TorrentJob } from '@/api/downloads'
 import type { ServerEvent } from '@/api/events'
 import { getJellyfinRows } from '@/api/home'
 import { listMovies } from '@/api/movies'
 import { listRequests } from '@/api/requests'
+import { applyProgress, transferKeys, transferLoaders } from '@/api/transfer-progress'
 import { listSeries } from '@/api/tv'
 import { usePollInterval, useServerEvents } from '@/session/live'
 import { useApi } from '@/session/session'
-import { addDays, upcomingDays, withProgress, type Sections } from '@/features/home/home-model'
+import { addDays, upcomingDays, type Sections } from '@/features/home/home-model'
 
 // Lists another tab also reads share its key and loader, so both read one cache; the rest start with 'home'.
 export const keys = {
   jellyfin: ['home', 'jellyfin'] as const,
   alerts: ['alerts', 'firing'] as const,
-  usenet: ['downloads', 'queue'] as const,
-  torrents: ['torrents', 'queue'] as const,
-  policy: ['downloads', 'policy'] as const,
+  ...transferKeys,
   movies: ['movies', 'list'] as const,
   series: ['tv', 'list'] as const,
   comingUp: (today: string) => ['home', 'coming-up', today] as const,
   requests: ['home', 'requests'] as const,
 }
 
-// Live figures land in the cached rows; a row the cache does not know yet reloads its list once.
-export function applyProgress(queries: QueryClient, event: ServerEvent) {
-  if (event.topic !== 'progress') return
-  const key = event.transfer.topic === 'downloads' ? keys.usenet : keys.torrents
-  const rows = queries.getQueryData<(Job | TorrentJob)[]>(key)
-  if (!rows) return
-  const next = withProgress(rows, event.transfer)
-  if (next) queries.setQueryData(key, next)
-  else queries.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
+// What each section reads, dropped from the cache once the account loses the permission, so it is not shown again.
+const readBy: Record<keyof Sections, QueryKey[]> = {
+  jellyfin: [keys.jellyfin],
+  alerts: [keys.alerts],
+  downloads: [keys.usenet, keys.torrents, keys.policy],
+  recent: [keys.movies, keys.series],
+  comingUp: [['home', 'coming-up']],
+  requests: [keys.requests],
 }
 
 // Every section loads on its own, so the first paint never waits on the slowest one.
@@ -46,11 +43,17 @@ export function useHome(sections: Sections, today: string) {
   const slowPoll = usePollInterval(60_000)
   useServerEvents(useCallback((event: ServerEvent) => sections.downloads && applyProgress(queries, event), [queries, sections.downloads]))
 
+  // The sections the account may not read, as one string so the cache is cleared only when that changes.
+  const revoked = (Object.keys(readBy) as (keyof Sections)[]).filter((section) => !sections[section]).join()
+  useEffect(() => {
+    for (const section of revoked.split(',')) readBy[section as keyof Sections]?.forEach((queryKey) => queries.removeQueries({ queryKey }))
+  }, [queries, revoked])
+
   const jellyfin = useQuery({ queryKey: keys.jellyfin, queryFn: ({ signal }) => getJellyfinRows(client, signal), enabled: sections.jellyfin })
   const alerts = useQuery({ queryKey: keys.alerts, queryFn: ({ signal }) => firingAlerts(client, signal), enabled: sections.alerts, refetchInterval: slowPoll })
-  const usenet = useQuery({ queryKey: keys.usenet, queryFn: ({ signal }) => listDownloads(client, signal), enabled: sections.downloads, refetchInterval: downloadsPoll })
-  const torrents = useQuery({ queryKey: keys.torrents, queryFn: ({ signal }) => listTorrents(client, signal), enabled: sections.downloads, refetchInterval: downloadsPoll })
-  const policy = useQuery({ queryKey: keys.policy, queryFn: ({ signal }) => getPolicy(client, signal), enabled: sections.downloads, refetchInterval: downloadsPoll })
+  const usenet = useQuery({ queryKey: keys.usenet, queryFn: ({ signal }) => transferLoaders.usenet(client, signal), enabled: sections.downloads, refetchInterval: downloadsPoll })
+  const torrents = useQuery({ queryKey: keys.torrents, queryFn: ({ signal }) => transferLoaders.torrents(client, signal), enabled: sections.downloads, refetchInterval: downloadsPoll })
+  const policy = useQuery({ queryKey: keys.policy, queryFn: ({ signal }) => transferLoaders.policy(client, signal), enabled: sections.downloads, refetchInterval: downloadsPoll })
   const movies = useQuery({ queryKey: keys.movies, queryFn: ({ signal }) => listMovies(client, signal), enabled: sections.recent })
   const series = useQuery({ queryKey: keys.series, queryFn: ({ signal }) => listSeries(client, signal), enabled: sections.recent })
   const comingUp = useQuery({
