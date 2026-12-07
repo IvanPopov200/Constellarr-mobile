@@ -1,6 +1,6 @@
 import type { Transfer } from '@/api/events'
 import type { IndexerFailure, MediaFile, Movie, Release } from '@/api/movies'
-import type { Stream } from '@/api/subtitles'
+import type { Sidecar, Stream, SubtitleResult } from '@/api/subtitles'
 import type { Episode, Series } from '@/api/tv'
 import { formatBytes, formatRelative, parseInstant } from '@/ui/format'
 import { statuses, type Status } from '@/ui/status'
@@ -168,6 +168,17 @@ export function refreshWarning(series: Pick<Series, 'monitored' | 'autoDownload'
   if (!series.monitored || series.autoDownload === false || ['none', 'existing'].includes(series.monitorMode)) return null
   const listed = series.monitorMode === 'future' ? 'that air today' : 'that have already aired'
   return `Episodes listed since the last refresh ${listed} will be monitored and searched for. ${queued}`
+}
+
+// A download is saved as video.language[.forced][.hi].format and replaces only a file of exactly that name. The format is
+// read from the downloaded file and the list may be out of date, so a replacement is always disclosed.
+export function subtitleReplacement(sidecars: Sidecar[] | undefined, result: SubtitleResult) {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  const existing = sidecars?.find((sidecar) => same(sidecar.language, result.language) && sidecar.forced === result.forced && sidecar.hi === result.hi && same(sidecar.format, result.format))
+  const recycled = 'and the old one moves to the .recycle folder inside the library folder.'
+  return existing
+    ? `${fileName(existing.path)} is already there with the same name, so the new file replaces it, ${recycled}`
+    : `If a file with exactly the same name is already there, meaning the same language, forced and hearing-impaired flags, and format, the new one replaces it, ${recycled}`
 }
 
 export function releaseFacts(release: Release) {
