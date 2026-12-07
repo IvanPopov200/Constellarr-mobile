@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 
-import { downloadSubtitle, searchSubtitles, type SubtitleResult, type VideoKind } from '@/api/subtitles'
+import { downloadSubtitle, finished, searchSubtitles, type SubtitleResult, type VideoKind } from '@/api/subtitles'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
@@ -30,6 +30,8 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
   const [jobId, setJobId] = useState<string>()
   const job = useSubtitleJob(jobId).data
   const done = job?.status === 'done'
+  // One download at a time, so a second cannot hide how the first ended or race it for the same file name.
+  const downloading = Boolean(jobId) && !(job && finished(job))
   useEffect(() => {
     if (done) void queries.invalidateQueries({ queryKey: ['subtitles', 'detail', kind, id] })
   }, [done, queries, kind, id])
@@ -37,7 +39,10 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
 
   const choose = (result: SubtitleResult) => {
     const existing = detail.data?.sidecars.find((sidecar) => sidecar.language.toLowerCase() === result.language.toLowerCase() && sidecar.forced === result.forced && sidecar.hi === result.hi)
-    const replaces = existing ? ` ${fileName(existing.path)} is already there; a new file with the same name replaces it, and the old one moves to the .recycle folder inside the library folder.` : ''
+    // The list may be missing or out of date, so a replacement is always disclosed.
+    const replaces = existing
+      ? ` ${fileName(existing.path)} is already there; a new file with the same name replaces it, and the old one moves to the .recycle folder inside the library folder.`
+      : ' If a file for this language is already there, the new one replaces it, and the old one moves to the .recycle folder inside the library folder.'
     return confirm({
       title: 'Download these subtitles?',
       message: `${subtitleLabel(result)} subtitles from ${result.providerName} (${result.release || result.fileName}) will be saved next to the video file.${replaces}`,
@@ -77,7 +82,7 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
       </QueryView>
       {can('subtitles.write') && (
         <View style={{ gap: space.md }}>
-          <Button label={search.data ? 'Search again' : 'Search for subtitles'} variant="outline" busy={search.isPending} onPress={() => search.mutate()} />
+          <Button label={search.data ? 'Search again' : 'Search for subtitles'} variant="outline" busy={search.isPending} disabled={downloading} onPress={() => search.mutate()} />
           {job && !done && (
             <Callout tone={job.status === 'failed' ? 'danger' : job.status === 'cancelled' ? 'warning' : 'info'} title={job.status === 'failed' ? 'The subtitles were not downloaded' : undefined}>
               {job.status === 'failed' ? job.error || 'The provider did not deliver them.' : job.status === 'cancelled' ? 'The subtitle download was cancelled.' : 'Downloading the subtitles…'}
