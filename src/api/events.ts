@@ -15,8 +15,10 @@ const topics = new Set(['downloads', 'torrents', 'movies', 'tv', 'music', 'subti
 
 // Splits server-sent event text into complete events and the unfinished tail to carry into the next chunk.
 export function parseEvents(text: string): { events: ServerEvent[]; rest: string } {
-  const blocks = text.replace(/\r\n?/g, '\n').split('\n\n')
-  const rest = blocks.pop() ?? ''
+  // A chunk may end between the \r and \n of one line break, so a trailing \r waits for the next chunk.
+  const held = text.endsWith('\r') ? '\r' : ''
+  const blocks = text.slice(0, text.length - held.length).replace(/\r\n?/g, '\n').split('\n\n')
+  const rest = (blocks.pop() ?? '') + held
   const events: ServerEvent[] = []
   for (const block of blocks) {
     let topic = 'message'
@@ -39,30 +41,45 @@ export function parseEvents(text: string): { events: ServerEvent[]; rest: string
   return { events, rest }
 }
 
-// Holds the stream open until it ends, fails, or signal aborts; onOpen fires once the server accepted it.
-export async function streamEvents(client: ApiClient, onOpen: () => void, onEvent: (event: ServerEvent) => void, signal: AbortSignal, fetcher = streamingFetch) {
+// Holds the stream open until it ends, fails, goes quiet for idleMs, or signal aborts; onOpen fires once the server accepted it.
+// The server comments every 20 s (backend/internal/api/events.go), so silence means a proxy stopped forwarding.
+export async function streamEvents(client: ApiClient, onOpen: () => void, onEvent: (event: ServerEvent) => void, signal: AbortSignal, fetcher = streamingFetch, idleMs = 50_000) {
   const { uri, headers } = client.authorized('/events')
-  let response: Awaited<ReturnType<typeof fetcher>>
+  // Each attempt is aborted and its body released when it finishes for any reason, including a listener that throws.
+  const attempt = new AbortController()
+  const abort = () => attempt.abort()
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  attempt.signal.addEventListener('abort', () => reader?.cancel().catch(() => undefined))
+  signal.addEventListener('abort', abort)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const quiet = <T>(work: Promise<T>) =>
+    Promise.race([work, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new ApiError('network', 'The event stream went quiet.')), idleMs)))]).finally(() => clearTimeout(timer))
   try {
-    response = await fetcher(uri, { headers: { ...headers, Accept: 'text/event-stream' }, signal })
-  } catch {
-    if (signal.aborted) return
-    throw new ApiError('network', 'The server could not be reached.')
-  }
-  if (!response.ok || !response.body) throw new ApiError(response.status === 401 ? 'unauthorized' : 'server', `The event stream answered ${response.status}.`, response.status)
-  onOpen()
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let rest = ''
-  try {
+    let response: Awaited<ReturnType<typeof fetcher>>
+    try {
+      response = await quiet(fetcher(uri, { headers: { ...headers, Accept: 'text/event-stream' }, signal: attempt.signal }))
+    } catch {
+      if (signal.aborted) return
+      throw new ApiError('network', 'The server could not be reached.')
+    }
+    if (!response.ok || !response.body) throw new ApiError(response.status === 401 ? 'unauthorized' : 'server', `The event stream answered ${response.status}.`, response.status)
+    if (!response.headers.get('content-type')?.startsWith('text/event-stream')) throw new ApiError('server', 'The event stream answered with something other than events.')
+    onOpen()
+    reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let rest = ''
     for (;;) {
-      const { done, value } = await reader.read()
+      const { done, value } = await quiet(reader.read())
       if (done) return
       const parsed = parseEvents(rest + decoder.decode(value, { stream: true }))
       rest = parsed.rest
       parsed.events.forEach(onEvent)
     }
-  } catch {
-    if (!signal.aborted) throw new ApiError('network', 'The event stream was interrupted.')
+  } catch (error) {
+    if (signal.aborted) return
+    throw error instanceof ApiError ? error : new ApiError('network', 'The event stream was interrupted.')
+  } finally {
+    signal.removeEventListener('abort', abort)
+    attempt.abort()
   }
 }

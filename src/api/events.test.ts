@@ -21,6 +21,13 @@ describe('parseEvents', () => {
     expect(parseEvents(`${first.rest}ic\ndata: {"id":"a1"}\n\n`).events).toEqual([{ topic: 'music', id: 'a1' }])
   })
 
+  it('holds a line break split between its \\r and \\n until the next chunk', () => {
+    const first = parseEvents('event: progress\r')
+    expect(first.events).toEqual([])
+    const second = parseEvents(`${first.rest}\ndata: {"topic":"downloads","id":"d1","state":"downloading","percent":5,"bytesPerSecond":10,"remainingSeconds":60}\r\n\r\n`)
+    expect(second.events).toEqual([{ topic: 'progress', transfer: { topic: 'downloads', id: 'd1', state: 'downloading', percent: 5, bytesPerSecond: 10, remainingSeconds: 60 } }])
+  })
+
   it('drops an event whose data is not JSON', () => {
     expect(parseEvents('event: movies\ndata: {oops\n\n').events).toEqual([])
   })
@@ -36,8 +43,29 @@ describe('streamEvents', () => {
           controller.close()
         },
       })
-      return new Response(body, { status: 200 })
+      return new Response(body, { status: 200, headers: events })
     })
+  const events = { 'Content-Type': 'text/event-stream' }
+  // A stream that stays open; push sends a chunk, and cancelled records that the app released it.
+  const open = () => {
+    let push = (_: string) => undefined as void
+    const cancelled = jest.fn()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        push = (chunk) => controller.enqueue(new TextEncoder().encode(chunk))
+      },
+      cancel: cancelled,
+    })
+    let signal: AbortSignal | undefined
+    const fetcher = jest.fn(async (_: string, init: { signal: AbortSignal }) => {
+      signal = init.signal
+      // The body is handed over as-is, so cancelling the reader reaches it directly.
+      return { ok: true, status: 200, headers: new Headers(events), body }
+    })
+    return { fetcher, push: (chunk: string) => push(chunk), cancelled, attempt: () => signal }
+  }
+
+  afterEach(() => jest.useRealTimers())
 
   it('opens the stream with the token in a header and delivers events split across chunks', async () => {
     const fetcher = streaming('event: down', 'loads\ndata: {"id":"d1"}\n\n')
@@ -63,5 +91,52 @@ describe('streamEvents', () => {
     const failure = await streamEvents(client, jest.fn(), jest.fn(), new AbortController().signal, failing as never).catch((error: Error) => error)
     expect(failure).toMatchObject({ kind: 'network' })
     expect((failure as Error).message).not.toContain('ctlr_secret')
+  })
+
+  it('refuses an answer that is not an event stream, such as a proxy login page', async () => {
+    const onOpen = jest.fn()
+    const page = jest.fn(async () => new Response('<html>Sign in</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }))
+    await expect(streamEvents(client, onOpen, jest.fn(), new AbortController().signal, page as never)).rejects.toMatchObject({ kind: 'server' })
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('stays open while heartbeats arrive and gives up, releasing the stream, once they stop', async () => {
+    jest.useFakeTimers()
+    const stream = open()
+    const outcome = jest.fn()
+    streamEvents(client, jest.fn(), jest.fn(), new AbortController().signal, stream.fetcher as never, 50_000).then(outcome, outcome)
+    for (let beat = 0; beat < 4; beat++) {
+      await jest.advanceTimersByTimeAsync(20_000)
+      stream.push(': keep-alive\n\n')
+    }
+    expect(outcome).not.toHaveBeenCalled()
+    await jest.advanceTimersByTimeAsync(50_000)
+    expect(outcome).toHaveBeenCalledWith(expect.objectContaining({ kind: 'network', message: 'The event stream went quiet.' }))
+    expect(stream.attempt()?.aborted).toBe(true)
+    expect(stream.cancelled).toHaveBeenCalled()
+  })
+
+  it('releases the stream when a listener throws', async () => {
+    const stream = open()
+    const result = streamEvents(
+      client,
+      () => stream.push('event: movies\ndata: {}\n\n'),
+      () => {
+        throw new Error('listener failed')
+      },
+      new AbortController().signal,
+      stream.fetcher as never,
+    )
+    await expect(result).rejects.toMatchObject({ kind: 'network' })
+    expect(stream.attempt()?.aborted).toBe(true)
+    expect(stream.cancelled).toHaveBeenCalled()
+  })
+
+  it('ends quietly when the app closes it', async () => {
+    const stream = open()
+    const controller = new AbortController()
+    const result = streamEvents(client, () => setTimeout(() => controller.abort(), 0), jest.fn(), controller.signal, stream.fetcher as never)
+    await expect(result).resolves.toBeUndefined()
+    expect(stream.attempt()?.aborted).toBe(true)
   })
 })
