@@ -1,7 +1,7 @@
 import type { Permission } from '@/api/auth'
 import type { MediaRequest } from '@/api/requests'
 import { ApiError } from '@/api/client'
-import { approvalChoice, approvePayload, cardStatus, decisionLabel, decisions, describeAdd, describeApproval, notSetUp, requestLibraryHref, requestState, titleAction } from '@/features/explore/state'
+import { approvalChoice, approvePayload, cardStatus, decisionLabel, decisions, describeAdd, describeApproval, editedFields, notSetUp, requestLibraryHref, requestState, titleAction } from '@/features/explore/state'
 import { routes } from '@/ui/routes'
 
 // The status vocabulary lives beside its animated dot, which needs native Reanimated.
@@ -118,13 +118,27 @@ describe('deciding', () => {
     const saved = { monitored: true, monitorMode: mode, rootId: 'r1' }
     const choice = approvalChoice('tv', saved)
     expect(choice).toMatchObject({ monitor: mode })
-    expect(approvePayload(choice, saved)).toEqual({ profileId: undefined, rootId: 'r1' })
-    expect(approvePayload({ ...choice, monitor: 'all' } as typeof choice, saved)).toEqual({ profileId: undefined, rootId: 'r1', monitored: true, monitorMode: 'all' })
+    expect(approvePayload(choice, [])).toEqual({ profileId: undefined, rootId: undefined })
+    const all = { ...choice, monitor: 'all' } as typeof choice
+    expect(approvePayload(all, editedFields(choice, all))).toEqual({ profileId: undefined, rootId: undefined, monitored: true, monitorMode: 'all' })
     expect(describeApproval('Dark', choice, null)).toMatch(new RegExp(`search for the ${mode} season|episodes (without|that already have) a file`))
   })
   it('keeps a saved unmonitored series unmonitored without restating it', () => {
-    const saved = { monitored: false, monitorMode: 'latest' }
-    expect(approvePayload(approvalChoice('tv', saved), saved)).toEqual({ profileId: undefined, rootId: undefined })
+    expect(approvePayload(approvalChoice('tv', { monitored: false, monitorMode: 'latest' }), [])).toEqual({ profileId: undefined, rootId: undefined })
+  })
+  it('sends a retry only what the approver touched, so it cannot undo what another approver saved since the form opened', () => {
+    // Opened on every episode; another approver saves the latest season meanwhile; this approver only picks a folder.
+    const opened = approvalChoice('tv', { monitored: true, monitorMode: 'all', rootId: 'r1' })
+    const folder = { ...opened, rootId: 'r2' }
+    expect(editedFields(opened, folder)).toEqual(['rootId'])
+    expect(approvePayload(folder, ['rootId'])).toEqual({ profileId: undefined, rootId: 'r2' })
+    // An explicit choice of the mode it opened on is still sent.
+    const latest = { ...opened, monitor: 'latest' as const }
+    expect(approvePayload(opened, editedFields(opened, latest))).toEqual({ profileId: undefined, rootId: undefined, monitored: true, monitorMode: 'all' })
+    const movie = { mediaType: 'movie' as const, monitored: true, search: true, profileId: 'p1', rootId: '' }
+    const unmonitored = { ...movie, monitored: false }
+    expect(approvePayload(movie, [])).toEqual({ profileId: undefined, rootId: undefined })
+    expect(approvePayload(unmonitored, editedFields(movie, unmonitored))).toEqual({ profileId: undefined, rootId: undefined, monitored: false })
   })
 })
 
@@ -149,10 +163,11 @@ describe('describeApproval', () => {
     expect(describeApproval('Inception', movie(true), entry({ monitored: false, autoDownload: false }))).toBe('Inception is already in the library. It will be monitored. Nothing downloads automatically; it waits in Wanted until someone chooses a release.')
     expect(describeApproval('Inception', movie(true), entry({ complete: true }))).toMatch(/already has its files, so nothing new is downloaded/)
   })
-  it('says existing settings are kept and a search may run when whether the title is in the library is unknown', () => {
+  it('leads with the download an existing title may start when whether it is in the library is unknown', () => {
     expect(describeApproval('Inception', movie(false), undefined)).toBe(
-      'Inception will be added to the library, not monitored. Nothing is downloaded. If it is already in the library instead, its settings are kept. It keeps its current monitoring. It keeps its own download setting: if that downloads automatically, Constellarr will search for it and download the best release.',
+      'If Inception is already in the library, its settings are kept. It keeps its current monitoring. It keeps its own download setting: if that downloads automatically, Constellarr will search for it and download the best release. If not, Inception will be added to the library, not monitored. Nothing is downloaded.',
     )
+    expect(describeApproval('Dark', none, undefined)).toMatch(/^If Dark is already in the library, .* Constellarr will search for its monitored episodes/)
   })
   it('never says nothing downloads for a library title the approver cannot read', () => {
     const text = describeApproval('Dark', none, 'unreadable')
