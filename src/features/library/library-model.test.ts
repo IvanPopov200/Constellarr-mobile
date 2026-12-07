@@ -238,12 +238,14 @@ describe('confirmations', () => {
     expect(episodesMonitorWarning('Show Season 2', true, false)).toBeNull()
   })
 
-  it('asks before a refresh that can search, including today’s episode of a series monitoring only future ones', () => {
+  it('asks before every refresh of a series that downloads automatically, including today’s episode of a series monitoring only future ones', () => {
     const monitoring = (monitorMode: string, extra: object = {}) => ({ monitored: true, autoDownload: true, monitorMode, ...extra })
     expect(refreshWarning(monitoring('all'))).toMatch(/^Episodes listed since the last refresh that have already aired will be monitored and searched for\. .*queue a download/)
     expect(refreshWarning(monitoring('future'))).toMatch(/^Episodes listed since the last refresh that air today will be monitored/)
-    expect(refreshWarning(monitoring('none'))).toBeNull()
-    expect(refreshWarning(monitoring('existing'))).toBeNull()
+    // Under None or Existing, an episode monitored by hand can still get an aired date from the refresh.
+    expect(refreshWarning(monitoring('none'))).toMatch(/^A refresh can also change air dates, and monitored episodes that have then aired without a file will be searched for\. .*queue a download/)
+    expect(refreshWarning(monitoring('existing'))).toMatch(/^A refresh can also change air dates/)
+    expect(refreshWarning(monitoring('all'))).toMatch(/A refresh can also change air dates/)
     expect(refreshWarning(monitoring('all', { monitored: false }))).toBeNull()
     expect(refreshWarning(monitoring('all', { autoDownload: false }))).toBeNull()
   })
@@ -273,16 +275,15 @@ describe('confirmations', () => {
 describe('subtitle downloads', () => {
   const sidecar = (extra: Partial<Sidecar>): Sidecar => ({ path: 'Heat/Heat.en.srt', language: 'en', format: 'srt', forced: false, hi: false, source: 'manual', size: 1, updatedAt: '', ...extra })
   const result = { providerId: 'os', providerName: 'OpenSubtitles', fileId: '1', language: 'EN', format: 'srt', forced: false, hi: false, downloads: 1, release: '', fileName: '', score: 0 }
-  it('names the file a download replaces only when its whole name matches', () => {
-    expect(subtitleReplacement([sidecar({ format: 'ass', path: 'Heat/Heat.en.ass' }), sidecar({})], result)).toBe(
-      'Heat.en.srt is already there with the same name, so the new file replaces it, and the old one moves to the .recycle folder inside the library folder.',
-    )
+  const rule = 'If a file with exactly the same name is already there, the new one replaces it, and the old one moves to the .recycle folder inside the library folder.'
+  it('says subtitles of the same kind are there without naming a file the server may not write to', () => {
+    // The server reads Heat.eng.srt as English but writes Heat.en.srt, and picks the format from the download.
+    expect(subtitleReplacement([sidecar({ path: 'Heat/Heat.eng.srt' })], result)).toBe(`EN subtitles are already there. ${rule}`)
+    expect(subtitleReplacement([sidecar({ format: 'ass', path: 'Heat/Heat.en.ass' })], result)).toBe(`EN subtitles are already there. ${rule}`)
   })
-  it('still discloses a replacement when no listed file has the same name', () => {
-    for (const other of [sidecar({ format: 'ass' }), sidecar({ hi: true }), sidecar({ forced: true }), sidecar({ language: 'de' })]) {
-      expect(subtitleReplacement([other], result)).toMatch(/^If a file with exactly the same name is already there, meaning the same language, forced and hearing-impaired flags, and format, the new one replaces it/)
-    }
-    expect(subtitleReplacement(undefined, result)).toMatch(/^If a file with exactly the same name/)
+  it('still discloses a possible replacement when nothing similar is listed', () => {
+    for (const other of [sidecar({ hi: true }), sidecar({ forced: true }), sidecar({ language: 'de' })]) expect(subtitleReplacement([other], result)).toBe(rule)
+    expect(subtitleReplacement(undefined, result)).toBe(rule)
   })
 })
 

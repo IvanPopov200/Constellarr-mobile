@@ -184,6 +184,29 @@ describe('createReporter', () => {
     expect(reporter.ended(0)).toBe(true)
   })
 
+  it.each([
+    ['a clip shorter than the credits allowance', 24],
+    ['an unknown runtime', 0],
+  ])('fails a stop before a seek is confirmed, even for %s', (_, duration) => {
+    const { send, reporter } = setup(0)
+    reporter.start()
+    jest.advanceTimersByTime(1000)
+    reporter.tick(1)
+    reporter.seeked(23)
+    expect(reporter.ended(duration)).toBe(false)
+    reporter.failed()
+    reporter.stop()
+    expect(send).toHaveBeenLastCalledWith('stopped', { position: 1, paused: false, failed: true })
+  })
+
+  it('takes the end once the seek is confirmed', () => {
+    const { reporter } = setup(0)
+    reporter.start()
+    reporter.seeked(23)
+    reporter.tick(23.5)
+    expect(reporter.ended(24)).toBe(true)
+  })
+
   it('after an error sends nothing more but a stop that says playback failed', () => {
     const { send, reporter } = setup(4800)
     reporter.start()

@@ -57,7 +57,11 @@ export function PlayButton({ target, title }: { target: Parameters<typeof player
       <Button label="Play" accessibilityLabel={`Play ${title}`} busy={supported === undefined} disabled={supported !== 'supported'} onPress={() => router.push(playerHref(target))} />
       {supported && supported !== 'supported' && (
         <Text variant="label" tone="mutedForeground">
-          {supported === 'forbidden' ? 'This server streams only to a phone signed in with a password or pairing code, not with an API token.' : 'This Constellarr server can’t stream to the app yet.'}
+          {supported === 'denied'
+            ? 'Your account is not allowed to play from the library.'
+            : supported === 'forbidden'
+              ? 'This server streams only to a phone signed in with a password or pairing code, not with an API token.'
+              : 'This Constellarr server can’t stream to the app yet.'}
         </Text>
       )}
     </View>

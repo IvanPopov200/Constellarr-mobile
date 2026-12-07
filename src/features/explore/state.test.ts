@@ -1,7 +1,8 @@
 import type { Permission } from '@/api/auth'
+import type { AddChoice } from '@/api/discovery'
 import type { MediaRequest } from '@/api/requests'
 import { ApiError } from '@/api/client'
-import { approvalChoice, approvePayload, cardStatus, decisionLabel, decisions, describeAdd, describeApproval, editedFields, notSetUp, requestLibraryHref, requestState, titleAction } from '@/features/explore/state'
+import { approvalChoice, approvePayload, cardStatus, changedChoices, decisionLabel, decisions, describeAdd, describeApproval, notSetUp, requestLibraryHref, requestState, titleAction } from '@/features/explore/state'
 import { routes } from '@/ui/routes'
 
 // The status vocabulary lives beside its animated dot, which needs native Reanimated.
@@ -119,31 +120,28 @@ describe('deciding', () => {
     expect(approvalChoice('movie', { monitored: false, rootId: 'r1' })).toMatchObject({ monitored: false, rootId: 'r1' })
     expect(approvalChoice('movie')).toMatchObject({ monitored: true, profileId: '' })
   })
-  it.each(['latest', 'first', 'missing', 'existing'])('keeps a saved %s monitoring exactly, and leaves it out of the retry unless changed', (mode) => {
-    const saved = { monitored: true, monitorMode: mode, rootId: 'r1' }
-    const choice = approvalChoice('tv', saved)
+  it.each(['latest', 'first', 'missing', 'existing'])('keeps a saved %s monitoring exactly, and leaves it out of the approval unless changed', (mode) => {
+    const choice = approvalChoice('tv', { monitored: true, monitorMode: mode, rootId: 'r1' })
     expect(choice).toMatchObject({ monitor: mode })
-    expect(approvePayload(choice, [])).toEqual({ profileId: undefined, rootId: undefined })
-    const all = { ...choice, monitor: 'all' } as typeof choice
-    expect(approvePayload(all, editedFields(choice, all))).toEqual({ profileId: undefined, rootId: undefined, monitored: true, monitorMode: 'all' })
+    expect(approvePayload({})).toEqual({ profileId: undefined, rootId: undefined })
+    expect(approvePayload(changedChoices(choice, { ...choice, monitor: 'all' } as AddChoice))).toEqual({ profileId: undefined, rootId: undefined, monitored: true, monitorMode: 'all' })
     expect(describeApproval('Dark', choice, null)).toMatch(new RegExp(`search for the ${mode} season|episodes (without|that already have) a file`))
   })
-  it('keeps a saved unmonitored series unmonitored without restating it', () => {
-    expect(approvePayload(approvalChoice('tv', { monitored: false, monitorMode: 'latest' }), [])).toEqual({ profileId: undefined, rootId: undefined })
-  })
-  it('sends a retry only what the approver touched, so it cannot undo what another approver saved since the form opened', () => {
-    // Opened on every episode; another approver saves the latest season meanwhile; this approver only picks a folder.
-    const opened = approvalChoice('tv', { monitored: true, monitorMode: 'all', rootId: 'r1' })
-    const folder = { ...opened, rootId: 'r2' }
-    expect(editedFields(opened, folder)).toEqual(['rootId'])
-    expect(approvePayload(folder, ['rootId'])).toEqual({ profileId: undefined, rootId: 'r2' })
+  it('sends only what the approver touched, first approval or retry, so it cannot undo what another approver saved', () => {
+    // Opened with nothing saved; another approver saves None meanwhile; this approver only picks a folder.
+    const opened = approvalChoice('tv')
+    const edits = changedChoices(opened, { ...opened, rootId: 'r2' })
+    expect(edits).toEqual({ rootId: 'r2' })
+    expect(approvePayload(edits)).toEqual({ profileId: undefined, rootId: 'r2' })
+    // The form then shows the saved None under the folder, and the confirmation promises no download.
+    const shown = { ...approvalChoice('tv', { monitored: false, monitorMode: 'none' }), ...edits } as AddChoice
+    expect(shown).toMatchObject({ monitor: 'none', rootId: 'r2' })
+    expect(describeApproval('Dark', shown, null)).toMatch(/Nothing is downloaded/)
     // An explicit choice of the mode it opened on is still sent.
     const latest = { ...opened, monitor: 'latest' as const }
-    expect(approvePayload(opened, editedFields(opened, latest))).toEqual({ profileId: undefined, rootId: undefined, monitored: true, monitorMode: 'all' })
-    const movie = { mediaType: 'movie' as const, monitored: true, search: true, profileId: 'p1', rootId: '' }
-    const unmonitored = { ...movie, monitored: false }
-    expect(approvePayload(movie, [])).toEqual({ profileId: undefined, rootId: undefined })
-    expect(approvePayload(unmonitored, editedFields(movie, unmonitored))).toEqual({ profileId: undefined, rootId: undefined, monitored: false })
+    expect(approvePayload(changedChoices(latest, opened))).toEqual({ profileId: undefined, rootId: undefined, monitored: true, monitorMode: 'all' })
+    const movie = approvalChoice('movie')
+    expect(approvePayload(changedChoices(movie, { ...movie, monitored: false } as AddChoice))).toEqual({ profileId: undefined, rootId: undefined, monitored: false })
   })
 })
 
@@ -193,8 +191,8 @@ describe('notSetUp', () => {
 
 describe('approval and add wording', () => {
   it('approves with the chosen monitoring and leaves empty choices to the server', () => {
-    expect(approvePayload({ mediaType: 'tv', monitor: 'none', search: true, profileId: '', rootId: 'r2' })).toEqual({ profileId: undefined, rootId: 'r2', monitored: false, monitorMode: 'none' })
-    expect(approvePayload({ mediaType: 'movie', monitored: true, search: true, profileId: 'p1', rootId: '' })).toEqual({ profileId: 'p1', rootId: undefined, monitored: true })
+    expect(approvePayload({ monitor: 'none', rootId: 'r2' })).toEqual({ profileId: undefined, rootId: 'r2', monitored: false, monitorMode: 'none' })
+    expect(approvePayload({ monitored: true, profileId: 'p1', rootId: '' })).toEqual({ profileId: 'p1', rootId: undefined, monitored: true })
   })
   it('says whether adding downloads anything', () => {
     const movie = { mediaType: 'movie' as const, monitored: true, profileId: '', rootId: '' }

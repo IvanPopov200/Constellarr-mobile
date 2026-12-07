@@ -162,23 +162,25 @@ export const movieMonitorWarning = (movie: Movie, monitored: boolean) =>
 export const episodesMonitorWarning = (what: string, seriesMonitored: boolean, monitored: boolean) =>
   monitored && seriesMonitored ? `${what}: aired episodes without a file, or below the quality cutoff, will be searched for. ${queued}` : null
 
-// A refresh can list episodes this series' monitoring would then search for. The server counts today (UTC) as both
-// upcoming and aired, so a series monitoring only future episodes can download today's.
+// A refresh can list episodes this series' monitoring would then search for, and can give any monitored episode, even one
+// monitored by hand under None, an air date that has passed; so every refresh of a series that downloads automatically asks.
+// The server counts today (UTC) as both upcoming and aired, so a series monitoring only future episodes can download today's.
 export function refreshWarning(series: Pick<Series, 'monitored' | 'autoDownload' | 'monitorMode'>) {
-  if (!series.monitored || series.autoDownload === false || ['none', 'existing'].includes(series.monitorMode)) return null
-  const listed = series.monitorMode === 'future' ? 'that air today' : 'that have already aired'
-  return `Episodes listed since the last refresh ${listed} will be monitored and searched for. ${queued}`
+  if (!series.monitored || series.autoDownload === false) return null
+  const listed = ['none', 'existing'].includes(series.monitorMode)
+    ? ''
+    : `Episodes listed since the last refresh ${series.monitorMode === 'future' ? 'that air today' : 'that have already aired'} will be monitored and searched for. `
+  return `${listed}A refresh can also change air dates, and monitored episodes that have then aired without a file will be searched for. ${queued}`
 }
 
-// A download is saved as video.language[.forced][.hi].format and replaces only a file of exactly that name. The format is
-// read from the downloaded file and the list may be out of date, so a replacement is always disclosed.
+// A download is saved as video.language[.forced][.hi].format and replaces only a file of exactly that name. The server picks
+// the format from the downloaded file and spells the language its own way (Film.eng.srt is read as English but Film.en.srt is
+// written), so no listed file can be named as the one replaced; a likely replacement is only said to be possible.
 export function subtitleReplacement(sidecars: Sidecar[] | undefined, result: SubtitleResult) {
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-  const existing = sidecars?.find((sidecar) => same(sidecar.language, result.language) && sidecar.forced === result.forced && sidecar.hi === result.hi && same(sidecar.format, result.format))
-  const recycled = 'and the old one moves to the .recycle folder inside the library folder.'
-  return existing
-    ? `${fileName(existing.path)} is already there with the same name, so the new file replaces it, ${recycled}`
-    : `If a file with exactly the same name is already there, meaning the same language, forced and hearing-impaired flags, and format, the new one replaces it, ${recycled}`
+  const similar = sidecars?.some((sidecar) => same(sidecar.language, result.language) && sidecar.forced === result.forced && sidecar.hi === result.hi)
+  const rule = 'If a file with exactly the same name is already there, the new one replaces it, and the old one moves to the .recycle folder inside the library folder.'
+  return similar ? `${subtitleLabel(result)} subtitles are already there. ${rule}` : rule
 }
 
 export function releaseFacts(release: Release) {
