@@ -73,7 +73,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const user = await me(createClient(next), signal)
         if (!signal?.aborted) await credentials.replace(next, user)
       },
-      signOut: async () => (state.connection && state.client ? signOut(state.connection, state.client, credentials.forget) : 'revoked'),
+      signOut: async () => (state.connection && state.client ? signOut(state.connection, state.client, credentials.forget) : { token: 'revoked', forgotten: true }),
       recheck: credentials.check,
     }),
     [ready, state, credentials],

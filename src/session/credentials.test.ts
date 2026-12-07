@@ -39,7 +39,7 @@ afterAll(() => {
 
 const setUp = (save = jest.fn(async (_: Saved | null) => undefined)) => {
   const published: Credentials[] = []
-  const credentials = createCredentials(save, (state) => published.push(state))
+  const credentials = createCredentials(save, (state) => published.push(state), 1)
   credentials.load(old)
   return { credentials, save, current: () => published.at(-1) }
 }
@@ -102,10 +102,20 @@ it('drops the connection at once while the keystore is still deleting it', () =>
   expect(current()).toMatchObject({ connection: null, client: null, user: null })
 })
 
-it('clears memory even when the keystore refuses to delete', async () => {
-  const { credentials, current } = setUp(jest.fn(async (_: Saved | null) => Promise.reject(new Error('keystore locked'))))
-  await expect(credentials.forget(old)).resolves.toBeUndefined()
+it('clears memory even when the keystore refuses to delete, tries again, and says the deletion did not last', async () => {
+  const save = jest.fn(async (_: Saved | null) => Promise.reject(new Error('keystore locked')))
+  const { credentials, current } = setUp(save)
+  await expect(credentials.forget(old)).resolves.toBe(false)
   expect(current()?.connection).toBeNull()
+  expect(save).toHaveBeenCalledTimes(3)
+})
+
+it('forgets the connection for the next launch once a retried deletion succeeds', async () => {
+  let stored: Saved | null = old
+  const save = jest.fn().mockRejectedValueOnce(new Error('keystore busy')).mockImplementation(async (connection: Saved | null) => void (stored = connection))
+  const { credentials } = setUp(save)
+  await expect(credentials.forget(old)).resolves.toBe(true)
+  expect(stored).toBeNull()
 })
 
 it('lets a late sign-out of a revoked session leave the newer connection alone', async () => {
@@ -139,7 +149,7 @@ it('never lets a sign-out that finishes late erase a newer sign-in', async () =>
   await flush()
   await credentials.replace(next, account)
   answers[1].resolve(new Response(null, { status: 204 }))
-  await expect(leaving).resolves.toBe('revoked')
+  await expect(leaving).resolves.toEqual({ token: 'revoked', forgotten: true })
   await flush()
   expect(save.mock.calls).toEqual([[null], [next]])
   expect(current()?.connection).toBe(next)

@@ -2,15 +2,15 @@ import { revokeDevice } from '@/api/auth'
 import { ApiError, type ApiClient } from '@/api/client'
 import type { Saved } from '@/session/storage'
 
-// revoked: the server revoked this phone's token. unrevoked: it could not, so the token may still work. kept: the token
-// was pasted, may be shared with scripts, and was only forgotten on this phone.
-export type SignOut = 'revoked' | 'unrevoked' | 'kept'
+// token: revoked by the server; unrevoked when it could not be, so it may still work; kept when it was pasted, may be
+// shared with scripts, and was only forgotten. forgotten is false when the keystore kept the connection for the next launch.
+export type SignOut = { token: 'revoked' | 'unrevoked' | 'kept'; forgotten: boolean }
 
 // Forgets the connection first, which stops queries, the event stream, and checks at once, then revokes a token this app
 // minted with the client captured beforehand.
-export async function signOut(connection: Saved, client: ApiClient, forget: (connection: Saved) => Promise<void>, timeoutMs = 5000): Promise<SignOut> {
-  void forget(connection)
-  if (!connection.minted) return 'kept'
+export async function signOut(connection: Saved, client: ApiClient, forget: (connection: Saved) => Promise<boolean>, timeoutMs = 5000): Promise<SignOut> {
+  const forgotten = forget(connection)
+  if (!connection.minted) return { token: 'kept', forgotten: await forgotten }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   const revoked = await revokeDevice(client, controller.signal).then(
@@ -19,5 +19,15 @@ export async function signOut(connection: Saved, client: ApiClient, forget: (con
     (error: unknown) => error instanceof ApiError && error.kind === 'unauthorized',
   )
   clearTimeout(timer)
-  return revoked ? 'revoked' : 'unrevoked'
+  return { token: revoked ? 'revoked' : 'unrevoked', forgotten: await forgotten }
+}
+
+// What the person must know after signing out, or null when it went as promised.
+export function signOutNote({ token, forgotten }: SignOut) {
+  const notes = [
+    !forgotten && 'This phone could not delete its saved connection, so it may be signed in again the next time the app opens.',
+    token === 'unrevoked' && 'The server could not be reached, so this phone’s token still works. Revoke it in the web app under Settings → Connect a phone.',
+    !forgotten && token === 'kept' && 'The pasted token was not revoked; revoke it in the web app if nothing else needs it.',
+  ].filter(Boolean)
+  return notes.length ? { title: forgotten ? 'Signed out on this phone' : 'Sign-out may not last', message: notes.join(' ') } : null
 }

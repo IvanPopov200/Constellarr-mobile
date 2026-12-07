@@ -6,10 +6,11 @@ import type { Saved } from '@/session/storage'
 export type Credentials = { connection: Saved | null; client: ApiClient | null; user: AuthUser | null; unreachable: boolean }
 
 const checkMs = 15_000
+const deleteTries = 3
 
 // The connection in memory and in the keystore. Changes run one at a time, so a slow keystore write never lands after a
 // newer change, and a check answered for a connection that has since been replaced changes nothing.
-export function createCredentials(save: (connection: Saved | null) => Promise<void>, publish: (state: Credentials, switched: boolean) => void) {
+export function createCredentials(save: (connection: Saved | null) => Promise<void>, publish: (state: Credentials, switched: boolean) => void, retryMs = 500) {
   let state: Credentials = { connection: null, client: null, user: null, unreachable: false }
   let queue: Promise<unknown> = Promise.resolve()
   let checking: { client: ApiClient; controller: AbortController } | null = null
@@ -26,14 +27,24 @@ export function createCredentials(save: (connection: Saved | null) => Promise<vo
     return run
   }
   // Drops the connection at once, so nothing else runs with its token, then deletes it from the keystore in turn unless
-  // a newer sign-in has been saved meanwhile. Does nothing once that connection was replaced; a keystore error is ignored,
-  // since memory and caches are already clear.
+  // a newer sign-in has been saved meanwhile, trying again before giving up. Resolves false when the keystore still holds
+  // it, so the next launch would restore it; does nothing once that connection was replaced.
   const forget = (connection: Saved) => {
-    if (state.connection !== connection) return Promise.resolve()
+    if (state.connection !== connection) return Promise.resolve(true)
     set(null, null)
     return serial(async () => {
-      if (!state.connection) await save(null)
-    }).catch(() => undefined)
+      for (let attempt = 1; !state.connection; attempt++) {
+        try {
+          return await save(null)
+        } catch (error) {
+          if (attempt === deleteTries) throw error
+          await new Promise((resolve) => setTimeout(resolve, retryMs))
+        }
+      }
+    }).then(
+      () => true,
+      () => false,
+    )
   }
 
   return {

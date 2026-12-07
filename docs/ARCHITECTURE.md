@@ -79,6 +79,8 @@ every 20 s), is dropped and retried, so polling takes over.
   then revokes the token in the background. Only tokens this app minted, by
   signing in or pairing, are revoked; a pasted token may be shared with scripts
   and is only forgotten. The saved connection records which it is (`minted`).
+  A keystore that refuses to delete the connection is asked again; if it still
+  refuses, More says the sign-out may not survive the next launch.
 - The browser build keeps the connection in memory only.
 
 ## Routes
