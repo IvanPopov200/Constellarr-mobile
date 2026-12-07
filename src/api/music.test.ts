@@ -37,10 +37,10 @@ describe('music client', () => {
     expect(sent(fetcher)).toEqual({ url: 'http://nas:8080/api/v1/music/artists/a1/monitor', method: 'POST', body: { monitored, monitorOption: option } })
   })
 
-  it('keeps the album quality profile when changing monitoring', async () => {
+  it('changes album monitoring without resending a cached quality profile', async () => {
     const { client, fetcher } = server({})
-    await monitorAlbum(client, { id: 'b1', profileId: 'lossless' }, false)
-    expect(sent(fetcher)).toEqual({ url: 'http://nas:8080/api/v1/music/albums/b1/monitor', method: 'POST', body: { monitored: false, profileId: 'lossless' } })
+    await monitorAlbum(client, 'b1', false)
+    expect(sent(fetcher)).toEqual({ url: 'http://nas:8080/api/v1/music/albums/b1/monitor', method: 'POST', body: { monitored: false } })
   })
 
   it('posts an empty JSON body to refresh, which the server requires', async () => {
@@ -51,7 +51,7 @@ describe('music client', () => {
 
   it('searches an album and grabs a release, with override only when asked', async () => {
     const search = server(null)
-    await expect(searchAlbum(search.client, 'b1')).resolves.toEqual([])
+    await expect(searchAlbum(search.client, 'b1')).resolves.toEqual({ releases: [], failures: [] })
     expect(sent(search.fetcher)).toMatchObject({ url: 'http://nas:8080/api/v1/music/albums/b1/search', method: 'POST' })
     const grab = server({ id: 'job1' })
     await grabRelease(grab.client, 'b1', 'nzb-7')

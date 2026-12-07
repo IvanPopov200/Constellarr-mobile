@@ -1,4 +1,5 @@
 import type { ApiClient } from '@/api/client'
+import { withFailures } from '@/api/movies'
 
 // Mirrors backend/internal/music/types.go and frontend/src/lib/music-api.ts.
 
@@ -125,12 +126,13 @@ export const monitorArtist = (client: ApiClient, id: string, option: MonitorOpti
 
 export const refreshArtist = (client: ApiClient, id: string) => client.post<Artist>(artistPath(id, '/refresh'))
 
-export const monitorAlbum = (client: ApiClient, album: Pick<Album, 'id' | 'profileId'>, monitored: boolean) => client.post<Album>(albumPath(album.id, '/monitor'), { monitored, profileId: album.profileId })
+// No profileId, so the album keeps whichever profile it has on the server.
+export const monitorAlbum = (client: ApiClient, id: string, monitored: boolean) => client.post<Album>(albumPath(id, '/monitor'), { monitored })
 
 export const refreshAlbum = (client: ApiClient, id: string) => client.post<Album>(albumPath(id, '/refresh'))
 
 // Scored candidates from every audio indexer, best first, each with the quality profile's decision.
-export const searchAlbum = async (client: ApiClient, id: string, signal?: AbortSignal) => (await client.post<MusicRelease[] | null>(albumPath(id, '/search'), undefined, { signal })) ?? []
+export const searchAlbum = (client: ApiClient, id: string, signal?: AbortSignal) => withFailures((onHeaders) => client.post<MusicRelease[] | null>(albumPath(id, '/search'), undefined, { signal, onHeaders }))
 
 // The server searches again and refuses a release that no longer appears; override takes one the profile rejected.
 export const grabRelease = (client: ApiClient, albumId: string, releaseId: string, override = false) => client.post<{ id: string }>(albumPath(albumId, '/grab'), { releaseId, override })

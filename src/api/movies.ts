@@ -78,7 +78,7 @@ export type Release = {
   source?: string
   seeders?: number
   decision: ReleaseDecision
-  // TV only: false when the profile forbids downloading it anyway.
+  // False when the server refuses it even with override; TV and music send it, movies not yet.
   overridable?: boolean
   pack?: boolean
 }
@@ -86,21 +86,42 @@ export type Release = {
 // Go nil slices arrive as null.
 export const list = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) ? value : [])
 
+// An indexer that failed or was skipped during a search; until is set while it is skipped.
+export type IndexerFailure = { indexer: string; error: string; until?: string }
+
+export type SearchResults<T> = { releases: T[]; failures: IndexerFailure[] }
+
+// Searches name failed indexers in X-Indexer-Failures, URL-encoded JSON; an absent or unreadable header loses only the warning.
+export function indexerFailures(header: string | null): IndexerFailure[] {
+  try {
+    return list(header === null ? null : (JSON.parse(decodeURIComponent(header)) as IndexerFailure[]))
+  } catch {
+    return []
+  }
+}
+
+// Runs a release search and keeps its indexer failures, so a timed-out indexer is not mistaken for an empty search.
+export async function withFailures<T>(search: (onHeaders: (headers: Headers) => void) => Promise<T[] | null>): Promise<SearchResults<T>> {
+  let failures: IndexerFailure[] = []
+  const releases = list(await search((headers) => (failures = indexerFailures(headers.get('X-Indexer-Failures')))))
+  return { releases, failures }
+}
+
 const path = (id: string, suffix = '') => `/movies/${encodeURIComponent(id)}${suffix}`
 
 export const listMovies = async (client: ApiClient, signal?: AbortSignal) => list(await client.get<Movie[] | null>('/movies', { signal }))
 
 export const getMovie = (client: ApiClient, id: string, signal?: AbortSignal) => client.get<Movie>(path(id), { signal })
 
-// The server takes the whole movie back.
-export const setMovieMonitored = (client: ApiClient, movie: Movie, monitored: boolean) => client.put<Movie>(path(movie.id), { ...movie, monitored })
+// Bulk edits only the fields it is given, so another client's profile, tags, or collection survive.
+export const setMovieMonitored = async (client: ApiClient, id: string, monitored: boolean) => (await client.post<Movie[]>('/movies/bulk', { ids: [id], monitored }))[0]
 
 export const refreshMovie = (client: ApiClient, id: string) => client.post<Movie>(path(id, '/refresh'))
 
 // deleteFiles moves the files and their subtitles into the library folder's .recycle folder.
 export const deleteMovie = (client: ApiClient, id: string, deleteFiles: boolean) => client.delete<{ ok: boolean }>(path(id), { query: { deleteFiles } })
 
-export const searchMovieReleases = async (client: ApiClient, id: string) => list(await client.post<Release[] | null>(path(id, '/search')))
+export const searchMovieReleases = (client: ApiClient, id: string) => withFailures((onHeaders) => client.post<Release[] | null>(path(id, '/search'), undefined, { onHeaders }))
 
 // A release the profile rejects needs override, which the person confirmed.
 export const grabMovieRelease = (client: ApiClient, id: string, release: Release) => client.post<unknown>(path(id, '/grab'), { releaseId: release.id, override: !release.decision.allowed })
