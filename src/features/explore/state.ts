@@ -41,7 +41,8 @@ export function cardStatus(card: Pick<ExploreCard, 'libraryStatus' | 'progress' 
   return card.requestStatus === 'pending' ? { label: 'Requested', tone: 'neutral' } : null
 }
 
-// A request's state in the web app's words; once approved it reports how delivery is going.
+// A request's state in the web app's words; once approved it reports how delivery is going now, since the server keeps
+// an available request available while a replacement download is paused, cancelled, or failing.
 export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' | 'decisionNote'>, canApprove: boolean): RequestState {
   const message = sentence(request.delivery.message)
   switch (request.status) {
@@ -49,15 +50,13 @@ export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' |
       return { label: canApprove ? 'Needs review' : 'Waiting for review', tone: 'neutral', detail: request.delivery.phase === 'failed' && message ? `Last approval failed: ${message}` : undefined }
     case 'approving':
       return message ? { label: 'Approval failed', tone: 'destructive', detail: `${message}. Retrying automatically.` } : { label: 'Approving', tone: 'signal', live: true }
-    case 'available':
-      if (request.delivery.phase !== 'removed') return { label: 'Available', tone: 'success' }
-      break
     case 'rejected':
       return { label: 'Declined', tone: 'neutral', detail: request.decisionNote ? sentence(request.decisionNote) : undefined }
     case 'cancelled':
       return { label: 'Cancelled', tone: 'faint' }
   }
   const progress = request.delivery.progress
+  if (request.delivery.available || request.delivery.phase === 'available') return { label: 'Available', tone: 'success' }
   switch (request.delivery.phase) {
     case 'downloading':
       return statuses.downloading(typeof progress === 'number' ? Math.min(1, Math.max(0, progress)) * 100 : null)
@@ -76,7 +75,7 @@ export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' |
     case 'removed':
       return { label: 'Removed', tone: 'faint', detail: message || undefined }
     default:
-      return { label: 'Approved', tone: 'info' }
+      return request.status === 'available' ? { label: 'Available', tone: 'success' } : { label: 'Approved', tone: 'info' }
   }
 }
 

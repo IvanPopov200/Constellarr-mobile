@@ -79,6 +79,15 @@ describe('requestState', () => {
   ])('names the %s delivery phase as %s', (phase, label) => {
     expect(requestState(request({ status: 'approved', delivery: { phase, available: false } }), false).label).toBe(label)
   })
+  it('renders a decided request from its current delivery, not the status it once reached', () => {
+    const available = (phase: string, isAvailable = false) => request({ status: 'available', delivery: { phase, available: isAvailable } })
+    expect(requestState(available('available', true), false)).toMatchObject({ label: 'Available', tone: 'success' })
+    expect(requestState(available('paused'), false).label).toBe('Paused')
+    expect(requestState(available('cancelled'), false).label).toBe('Download cancelled')
+    expect(requestState(available('downloading'), false).label).toMatch(/^Downloading/)
+    expect(requestState(available('unknown'), false).label).toBe('Available')
+    expect(requestState(request({ status: 'approved', delivery: { phase: 'available', available: true } }), false).label).toBe('Available')
+  })
   it('says a removed title is no longer available and drops its library link', () => {
     const removed = { status: 'available' as const, mediaType: 'movie' as const, libraryId: 'm1', decisionNote: '', delivery: { phase: 'removed', available: false, message: 'the library item was removed' } }
     expect(requestState(removed, true)).toMatchObject({ label: 'Removed', detail: 'The library item was removed' })
