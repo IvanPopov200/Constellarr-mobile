@@ -87,7 +87,7 @@ describe('Connect a phone links', () => {
   // The web app's pairingLink in Constellarr/frontend/src/lib/companion.ts.
   const pairingLink = (serverURL: string, code: string) => `constellarr://connect?server=${encodeURIComponent(serverURL)}&code=${encodeURIComponent(code)}`
 
-  it.each(['http://192.168.1.10:8080', 'https://nas.example.com/Media&Archive', 'https://nas.example.com/a=b+c%20d', 'http://[fe80::1%25en0]:8080/x'])(
+  it.each(['http://192.168.1.10:8080', 'https://nas.example.com/Media&Archive', 'https://nas.example.com/a=b+c%C3%A9d', 'http://[fe80::1]:8080/100%25'])(
     'bring %s to the pairing screen exactly as the web app encoded it',
     async (serverURL) => {
       linked = null

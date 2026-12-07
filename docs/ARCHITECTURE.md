@@ -77,8 +77,10 @@ every 20 s), is dropped and retried, so polling takes over.
   must accept a "Not encrypted" warning each time (`maySendSecret` in
   `src/session/consent.ts`, which asks `sendsInTheClear` in `src/session/setup.ts`).
   The address is parsed once, and the same canonical form is shown, classified,
-  and contacted; a `%` is allowed only as an IPv6 zone id, and an http address
-  that does not parse counts as public.
+  and contacted. Like the web app's Connect a phone, the base path must be plain:
+  no `.` or `..` segment, empty segment, or encoded separator, which Android would
+  rewrite before sending; an IPv6 zone id, which Android refuses, is not accepted
+  either. An http address that does not parse counts as public.
 - Requests that carry the token or a secret never follow a redirect, which would
   resend them wherever it points without that warning: the client and the event
   stream fetch with `redirect: 'manual'`, and a 3xx answer is an `ApiError` of

@@ -10,9 +10,19 @@ describe('normalizeServerURL', () => {
     expect(normalizeServerURL('http://[FD12::1]:8080')).toEqual({ value: 'http://[fd12::1]:8080' })
   })
 
-  it('keeps a zone id only on an IPv6 literal', () => {
-    expect(normalizeServerURL('http://[FE80::1%25en0]:8080/')).toEqual({ value: 'http://[fe80::1%25en0]:8080' })
+  it('keeps escapes the HTTP stack sends as written, but not an encoded space', () => {
+    expect(normalizeServerURL('http://nas/My%20Media')).toHaveProperty('error')
+    expect(normalizeServerURL('http://nas/caf%C3%A9/media')).toEqual({ value: 'http://nas/caf%C3%A9/media' })
+    expect(normalizeServerURL('http://nas/a.b/..c')).toEqual({ value: 'http://nas/a.b/..c' })
   })
+
+  // Android removes dot segments and refuses a zone id before contacting, so neither could be the address shown.
+  it.each(['http://[FE80::1%25en0]:8080/', 'http://nas/Media/%2e%2e', 'http://nas/Media/..', 'http://nas/./Media', 'http://nas/a//b', 'http://nas/a%2Fb', 'http://nas/a%5cb', 'http://nas/a%00', 'http://nas/a%zz', 'http://nas/a%', 'http://nas/a\u0001b'])(
+    'refuses %j, which the HTTP stack would rewrite or refuse',
+    (input) => {
+      expect(normalizeServerURL(input)).toHaveProperty('error')
+    },
+  )
 
   it.each(['', '192.168.1.10:8080', 'ftp://nas', 'http://user:pw@nas', 'http://nas/?x=1', 'http://nas/#top', 'http://exаmple.com', 'http://nas server', 'http://10.0.0.1%2e.attacker.example', 'http://nas%2fx', 'http://[fe80::1%en0]', 'http://[1:2:3]', 'http://[::1::2]', 'http://nas:0', 'http://nas:70000', 'http://nas\\@evil.example'])('refuses %j', (input) => {
     expect(normalizeServerURL(input)).toHaveProperty('error')
@@ -97,7 +107,6 @@ describe('sendsInTheClear', () => {
     'http://[::1]:8080',
     'http://[fd12:3456::1]',
     'http://[fc00::1]',
-    'http://[fe80::1%25en0]:8080',
     'http://[febf::1]',
     'http://[::ffff:192.168.1.10]',
     'http://nas.local:8080',
@@ -132,6 +141,7 @@ describe('sendsInTheClear', () => {
     'http://10.0.0.1%2e.attacker.example',
     'http://192.168.1.1%25.attacker.example',
     'http://[2001:db8::1%25.local]',
+    'http://[fe80::1%25en0]:8080',
     'http://[::ffff:808:808]',
     'http://[::2]',
     'http://nas\\@evil.example',
