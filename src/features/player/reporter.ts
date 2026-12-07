@@ -10,6 +10,8 @@ export const reportDeadline = 10_000
 const seekSlack = 2
 // For this long after a seek the clock is believed only near the seek or where it landed, since samples from before it are still arriving.
 const seekPatience = 5_000
+// libVLC reports its clock several times a second while it plays; a sample after a longer silence may be a landing, not the clock playing on.
+const stallGap = 2_000
 // A stop within this many seconds of the runtime is the end of the film; credits often run that long.
 const endSlack = 30
 
@@ -44,11 +46,11 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
   // Loading at a position is a seek too.
   let clock: Sample = { position, at: Date.now() }
   let requested: Sample | undefined = clock
-  // A sample that broke from the clock; a second one that follows on from it shows the jump was real, such as a lock-screen seek.
-  let jump: Sample | undefined
   let seekAt = clock.at
-  // The clock as it stood when the latest seek was asked for: a sample that merely continues it says libVLC ignored the seek.
-  let left: Sample | undefined
+  // The engine's latest sample, believed or not.
+  let latest: Sample | undefined
+  // Whether the latest seek moved further than the clock it left can reach at once; a smaller one may land on either.
+  let distinct = true
 
   // An unconfirmed seek is never reported: a seek that never lands must not move the resume point or mark the title watched.
   const state = (): PlaybackState => ({ position: clock.position, paused })
@@ -79,21 +81,21 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
       send('start', state())
     },
     // The engine's clock drives the interval, so a paused or stalled film sends nothing.
-    // Returns false for a sample that is not believed, which the screen ignores too.
+    // Returns whether the screen shows the sample: a believed one, or once a seek has had its time, any that carries on from
+    // the one before, so a seek libVLC ignored or a lock-screen seek never freezes the screen, whatever is reported.
     tick(seconds: number) {
       const now = Date.now()
       const follows = (from: Sample) => seconds >= from.position - seekSlack && seconds <= from.position + (now - from.at) / 1000 + seekSlack
-      const settled = now - seekAt >= seekPatience
-      // A seek too small to tell apart from the clock it left may land on either.
-      const ignored = requested !== undefined && left !== undefined && Math.abs(requested.position - left.position) > 2 * seekSlack && follows(left)
-      if (ignored || (!follows(requested ?? clock) && !(settled && jump && follows(jump)))) {
-        if (settled && !ignored) jump = { position: seconds, at: now }
-        return false
-      }
+      // A sample that carries on from the one just before is the engine playing on, which an ignored seek also looks like.
+      const continues = latest !== undefined && now - latest.at <= stallGap && follows(latest)
+      const steady = continues && now - seekAt >= seekPatience
+      latest = { position: seconds, at: now }
+      // A seek lands on a sample near it that is not merely the clock it left playing on.
+      if (requested ? !follows(requested) || (distinct && continues) : !follows(clock) && !steady) return steady
       // The load position starts as both clock and request, so only a seek made since is reported as landing.
       const landed = requested !== undefined && requested !== clock
-      clock = { position: seconds, at: now }
-      requested = jump = undefined
+      clock = latest
+      requested = undefined
       if (landed) soon()
       else if (phase === 'playing' && !paused && !trailing && now - last >= reportInterval) flush()
       return true
@@ -106,8 +108,7 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
     seeked(seconds: number) {
       seekAt = Date.now()
       requested = { position: seconds, at: seekAt }
-      left = { position: clock.position, at: seekAt }
-      jump = undefined
+      distinct = !latest || Math.abs(seconds - latest.position) > 2 * seekSlack
     },
     // Where the engine last confirmed it was, which a quality switch or retry resumes from.
     position: () => clock.position,

@@ -134,7 +134,7 @@ export function describeAdd(title: string, choice: AddChoice, where: Places = {}
 
 // A library entry as approval sees it; null when the title is not in the library, 'unreadable' when it is but this
 // account cannot read it (no library.read), undefined when even that is unknown, as it is to an account without library.read.
-export type LibraryEntry = { monitored: boolean; autoDownload: boolean; complete: boolean; profileId: string }
+export type LibraryEntry = { monitored: boolean; autoDownload: boolean; complete: boolean; hasFiles: boolean; profileId: string }
 
 // What approving does as the server applies it (approval.go): a new title takes the choices; one already in the library
 // keeps its monitoring and download setting, takes any monitoring and places chosen, and is searched for what is monitored.
@@ -160,7 +160,7 @@ export function describeApproval(title: string, choice: AddChoice, entry: Librar
         ? 'It already has its files, so nothing new is downloaded.'
         : `It already has its files, but its quality profile may want a better copy: ${entry.autoDownload ? 'Constellarr may search for one and download it' : 'one would wait in Wanted until someone chooses a release'}.`
       : entry.autoDownload
-        ? `Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}.`
+        ? `Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}${entry.hasFiles ? `, which may replace the ${tv ? 'episode files' : 'file'} it already has` : ''}.`
         : `Nothing downloads automatically; ${tv ? 'episodes wait' : 'it waits'} in Wanted until someone chooses a release.`
   return [intro, changed, outcome].filter(Boolean).join(' ')
 }

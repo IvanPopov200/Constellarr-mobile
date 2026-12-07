@@ -69,12 +69,16 @@ confirms where it landed. Reports go one
 at a time, so a late progress never lands after a stop, and each has a ten-second
 deadline, so one hung request cannot hold back the stop or the next start. Only the
 engine's confirmed clock is reported, so a seek that never lands cannot move the
-resume point or mark the title watched, and a quality switch or retry resumes from it. A seek is kept apart from that clock: for five seconds after it, only
-samples near the seek or where it landed are believed; later, a sample that
-breaks from the clock is believed once the next one follows on from it, which
-admits a lock-screen seek but never a lone stale sample. A sample that merely continues
-the clock a seek left, which is how a seek libVLC ignored shows, never lands it, unless the
-seek moved too little to tell the two apart. Any stop, a close included,
+resume point or mark the title watched, and a quality switch or retry resumes from it. A seek lands only on a sample near it that does not merely
+carry on from the sample just before, which is how a seek libVLC ignored shows; a seek
+too small to tell from the clock it left may land on either, and one that arrives after
+the clock went quiet or stood still, as while buffering, lands however long that took.
+Once a seek is five seconds old and none is pending, a sample that breaks from the clock is believed once the next one
+follows on from it, which admits a lock-screen seek but never a lone stale sample. The
+screen is kept apart from the report: for five seconds after a seek it shows only samples
+near the seek or where it landed, since samples from before it are still arriving; after
+that it follows any sample that carries on from the one before, so a seek that never
+lands cannot freeze the timeline or leave the spinner up. Any stop, a close included,
 while the load position or a seek is still unconfirmed reports the confirmed clock
 marked `Failed` and is never the end of the film. After a playback error
 nothing more is reported but a stop marked `Failed`, so Jellyfin neither moves the
@@ -101,7 +105,7 @@ the origin but keeps `X-Emby-Authorization`, so a proxy's sign-in page would rec
 token. A redirect is a failure that names no address. Constellarr may be on https while
 the Jellyfin address it hands over is plain http across the internet, so each load asks
 before the token first goes to Jellyfin, with the same "Not encrypted" warning as a
-password (`maySendSecret`); declining stops playback and says why. libVLC fetches the stream and
+password (`maySendSecret`); declining stops playback and says why, and a player closed in the meantime neither asks nor reaches Jellyfin. libVLC fetches the stream and
 subtitle addresses itself and follows redirects, with no option to stop it; it sends no
 token header, but the token in the query reaches a redirect's target whenever the
 `Location` repeats the address, as a sign-in page's return link does. The app cannot
