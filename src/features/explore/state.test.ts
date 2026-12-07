@@ -170,13 +170,13 @@ describe('describeApproval', () => {
   it('never promises no download when monitoring or another quality profile may want a better copy', () => {
     const uhd = { ...movie(true), profileId: 'uhd' }
     expect(describeApproval('Inception', uhd, entry({ complete: true }), { profile: '4K' })).toBe(
-      'Inception is already in the library; it will use 4K quality. It already has its files, but its quality profile may want a better copy: Constellarr may search for one and download it.',
+      'Inception is already in the library; it will use 4K quality. It already has its files, but its quality profile may want a better copy: Constellarr may search for one and download it, which may replace the file it already has.',
     )
     expect(describeApproval('Inception', uhd, entry({ complete: true, autoDownload: false }))).toMatch(/would wait in Wanted/)
-    expect(describeApproval('Dark', { ...none, profileId: 'uhd' }, entry({ complete: true }))).not.toMatch(/nothing new/)
+    expect(describeApproval('Dark', { ...none, profileId: 'uhd' }, entry({ complete: true }))).toMatch(/download it, which may replace the episode files it already has\.$/)
     // Unmonitored files count as complete whatever their quality, so monitoring them may start an upgrade under the same profile.
     expect(describeApproval('Inception', { ...movie(true), profileId: 'hd' }, entry({ monitored: false, complete: true }))).toBe(
-      'Inception is already in the library. It will be monitored. It already has its files, but its quality profile may want a better copy: Constellarr may search for one and download it.',
+      'Inception is already in the library. It will be monitored. It already has its files, but its quality profile may want a better copy: Constellarr may search for one and download it, which may replace the file it already has.',
     )
     expect(describeApproval('Inception', movie(true), entry({ monitored: false, complete: true, autoDownload: false }))).toMatch(/would wait in Wanted/)
   })
@@ -189,14 +189,14 @@ describe('describeApproval', () => {
   })
   it('leads with the download an existing title may start when whether it is in the library is unknown', () => {
     expect(describeApproval('Inception', movie(false), undefined)).toBe(
-      'If Inception is already in the library, its settings are kept. It keeps its current monitoring. It keeps its own download setting: if that downloads automatically, Constellarr will search for it and download the best release. If not, Inception will be added to the library, not monitored. Nothing is downloaded.',
+      'If Inception is already in the library, its settings are kept. It keeps its current monitoring. It keeps its own download setting: if that downloads automatically, Constellarr will search for it and download the best release, which may replace any file it already has. If not, Inception will be added to the library, not monitored. Nothing is downloaded.',
     )
     expect(describeApproval('Dark', none, undefined)).toMatch(/^If Dark is already in the library, .* Constellarr will search for its monitored episodes/)
   })
   it('never says nothing downloads for a library title the approver cannot read', () => {
     const text = describeApproval('Dark', none, 'unreadable')
     expect(text).toBe(
-      'Dark is already in the library. Its library settings are not visible to you, so they are kept. It keeps its current monitoring. It keeps its own download setting: if that downloads automatically, Constellarr will search for its monitored episodes and download them.',
+      'Dark is already in the library. Its library settings are not visible to you, so they are kept. It keeps its current monitoring. It keeps its own download setting: if that downloads automatically, Constellarr will search for its monitored episodes and download them, which may replace any episode files it already has.',
     )
     expect(text).not.toMatch(/[Nn]othing (is downloaded|downloads)/)
   })
