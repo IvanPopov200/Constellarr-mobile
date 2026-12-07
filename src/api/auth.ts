@@ -50,9 +50,9 @@ export async function status(client: ApiClient, signal?: AbortSignal): Promise<A
 
 const notConstellarr = () => new ApiError('notFound', 'This address answers, but not as a Constellarr server.', 404)
 
-export const signIn = (client: ApiClient, input: { name: string; password: string; method: SignInMethod; device: string }) =>
-  client.post<DeviceAccess>('/auth/devices', input)
+export const signIn = (client: ApiClient, input: { name: string; password: string; method: SignInMethod; device: string }, signal?: AbortSignal) =>
+  client.post<DeviceAccess>('/auth/devices', input, { signal })
 
-export const pair = (client: ApiClient, input: { code: string; device: string }) => client.post<DeviceAccess>('/auth/devices/pair', input)
+export const pair = (client: ApiClient, input: { code: string; device: string }, signal?: AbortSignal) => client.post<DeviceAccess>('/auth/devices/pair', input, { signal })
 
 export const revokeDevice = (client: ApiClient, signal?: AbortSignal) => client.delete<void>('/auth/devices/current', { signal })
