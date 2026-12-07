@@ -21,7 +21,11 @@ jest.mock('@/session/live', () => ({ useLive: () => mockLive, usePollInterval: (
 const mockFocusEffects = new Set<() => void>()
 jest.mock('expo-router', () => ({ useFocusEffect: (effect: () => void) => mockFocusEffects.add(effect) }))
 const focusScreen = () => mockFocusEffects.forEach((effect) => effect())
-jest.mock('@/session/session', () => ({ useApi: () => mockClient, useSession: () => ({ can: () => true }) }))
+const mockSession = { connection: { minted: false }, readable: true, recheck: jest.fn() }
+jest.mock('@/session/session', () => ({
+  useApi: () => mockClient,
+  useSession: () => ({ connection: mockSession.connection, can: () => mockSession.readable, recheck: mockSession.recheck }),
+}))
 
 // The interval TanStack polls this query with, as the mounted hook configured it.
 async function pollOf(hook: () => unknown, key: readonly ['movies' | 'tv', 'list']) {
@@ -86,6 +90,22 @@ describe('usePlaybackSupported', () => {
     await act(async () => focusScreen())
     await waitFor(() => expect(hook.result.current).toBe('supported'))
     expect(mockFetch).toHaveBeenCalledTimes(2)
+    queries.clear()
+  })
+
+  it.each([
+    ['a pasted token on an account that can read the library', false, true, 'forbidden'],
+    ['a token this app minted', true, true, 'denied'],
+    ['an account that lost library.read', false, false, 'denied'],
+  ])('reads a refusal for %s as %s, and rechecks the account', async (_, minted, readable, support) => {
+    Object.assign(mockSession, { connection: { minted }, readable })
+    mockSession.recheck.mockClear()
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    answers(403)
+    const hook = await mounted(queries)
+    await waitFor(() => expect(hook.result.current).toBe(support))
+    expect(mockSession.recheck).toHaveBeenCalledTimes(1)
+    Object.assign(mockSession, { connection: { minted: false }, readable: true })
     queries.clear()
   })
 
