@@ -24,11 +24,16 @@ export type CalendarEntry = {
   episodeId?: string
   airsAt?: string
   release?: 'cinema' | 'digital' | 'physical'
+  // Why a failed or import-failed entry failed, safe to show.
+  error?: string
 }
 
 export type CalendarSource = { id: string; mediaType: MediaType; available: boolean }
 
 export type CalendarView = { entries: CalendarEntry[]; sources: CalendarSource[]; from: string; to: string }
+
+// The server sends at most this many entries for one request and says nothing when it drops the rest (backlog #30).
+export const calendarCap = 1000
 
 // Every release from one day to another, both inclusive and both local days.
 export const getCalendar = (client: ApiClient, from: string, to: string, signal?: AbortSignal) => client.get<CalendarView>('/calendar', { query: { from, to }, signal })

@@ -3,8 +3,8 @@ import { useRef, useState } from 'react'
 import { Pressable, RefreshControl, SectionList, StyleSheet, View } from 'react-native'
 
 import type { CalendarEntry, MediaType } from '@/api/calendar'
-import { addDays, dayLabel, entryDetail, entryHref, entryStatus, groupByDay, windowDays, type Kind } from '@/features/calendar/agenda'
-import { useAgenda, useToday } from '@/features/calendar/queries'
+import { addDays, coverageNote, dayLabel, entryDetail, entryHref, entryStatus, groupByDay, windowDays, type Kind } from '@/features/calendar/agenda'
+import { loadWindow, refused, useAgenda, useToday } from '@/features/calendar/queries'
 import { useSession } from '@/session/session'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
@@ -28,15 +28,15 @@ const kinds: { value: Kind; label: string }[] = [
 const hues: Record<MediaType, string> = { movie: colors.hueMovies, tv: colors.hueTv, music: colors.hueMusic }
 
 export function CalendarScreen() {
-  const allowed = useSession().can('library.read')
+  const denied = refused(useSession().user)
   const today = useToday()
-  const query = useAgenda(today, allowed)
+  const query = useAgenda(today, !denied)
   const [kind, setKind] = useState<Kind>('all')
   const [refreshing, setRefreshing] = useState(false)
   const list = useRef<SectionList<CalendarEntry[], { day: string }>>(null)
   const retry = useRef(false)
 
-  if (!allowed) {
+  if (denied) {
     return (
       <Screen>
         <EmptyState title="You don’t have access to the calendar" note="Ask an administrator to let your role see the library." />
@@ -50,6 +50,7 @@ export function CalendarScreen() {
   const sections = days.map((group) => ({ key: group.day, day: group.day, data: [group.entries] }))
   const available = new Set(data?.pages[0].sources.filter((source) => source.available).map((source) => source.mediaType))
   const options = kinds.filter((option) => option.value === 'all' || available.has(option.value))
+  const note = range && coverageNote(data.pages.map((page) => page.entries.length), range, today, available.has('music') && (kind === 'all' || kind === 'music'))
 
   const jumpToToday = (again = true) => {
     retry.current = again
@@ -82,7 +83,9 @@ export function CalendarScreen() {
         stickySectionHeadersEnabled
         keyExtractor={(_, index) => String(index)}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} />}
-        onEndReached={() => range && !query.isFetching && query.fetchNextPage()}
+        onEndReached={() => range && loadWindow(query, true)}
+        // Holds the rows in view when a window is dropped above them; at the top, Show earlier still reveals what it loaded.
+        maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: space.xl }}
         // An entry far from the rendered rows cannot be measured; land near it, then try once more.
         onScrollToIndexFailed={({ index, averageItemLength }) => {
           list.current?.getScrollResponder()?.scrollTo({ y: index * averageItemLength, animated: false })
@@ -111,7 +114,9 @@ export function CalendarScreen() {
             {options.length > 2 && <Segmented options={options} value={kind} onChange={setKind} />}
             {/* Keeps a failed refresh visible above rows that are still shown; the empty and loading cases are below. */}
             {sections.length > 0 && <QueryView query={query}>{() => null}</QueryView>}
-            {range && <Button label="Show earlier" variant="outline" busy={query.isFetchingPreviousPage} onPress={() => query.fetchPreviousPage()} />}
+            {range && (
+              <Button label="Show earlier" variant="outline" busy={query.isFetchingPreviousPage} disabled={query.isFetching && !query.isFetchingPreviousPage} onPress={() => loadWindow(query, false)} />
+            )}
           </View>
         }
         ListEmptyComponent={
@@ -122,9 +127,10 @@ export function CalendarScreen() {
         ListFooterComponent={
           range && (
             <View style={styles.block}>
-              <Button label="Show later" variant="outline" busy={query.isFetchingNextPage} onPress={() => query.fetchNextPage()} />
+              <Button label="Show later" variant="outline" busy={query.isFetchingNextPage} disabled={query.isFetching && !query.isFetchingNextPage} onPress={() => loadWindow(query, true)} />
               <Text variant="label" tone="faintForeground">
-                Showing {formatDate(range.from)} to {formatDate(range.to)}
+                Loaded {formatDate(range.from)} to {formatDate(range.to)}
+                {note && ` · ${note}`}
               </Text>
             </View>
           )
