@@ -2,7 +2,7 @@ import type { PlaybackEvent, PlaybackState } from '@/api/playback'
 
 // Jellyfin's own clients report every ten seconds; faster only loads the server.
 export const reportInterval = 10_000
-// Pauses, seeks, and skips are reported at once, but a burst of taps sends one report, not one each.
+// Pauses, and seeks and skips once the engine lands, are reported at once, but a burst of taps sends one report, not one each.
 export const reportGap = 1_000
 // A report still unanswered after this is abandoned, so one hung request cannot hold back the stop or the next player's start.
 export const reportDeadline = 10_000
@@ -38,14 +38,16 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
   let phase: 'idle' | 'playing' | 'failed' | 'stopped' = 'idle'
   let last = 0
   let trailing: ReturnType<typeof setTimeout> | undefined
-  // The engine's confirmed clock, and where the person asked to go until the clock gets there. Loading at a position is a seek too.
+  // The engine's confirmed clock, which alone is reported, and where the person asked to go until the clock gets there.
+  // Loading at a position is a seek too.
   let clock: Sample = { position, at: Date.now() }
   let requested: Sample | undefined = clock
   // A sample that broke from the clock; a second one that follows on from it shows the jump was real, such as a lock-screen seek.
   let jump: Sample | undefined
   let seekAt = clock.at
 
-  const state = (): PlaybackState => ({ position: (requested ?? clock).position, paused })
+  // An unconfirmed seek is never reported: a seek that never lands must not move the resume point or mark the title watched.
+  const state = (): PlaybackState => ({ position: clock.position, paused })
 
   const flush = () => {
     clearTimeout(trailing)
@@ -79,9 +81,12 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
         if (settled) jump = { position: seconds, at: now }
         return false
       }
+      // The load position starts as both clock and request, so only a seek made since is reported as landing.
+      const landed = requested !== undefined && requested !== clock
       clock = { position: seconds, at: now }
       requested = jump = undefined
-      if (phase === 'playing' && !paused && !trailing && now - last >= reportInterval) flush()
+      if (landed) soon()
+      else if (phase === 'playing' && !paused && !trailing && now - last >= reportInterval) flush()
       return true
     },
     paused(next: boolean) {
@@ -93,7 +98,6 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
       seekAt = Date.now()
       requested = { position: seconds, at: seekAt }
       jump = undefined
-      soon()
     },
     // The film reached its end, which the engine's clock may not show.
     ended(seconds: number) {

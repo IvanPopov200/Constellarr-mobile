@@ -11,7 +11,7 @@ function setup(position = 0) {
 const events = (send: jest.Mock) => send.mock.calls.map(([event, state]) => [event, state.position, state.paused])
 
 describe('createReporter', () => {
-  it('sends nothing before the first frame, then opens the session at the start position', () => {
+  it('sends nothing before the first frame, then opens the session at the confirmed position', () => {
     const { send, reporter } = setup(600)
     reporter.tick(600)
     reporter.paused(true)
@@ -19,7 +19,7 @@ describe('createReporter', () => {
     expect(send).not.toHaveBeenCalled()
     reporter.start()
     reporter.start()
-    expect(events(send)).toEqual([['start', 700, true]])
+    expect(events(send)).toEqual([['start', 600, true]])
   })
 
   it('reports on the interval while playing, however often the engine ticks', () => {
@@ -51,35 +51,54 @@ describe('createReporter', () => {
     ])
   })
 
-  it('turns a burst of skips into one report of where they ended', () => {
+  it('reports a burst of skips once, where the engine lands, and only when it lands', () => {
     const { send, reporter } = setup()
     reporter.start()
     jest.advanceTimersByTime(reportGap)
     reporter.seeked(10)
     reporter.seeked(20)
     reporter.seeked(30)
-    expect(events(send)).toEqual([
-      ['start', 0, false],
-      ['progress', 10, false],
-    ])
     jest.advanceTimersByTime(reportGap)
-    expect(events(send).slice(2)).toEqual([['progress', 30, false]])
+    expect(events(send)).toEqual([['start', 0, false]])
+    expect(reporter.tick(30)).toBe(true)
+    expect(events(send).slice(1)).toEqual([['progress', 30, false]])
+    reporter.seeked(60)
+    reporter.tick(60)
+    jest.advanceTimersByTime(reportGap)
+    expect(events(send).slice(2)).toEqual([['progress', 60, false]])
     jest.advanceTimersByTime(reportInterval)
     expect(send).toHaveBeenCalledTimes(3)
   })
 
+  it('never reports a seek the engine has not confirmed, so it cannot mark the title watched', () => {
+    const { send, reporter } = setup(100)
+    reporter.start()
+    jest.advanceTimersByTime(1000)
+    reporter.tick(101)
+    reporter.seeked(7199)
+    jest.advanceTimersByTime(reportGap)
+    reporter.flush()
+    reporter.stop()
+    expect(events(send)).toEqual([
+      ['start', 100, false],
+      ['progress', 101, false],
+      ['stopped', 101, false],
+    ])
+  })
+
   it('stops once, with the last position the engine reported, and cancels a pending report', () => {
-    const { send, reporter } = setup()
+    const { send, reporter } = setup(40)
     reporter.start()
     reporter.tick(42)
+    reporter.paused(true)
     reporter.seeked(50)
     reporter.stop()
     reporter.stop()
     jest.advanceTimersByTime(reportGap)
     reporter.tick(0)
     expect(events(send)).toEqual([
-      ['start', 0, false],
-      ['stopped', 50, false],
+      ['start', 40, false],
+      ['stopped', 42, true],
     ])
   })
 
@@ -90,7 +109,7 @@ describe('createReporter', () => {
     reporter.seeked(1000)
     expect(reporter.tick(901)).toBe(false)
     reporter.stop()
-    expect(events(send).at(-1)).toEqual(['stopped', 1000, false])
+    expect(events(send).at(-1)).toEqual(['stopped', 0, false])
   })
 
   it('keeps where a seek landed when a sample from before it arrives late', () => {
