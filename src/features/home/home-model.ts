@@ -2,17 +2,17 @@ import type { Href } from 'expo-router'
 
 import type { Alert } from '@/api/alerts'
 import type { Permission } from '@/api/auth'
-import type { CalendarEntry } from '@/api/calendar'
-import type { Job, JobLink, TorrentJob } from '@/api/downloads'
-import type { Transfer as Progress } from '@/api/events'
-import type { JellyfinItem } from '@/api/home'
+import type { CalendarEntry, CalendarView } from '@/api/calendar'
+import type { Job, JobLink, TorrentJob, TransferPolicy } from '@/api/downloads'
+import type { JellyfinItem, JellyfinRows } from '@/api/home'
 import type { Movie } from '@/api/movies'
 import type { PlaybackTarget } from '@/api/playback'
-import type { MediaRequest } from '@/api/requests'
+import type { MediaRequest, RequestList } from '@/api/requests'
 import type { Series } from '@/api/tv'
 import { formatDate, parseInstant } from '@/ui/format'
 import { routes } from '@/ui/routes'
 import { statuses, type Status } from '@/ui/status'
+import { movieState, movieStatus, seriesState, seriesStatus, type State } from '@/ui/title-status'
 
 type MediaKind = 'movie' | 'tv' | 'music'
 
@@ -26,8 +26,8 @@ export function homeSections(can: (permission: Permission) => boolean) {
     downloads: can('downloads.read'),
     recent: library,
     comingUp: library,
-    // Approvers follow every request in the Requests list instead.
-    requests: can('requests.write') && !can('requests.approve'),
+    // The server lists a reader's own requests; approvers get everyone's and follow them in the Requests list instead.
+    requests: can('requests.read') && !can('requests.approve'),
   }
 }
 
@@ -165,15 +165,6 @@ function torrentStatus(torrent: TorrentJob, percent: number, held: boolean): Sta
   }
 }
 
-// Moves one transfer's figures from a progress event; undefined means the row is unknown or has no size yet, so reload.
-export function withProgress<T extends Job | TorrentJob>(rows: T[], progress: Progress): T[] | undefined {
-  const row = rows.find((item) => item.id === progress.id)
-  if (!row || row.bytesTotal <= 0) return undefined
-  const bytesDone = Math.min(row.bytesTotal, Math.max(0, Math.round((row.bytesTotal * progress.percent) / 100)))
-  const figures = progress.topic === 'downloads' ? { bytesDone, bytesPerSecond: progress.bytesPerSecond } : { bytesDone, downloadRate: progress.bytesPerSecond, etaSeconds: progress.remainingSeconds }
-  return rows.map((item) => (item === row ? { ...item, ...figures } : item))
-}
-
 // Needs attention
 
 export type AttentionItem = { key: string; title: string; detail: string; tone: 'destructive' | 'signal'; href?: Href; poster?: string; kind?: MediaKind }
@@ -189,17 +180,19 @@ const rules: Record<string, { title: string; href?: Href }> = {
 
 export const shownFailures = 3
 
-type AttentionInput = { alerts?: Alert[]; jobs?: Job[]; torrents?: TorrentJob[]; diskHold?: string }
+// downloads says whether the account may open Downloads, where some alerts are dealt with.
+type AttentionInput = { alerts?: Alert[]; jobs?: Job[]; torrents?: TorrentJob[]; diskHold?: string; downloads?: boolean }
 
 // Firing alerts, most severe first, then a disk-space hold, then the latest failed downloads; only what someone can act on.
-export function attentionItems({ alerts = [], jobs = [], torrents = [], diskHold }: AttentionInput): AttentionItem[] {
+export function attentionItems({ alerts = [], jobs = [], torrents = [], diskHold, downloads = true }: AttentionInput): AttentionItem[] {
   const severity = { critical: 0, warning: 1, info: 2 }
   const items: AttentionItem[] = [...alerts]
     .sort((a, b) => (severity[a.severity] ?? 1) - (severity[b.severity] ?? 1))
     .map((alert) => {
       const rule = rules[alert.name]
-      const note = rule?.href ? '' : ' Open System health in the web app.'
-      return { key: `alert:${alert.name}`, title: rule?.title ?? sentence(alert.name.replace(/_/g, ' ')), detail: `${alert.message ?? ''}${note}`.trim(), tone: alert.severity === 'critical' ? 'destructive' : 'signal', href: rule?.href }
+      const href = downloads ? rule?.href : undefined
+      const note = href ? '' : ' Open System health in the web app.'
+      return { key: `alert:${alert.name}`, title: rule?.title ?? sentence(alert.name.replace(/_/g, ' ')), detail: `${alert.message ?? ''}${note}`.trim(), tone: alert.severity === 'critical' ? 'destructive' : 'signal', href }
     })
   if (diskHold && !alerts.some((alert) => alert.name === 'filesystem_low_space')) {
     items.push({ key: 'disk', title: 'Waiting for disk space', detail: sentence(diskHold), tone: 'signal', href: downloadsHref })
@@ -233,41 +226,16 @@ function failure(protocol: 'usenet' | 'torrent', id: string, link: JobLink | und
 
 export type RecentCard = { key: string; title: string; poster: string; kind: 'movie' | 'tv'; status: Status | null; meta: string; href: Href }
 
-// The library's words for a poster; null for a title that is simply there, which shows its year instead.
-function running(status: string, progress?: number): Status | null | undefined {
-  if (status === 'queued' || status === 'downloading') return statuses.downloading(progress)
-  if (status === 'importing') return statuses.importing
-  if (status === 'paused') return statuses.paused
-  if (status === 'failed' || status === 'import-failed') return statuses.failed()
-  return undefined
-}
-
-export function movieStatus(movie: Movie): Status | null {
-  const active = running(movie.status, movie.progress)
-  if (active !== undefined) return active
-  if (movie.status === 'unmonitored' || !movie.monitored) return statuses.unmonitored
-  if (movie.status === 'cutoff-unmet') return statuses.upgradeWanted
-  if (movie.status === 'wanted') return statuses.missing
-  // The server's "missing" is a monitored movie that is not out yet.
-  return movie.status === 'missing' ? statuses.comingSoon() : null
-}
-
-export function seriesStatus(series: Series): Status | null {
-  const active = running(series.status)
-  if (active !== undefined) return active
-  if (!series.monitored) return statuses.unmonitored
-  if (series.wanted > 0) return statuses.missing
-  if (series.status === 'cutoff-unmet') return statuses.upgradeWanted
-  return series.downloaded > 0 ? null : statuses.comingSoon()
-}
+// A title that is simply there shows its year instead of Downloaded.
+const posterStatus = (state: State, status: () => Status) => (state === 'downloaded' ? null : status())
 
 export const shownRecent = 12
 
 export function recentlyAdded(movies: Movie[] = [], series: Series[] = [], limit = shownRecent): RecentCard[] {
   const year = (value: number, fallback: string) => (value > 0 ? String(value) : fallback)
   return [
-    ...movies.map((movie) => ({ key: `movie:${movie.id}`, title: movie.metadata.title || 'Untitled', poster: movie.metadata.poster, kind: 'movie' as const, status: movieStatus(movie), meta: year(movie.metadata.year, 'Movie'), href: routes.movie(movie.id), added: movie.addedAt })),
-    ...series.map((show) => ({ key: `tv:${show.id}`, title: show.metadata.title || 'Untitled', poster: show.metadata.poster, kind: 'tv' as const, status: seriesStatus(show), meta: year(show.metadata.year, 'Series'), href: routes.series(show.id), added: show.addedAt })),
+    ...movies.map((movie) => ({ key: `movie:${movie.id}`, title: movie.metadata.title || 'Untitled', poster: movie.metadata.poster, kind: 'movie' as const, status: posterStatus(movieState(movie), () => movieStatus(movie)), meta: year(movie.metadata.year, 'Movie'), href: routes.movie(movie.id), added: movie.addedAt })),
+    ...series.map((show) => ({ key: `tv:${show.id}`, title: show.metadata.title || 'Untitled', poster: show.metadata.poster, kind: 'tv' as const, status: posterStatus(seriesState(show), () => seriesStatus(show)), meta: year(show.metadata.year, 'Series'), href: routes.series(show.id), added: show.addedAt })),
   ]
     .sort((a, b) => time(b.added) - time(a.added) || a.key.localeCompare(b.key))
     .slice(0, limit)
@@ -326,43 +294,65 @@ export function comingUp(entries: CalendarEntry[] = [], today: string, limit = s
 
 // Your requests
 
-// The person's own request in the web app's words; once approved it reports how delivery is going.
-export function requestStatus(request: Pick<MediaRequest, 'status' | 'delivery'>): Status {
-  switch (request.status) {
-    case 'pending':
-      return { label: 'Waiting for review', tone: 'neutral' }
-    case 'approving':
-      return request.delivery.message ? { label: 'Approval failed', tone: 'destructive' } : { label: 'Approving', tone: 'signal', live: true }
-    case 'available':
-      return { label: 'Available', tone: 'success' }
-    case 'rejected':
-      return { label: 'Declined', tone: 'neutral' }
-    case 'cancelled':
-      return { label: 'Cancelled', tone: 'faint' }
-  }
-  const progress = request.delivery.progress
-  switch (request.delivery.phase) {
-    case 'downloading':
-      return statuses.downloading(typeof progress === 'number' ? Math.min(1, Math.max(0, progress)) * 100 : null)
-    case 'importing':
-      return statuses.importing
-    case 'searching':
-      return { label: 'Searching', tone: 'neutral' }
-    case 'failed':
-      return statuses.failed()
-    case 'unmonitored':
-      return statuses.unmonitored
-    case 'removed':
-      return { label: 'Removed', tone: 'faint' }
-    default:
-      return { label: 'Approved', tone: 'info' }
-  }
-}
-
 export const shownRequests = 5
 const open = new Set(['pending', 'approving', 'approved'])
 
 // Open requests first, then settled ones, each keeping the server's newest-first order.
 export function myRequests(requests: MediaRequest[] = [], limit = shownRequests) {
   return [...requests.filter((request) => open.has(request.status)), ...requests.filter((request) => !open.has(request.status))].slice(0, limit)
+}
+
+// The whole page
+
+// What Home reads of a query: its data, whether it failed, and whether it has answered at all.
+type Source<T> = { data: T | undefined; error: unknown; isError: boolean; isPending: boolean }
+
+export type HomeQueries = {
+  jellyfin: Source<JellyfinRows>
+  alerts: Source<Alert[]>
+  usenet: Source<Job[]>
+  torrents: Source<TorrentJob[]>
+  policy: Source<TransferPolicy>
+  movies: Source<Movie[]>
+  series: Source<Series[]>
+  comingUp: Source<CalendarView>
+  requests: Source<RequestList>
+}
+
+// One section: nothing until every source has answered, then the rows from those that loaded, the first failure beside them.
+export type Part<T> = { rows: T[]; error?: unknown; loading: boolean }
+
+// Data the account may read now and the query has not since failed on; a disabled query still holds what it loaded before.
+const usable = <T>(allowed: boolean, source: Source<T>) => (allowed && !source.isError ? source.data : undefined)
+
+function part<T>(allowed: boolean, sources: Source<unknown>[], rows: () => T[]): Part<T> {
+  if (!allowed) return { rows: [], loading: false }
+  const loading = sources.some((source) => source.isPending)
+  return { rows: loading ? [] : rows(), error: sources.find((source) => source.isError)?.error, loading }
+}
+
+// Everything Home shows, from only what the account may read now; nothing is true only when every section answered empty.
+export function homeView(sections: Sections, queries: HomeQueries, today: string) {
+  const { downloads, recent } = sections
+  const jobs = usable(downloads, queries.usenet)
+  const torrents = usable(downloads, queries.torrents)
+  const effective = usable(downloads, queries.policy)?.effective
+  const jellyfin = usable(sections.jellyfin, queries.jellyfin)
+  const view = {
+    continueWatching: jellyfin?.continueWatching ?? [],
+    nextUp: jellyfin?.nextUp ?? [],
+    attention: attentionItems({ alerts: usable(sections.alerts, queries.alerts), jobs, torrents, diskHold: effective?.held ? effective.reason : undefined, downloads }),
+    alertsError: sections.alerts && queries.alerts.isError ? queries.alerts.error : undefined,
+    transfers: part(downloads, [queries.usenet, queries.torrents], () => activeTransfers(jobs, torrents, effective?.paused)),
+    recent: part(recent, [queries.movies, queries.series], () => recentlyAdded(usable(recent, queries.movies), usable(recent, queries.series))),
+    comingUp: part(sections.comingUp, [queries.comingUp], () => comingUp(usable(sections.comingUp, queries.comingUp)?.entries, today)),
+    requests: part(sections.requests, [queries.requests], () => myRequests(usable(sections.requests, queries.requests)?.requests)),
+  }
+  const parts = [view.transfers, view.recent, view.comingUp, view.requests]
+  const nothing =
+    !(sections.jellyfin && queries.jellyfin.isPending) &&
+    !(sections.alerts && (queries.alerts.isPending || queries.alerts.isError)) &&
+    parts.every((section) => !section.loading && !section.error && section.rows.length === 0) &&
+    [view.continueWatching, view.nextUp, view.attention].every((list) => list.length === 0)
+  return { ...view, nothing }
 }

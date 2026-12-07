@@ -17,6 +17,7 @@ than building a local version.
 | Artwork | `Poster` (`ui/poster`) with its rendered `width`; `posterGrid(width)` for grid columns |
 | People and artists without artwork | `Avatar` (`ui/avatar`): initials in a circle |
 | Movie, series, episode, album state | `StatusLabel` with `statuses.*` (`ui/status`); never write the words by hand |
+| A title's or request's state | `movieStatus`, `seriesStatus`, `episodeStatus` (`ui/title-status`), `requestState` (`ui/request-status`): Library, Explore, and Home say the same thing |
 | Transfer progress | `ProgressBar` (`ui/progress`), percent 0–100, `active` for orange |
 | Loading placeholders | `SkeletonRows`, `SkeletonPosters` (`ui/skeleton`) |
 | View modes and quick filters | `Segmented` (`ui/segmented`) |
@@ -52,9 +53,12 @@ every 20 s), is dropped and retried, so polling takes over.
 
 - A screen that must stay current sets `refetchInterval: usePollInterval(ms)`:
   no polling while the stream is open, polling every `ms` while it is not.
-- `useServerEvents(listener)` receives raw events. Downloads uses it to apply
-  `progress` (percent, speed, time left per transfer) to cached rows with
-  `queryClient.setQueryData` instead of refetching every second.
+- `useServerEvents(listener)` receives raw events. Downloads and Home pass
+  `progress` (percent, speed, time left per transfer) to `applyProgress` in
+  `src/api/transfer-progress.ts`, which patches the cached transfer lists
+  instead of refetching every second and reloads a list missing that transfer
+  at most every 30 s. Both load those lists with its `transferLoaders`, which
+  replay progress heard while a load was in flight.
 - Polling and refetching stop in the background; returning to the app
   refetches stale queries.
 - A 401 on any query or on the event stream makes the session check the token
@@ -135,7 +139,7 @@ A feature adds its detail routes inside its folder in the shared group
 | Area | Features | API files |
 | --- | --- | --- |
 | Library | `src/features/library` | `movies.ts`, `tv.ts`, `music.ts`, `subtitles.ts` |
-| Downloads | `src/features/downloads` | `downloads.ts` (Usenet and torrents) |
+| Downloads | `src/features/downloads` | `downloads.ts` (Usenet and torrents), `transfer-progress.ts` (shared with Home) |
 | Calendar | `src/features/calendar` | `calendar.ts` |
 | Requests and Explore | `src/features/explore` | `requests.ts`, `discovery.ts` |
 | Home | `src/features/home` | `alerts.ts` (firing alerts), `home.ts` (Jellyfin rows, Constellarr-backlog#24) |

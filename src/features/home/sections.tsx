@@ -11,13 +11,16 @@ import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
 import { Poster } from '@/ui/poster'
 import { ProgressBar } from '@/ui/progress'
+import { Callout } from '@/ui/callout'
+import { describeError } from '@/ui/errors'
 import { ErrorState } from '@/ui/query-view'
 import { routes } from '@/ui/routes'
 import { SectionHeader } from '@/ui/section-header'
 import { SkeletonPosters, SkeletonRows } from '@/ui/skeleton'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
-import { calendarHref, downloadsHref, jellyfinLabel, jellyfinTarget, requestStatus, watchedPercent, type ActiveTransfer, type AttentionItem, type RecentCard, type UpcomingRow } from '@/features/home/home-model'
+import { requestState } from '@/ui/request-status'
+import { calendarHref, downloadsHref, jellyfinLabel, jellyfinTarget, watchedPercent, type ActiveTransfer, type AttentionItem, type Part, type RecentCard, type UpcomingRow } from '@/features/home/home-model'
 
 const posterWidth = 112
 
@@ -51,6 +54,25 @@ export function SectionState({ title, error, onRetry, posters = false }: { title
       {error ? <ErrorState error={error} onRetry={onRetry} /> : posters ? <SkeletonPosters count={3} label={`Loading ${title}`} /> : <SkeletonRows rows={3} label={`Loading ${title}`} />}
     </Section>
   )
+}
+
+// A section from several sources: what loaded, with any failure beside it; a skeleton or the failure while nothing did.
+// quiet sections stay hidden while loading, so an empty queue never flashes a placeholder.
+export function PartView<T>({ title, part, onRetry, posters, quiet, children }: { title: string; part: Part<T>; onRetry: () => void; posters?: boolean; quiet?: boolean; children: (rows: T[]) => ReactNode }) {
+  if (part.rows.length > 0) {
+    return (
+      <>
+        {children(part.rows)}
+        {part.error ? (
+          <Callout tone="warning" title={`Some of ${title} could not be loaded`}>
+            {describeError(part.error).note}
+          </Callout>
+        ) : null}
+      </>
+    )
+  }
+  if (part.error || (part.loading && !quiet)) return <SectionState title={title} error={part.error} onRetry={onRetry} posters={posters} />
+  return null
 }
 
 // A titled horizontal rail of posters, bleeding to the screen edges inside the standard gutter.
@@ -223,7 +245,7 @@ export function YourRequests({ requests }: { requests: MediaRequest[] }) {
           <ListRow
             key={request.id}
             title={request.title}
-            subtitle={<StatusLabel status={requestStatus(request)} />}
+            subtitle={<StatusLabel status={requestState(request, false)} />}
             leading={<Poster src={request.poster} title={request.title} kind={request.mediaType} width={32} />}
             href={routes.request(request.id)}
             chevron
