@@ -1,5 +1,5 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import { Link, Stack } from 'expo-router'
+import { Stack, useRouter } from 'expo-router'
 import { useState, type ReactElement } from 'react'
 import { FlatList, Pressable, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native'
 
@@ -51,12 +51,7 @@ export function LibraryScreen() {
       )}
       {kind === 'movies' && <MovieGrid header={segments} query={query} />}
       {kind === 'tv' && <SeriesGrid header={segments} query={query} />}
-      {kind === 'music' && (
-        <View style={styles.music}>
-          <View style={styles.musicSegments}>{segments}</View>
-          <MusicLibrary />
-        </View>
-      )}
+      {kind === 'music' && <MusicLibrary header={segments} />}
     </>
   )
 }
@@ -72,7 +67,13 @@ function SeriesGrid({ header, query }: { header: ReactElement; query: string }) 
   return <Grid kind="tv" header={header} query={query} source={series} cards={series.data?.map(seriesCard)} />
 }
 
-type GridProps = { kind: 'movie' | 'tv'; header: ReactElement; query: string; source: UseQueryResult<unknown[]>; cards: Card[] | undefined }
+type GridProps = {
+  kind: 'movie' | 'tv'
+  header: ReactElement
+  query: string
+  source: UseQueryResult<unknown[]>
+  cards: Card[] | undefined
+}
 
 // One poster grid for movies or series: sort and filter sit under the segments and scroll with the posters.
 function Grid({ kind, header, query, source, cards }: GridProps) {
@@ -137,17 +138,29 @@ function Grid({ kind, header, query, source, cards }: GridProps) {
       data={visible}
       numColumns={columns}
       columnWrapperStyle={{ gap }}
+      ItemSeparatorComponent={RowGap}
       keyExtractor={(card) => card.id}
       renderItem={({ item }) => <PosterCard card={item} kind={kind} width={width} />}
       ListHeaderComponent={
         <View style={styles.header}>
           {header}
-          {visible.length > 0 && source.isError && <Callout tone="warning" title={describeError(source.error).title}>Showing what was loaded before.</Callout>}
+          {visible.length > 0 && source.isError && (
+            <Callout tone="warning" title={describeError(source.error).title}>
+              Showing what was loaded before.
+            </Callout>
+          )}
           {toolbar}
         </View>
       }
       ListEmptyComponent={
-        <QueryView query={source} loading={<SkeletonPosters label={`Loading ${noun}`} />} empty={{ when: (data) => data.length === 0, title: kind === 'movie' ? 'No movies yet' : 'No series yet', note: 'Add titles from Explore or the web app.' }}>
+        <QueryView
+          query={source}
+          loading={<SkeletonPosters label={`Loading ${noun}`} />}
+          empty={{
+            when: (data) => data.length === 0,
+            title: kind === 'movie' ? 'No movies yet' : 'No series yet',
+            note: 'Add titles from Explore or the web app.',
+          }}>
           {() => (
             <EmptyState
               title={`No ${noun} match`}
@@ -162,37 +175,52 @@ function Grid({ kind, header, query, source, cards }: GridProps) {
   )
 }
 
+const RowGap = () => <View style={styles.rowGap} />
+
 // Downloaded titles show their year; everything else shows its state, which is what a person scans the grid for.
 function PosterCard({ card, kind, width }: { card: Card; kind: 'movie' | 'tv'; width: number }) {
+  // Not Link asChild, which drops the Pressable's style function.
+  const router = useRouter()
   return (
-    <Link href={kind === 'movie' ? routes.movie(card.id) : routes.series(card.id)} asChild>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${card.title}, ${card.status.label}`} style={({ pressed }) => [styles.card, { width }, pressed && styles.pressed]}>
-        <Poster src={card.poster} title={card.title} kind={kind} width={width} />
-        <Text numberOfLines={1} style={styles.title}>
-          {card.title}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${card.title}, ${card.status.label}`}
+      onPress={() => router.push(kind === 'movie' ? routes.movie(card.id) : routes.series(card.id))}
+      style={({ pressed }) => [styles.card, { width }, pressed && styles.pressed]}>
+      <Poster src={card.poster} title={card.title} kind={kind} width={width} />
+      <Text numberOfLines={1} style={styles.title}>
+        {card.title}
+      </Text>
+      {card.state === 'downloaded' ? (
+        <Text variant="label" tone="mutedForeground">
+          {card.year > 0 ? String(card.year) : ' '}
         </Text>
-        {card.state === 'downloaded' ? (
-          <Text variant="label" tone="mutedForeground">
-            {card.year > 0 ? String(card.year) : ' '}
-          </Text>
-        ) : (
-          <StatusLabel status={card.status} />
-        )}
-      </Pressable>
-    </Link>
+      ) : (
+        <StatusLabel status={card.status} />
+      )}
+    </Pressable>
   )
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  music: { flex: 1, backgroundColor: colors.background },
-  musicSegments: { padding: space.lg, paddingBottom: 0 },
-  content: { padding: space.lg, gap: space.xl },
-  header: { gap: space.md },
+  content: { padding: space.lg },
+  header: { gap: space.md, marginBottom: space.lg },
+  rowGap: { height: space.xl },
   toolbar: { gap: space.sm },
-  summary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
+  summary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.md,
+  },
   count: { fontVariant: ['tabular-nums'] },
-  optionsButton: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 32 },
+  optionsButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+    minHeight: 32,
+  },
   card: { gap: space.xs },
   pressed: { opacity: 0.7 },
   title: { fontWeight: '500' },
