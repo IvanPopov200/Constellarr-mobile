@@ -1,4 +1,4 @@
-import { Alert, type AlertButton } from 'react-native'
+import { Alert, Platform, type AlertButton } from 'react-native'
 
 import { ApiError } from '@/api/client'
 import { confirm } from '@/ui/confirm'
@@ -45,4 +45,34 @@ it('keeps an action that throws before returning a promise on screen as a failur
   expect(Alert.alert).toHaveBeenLastCalledWith('Delete failed', 'Nothing is selected.', expect.any(Array), expect.anything())
   jest.mocked(Alert.alert).mock.calls[1][3]?.onDismiss?.()
   await expect(result).resolves.toBe(false)
+})
+
+describe('in the browser build, where Alert.alert does nothing', () => {
+  const ask = jest.fn<boolean, [string?]>()
+  beforeEach(() => {
+    jest.replaceProperty(Platform, 'OS', 'web')
+    ask.mockReset()
+    globalThis.confirm = ask
+  })
+
+  it('resolves false when the person cancels', async () => {
+    ask.mockReturnValueOnce(false)
+    const action = jest.fn(async () => undefined)
+    await expect(deleting(action)).resolves.toBe(false)
+    expect(ask).toHaveBeenCalledWith('Delete Inception?\n\nIts 42 GB file will be deleted from disk.')
+    expect(action).not.toHaveBeenCalled()
+  })
+
+  it('runs the action once confirmed, and offers a retry after a failure', async () => {
+    ask.mockReturnValueOnce(true).mockReturnValueOnce(true)
+    const action = jest.fn().mockRejectedValueOnce(new ApiError('server', 'The disk is read-only.')).mockResolvedValueOnce(undefined)
+    await expect(deleting(action)).resolves.toBe(true)
+    expect(ask).toHaveBeenLastCalledWith('Delete failed\n\nThe disk is read-only.\n\nTry again?')
+    expect(action).toHaveBeenCalledTimes(2)
+  })
+
+  it('resolves false when the person gives up after a failure', async () => {
+    ask.mockReturnValueOnce(true).mockReturnValueOnce(false)
+    await expect(deleting(jest.fn().mockRejectedValue(new ApiError('server', 'No.')))).resolves.toBe(false)
+  })
 })
