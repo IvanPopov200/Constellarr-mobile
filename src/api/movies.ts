@@ -1,4 +1,5 @@
 import type { ApiClient } from '@/api/client'
+import type { Job } from '@/api/downloads'
 
 // Mirrors backend/internal/movies and metadata types and frontend/src/lib/movies-api.ts.
 
@@ -91,6 +92,14 @@ export type IndexerFailure = { indexer: string; error: string; until?: string }
 
 export type SearchResults<T> = { releases: T[]; failures: IndexerFailure[] }
 
+export type AutoSearchResult = {
+  grabbed: number
+  jobs: Job[]
+  considered: number
+  reason?: string
+  failures: IndexerFailure[]
+}
+
 // Searches name failed indexers in X-Indexer-Failures, URL-encoded JSON; an absent or unreadable header loses only the warning.
 export function indexerFailures(header: string | null): IndexerFailure[] {
   try {
@@ -98,6 +107,13 @@ export function indexerFailures(header: string | null): IndexerFailure[] {
   } catch {
     return []
   }
+}
+
+// Runs a request and keeps any failed or skipped indexers named in X-Indexer-Failures.
+export async function withIndexerFailures<T>(run: (onHeaders: (headers: Headers) => void) => Promise<T>): Promise<T & { failures: IndexerFailure[] }> {
+  let failures: IndexerFailure[] = []
+  const result = await run((headers) => (failures = indexerFailures(headers.get('X-Indexer-Failures'))))
+  return { ...result, failures }
 }
 
 // Runs a release search and keeps its indexer failures, so a timed-out indexer is not mistaken for an empty search.
@@ -122,6 +138,14 @@ export const refreshMovie = (client: ApiClient, id: string) => client.post<Movie
 export const deleteMovie = (client: ApiClient, id: string, deleteFiles: boolean) => client.delete<{ ok: boolean }>(path(id), { query: { deleteFiles } })
 
 export const searchMovieReleases = (client: ApiClient, id: string) => withFailures((onHeaders) => client.post<Release[] | null>(path(id, '/search'), undefined, { onHeaders }))
+
+// Searches once and grabs the best matching release, or explains why none was started.
+export async function autoSearchMovie(client: ApiClient, id: string, signal?: AbortSignal): Promise<AutoSearchResult> {
+  const result = await withIndexerFailures((onHeaders) =>
+    client.post<Omit<AutoSearchResult, 'failures' | 'jobs'> & { jobs: Job[] | null }>(path(id, '/search/auto'), undefined, { signal, onHeaders }),
+  )
+  return { ...result, jobs: list(result.jobs) }
+}
 
 // A release the profile rejects needs override, which the person confirmed.
 export const grabMovieRelease = (client: ApiClient, id: string, release: Release) => client.post<unknown>(path(id, '/grab'), { releaseId: release.id, override: !release.decision.allowed })

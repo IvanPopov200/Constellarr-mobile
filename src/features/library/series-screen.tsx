@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 
-import { deleteSeries, grabTvRelease, refreshSeries, searchTvReleases, setSeriesMonitored, type Series } from '@/api/tv'
+import { autoSearchTv, deleteSeries, grabTvRelease, refreshSeries, searchTvReleases, setSeriesMonitored, type Series } from '@/api/tv'
 import { useApi, useSession } from '@/session/session'
 import { confirm } from '@/ui/confirm'
 import { List, ListRow } from '@/ui/list'
@@ -11,7 +11,7 @@ import { Screen } from '@/ui/screen'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 
-import { episodesMonitorWarning, refreshWarning, removalMessage, seasonLabel, seasonState, seasons, seriesStatus, statusFor, usableFiles } from './library-model'
+import { autoSearchWarning, episodesMonitorWarning, refreshWarning, removalMessage, seasonLabel, seasonState, seasons, seriesStatus, statusFor, usableFiles } from './library-model'
 import { useSeries, useSeriesHistory } from './queries'
 import { ReleaseSearch } from './release-search'
 import { ActionRow, Failure, HistorySection, Section, SwitchRow, TitleHero } from './title-parts'
@@ -115,7 +115,18 @@ function SeriesDetail({ series }: { series: Series }) {
       </Section>
       {write && (
         <Section title="Releases">
-          <ReleaseSearch label="Search for whole-series releases" root="tv" search={() => searchTvReleases(api, series.id, { season: -1, episode: 0 })} grab={(release) => grabTvRelease(api, series.id, { season: -1, episode: 0 }, release)} />
+          <ReleaseSearch
+            label="Choose a whole-series release"
+            root="tv"
+            search={() => searchTvReleases(api, series.id, { season: -1, episode: 0 })}
+            grab={(release) => grabTvRelease(api, series.id, { season: -1, episode: 0 }, release)}
+            automatic={{
+              title: `Search automatically for ${title}?`,
+              message: autoSearchWarning(title, 'series', files.length > 0),
+              primary: true,
+              run: () => autoSearchTv(api, series.id, { season: -1, episode: 0 }),
+            }}
+          />
         </Section>
       )}
       <HistorySection query={history} />

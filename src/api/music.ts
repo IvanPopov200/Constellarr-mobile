@@ -1,5 +1,6 @@
 import type { ApiClient } from '@/api/client'
-import { withFailures } from '@/api/movies'
+import type { Job } from '@/api/downloads'
+import { withFailures, withIndexerFailures, type IndexerFailure } from '@/api/movies'
 
 // Mirrors backend/internal/music/types.go and frontend/src/lib/music-api.ts.
 
@@ -107,6 +108,14 @@ export type MusicRelease = {
   error?: string
 }
 
+export type MusicAutoSearchResult = {
+  grabbed: MusicRelease | null
+  job?: Job
+  considered: number
+  reason?: string
+  failures: IndexerFailure[]
+}
+
 const artistPath = (id: string, suffix = '') => `/music/artists/${encodeURIComponent(id)}${suffix}`
 const albumPath = (id: string, suffix = '') => `/music/albums/${encodeURIComponent(id)}${suffix}`
 
@@ -133,6 +142,14 @@ export const refreshAlbum = (client: ApiClient, id: string) => client.post<Album
 
 // Scored candidates from every audio indexer, best first, each with the quality profile's decision.
 export const searchAlbum = (client: ApiClient, id: string, signal?: AbortSignal) => withFailures((onHeaders) => client.post<MusicRelease[] | null>(albumPath(id, '/search'), undefined, { signal, onHeaders }))
+
+// Searches once and grabs the release scheduled searches would pick, or explains why none was started.
+export async function searchAlbumAutomatically(client: ApiClient, id: string, signal?: AbortSignal): Promise<MusicAutoSearchResult> {
+  const result = await withIndexerFailures((onHeaders) =>
+    client.post<Omit<MusicAutoSearchResult, 'failures'>>(albumPath(id, '/search/automatic'), undefined, { signal, onHeaders }),
+  )
+  return { ...result, grabbed: result.grabbed ?? null }
+}
 
 // The server searches again and refuses a release that no longer appears; override takes one the profile rejected.
 export const grabRelease = (client: ApiClient, albumId: string, releaseId: string, override = false) => client.post<{ id: string }>(albumPath(albumId, '/grab'), { releaseId, override })

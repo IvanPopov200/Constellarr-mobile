@@ -1,7 +1,7 @@
 import { createClient } from '@/api/client'
-import { deleteMovie, getMovie, grabMovieRelease, indexerFailures, listMovies, movieHistory, refreshMovie, searchMovieReleases, setMovieMonitored, type Movie, type Release } from '@/api/movies'
+import { autoSearchMovie, deleteMovie, getMovie, grabMovieRelease, indexerFailures, listMovies, movieHistory, refreshMovie, searchMovieReleases, setMovieMonitored, type Movie, type Release } from '@/api/movies'
 import { downloadSubtitle, finished, searchSubtitles, subtitleDetail, subtitleJob, videoStreams, type SubtitleResult } from '@/api/subtitles'
-import { deleteSeries, getSeries, grabTvRelease, listSeries, monitorEpisodes, searchTvReleases, setSeriesMonitored } from '@/api/tv'
+import { autoSearchTv, deleteSeries, getSeries, grabTvRelease, listSeries, monitorEpisodes, searchTvReleases, setSeriesMonitored } from '@/api/tv'
 
 // One stub server: each call answers the next queued body, and every request is recorded.
 function server(...answers: unknown[]) {
@@ -71,6 +71,34 @@ describe('movies', () => {
     ])
   })
 
+  it('searches a movie automatically across grabbed, no-match, conflict, and indexer failures', async () => {
+    const failures = [{ indexer: 'NZBGeek', error: 'rate limited' }]
+    const headers = { 'X-Indexer-Failures': encodeURIComponent(JSON.stringify(failures)) }
+    const job = { id: 'j1', protocol: 'usenet', releaseId: 'r1', title: 'Heat.1995.1080p', status: 'queued' }
+    const responses = [
+      new Response(JSON.stringify({ grabbed: 1, jobs: [job], considered: 5 }), { status: 202, headers }),
+      new Response(JSON.stringify({ grabbed: 0, jobs: null, considered: 2, reason: 'No release qualifies among the 2 found; the best was rejected: wrong language.' }), { status: 200, headers }),
+      new Response(JSON.stringify({ error: 'a download for this movie is already in progress' }), { status: 409 }),
+    ]
+    const calls: { method: string; url: string; body: unknown }[] = []
+    const fetcher = jest.fn(async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? 'GET', url, body: init.body === undefined ? undefined : JSON.parse(init.body as string) })
+      return responses.shift()!
+    }) as unknown as typeof fetch
+    const client = createClient({ serverURL: 'http://nas:8080', token: 't' }, fetcher)
+
+    await expect(autoSearchMovie(client, 'm 1')).resolves.toEqual({ grabbed: 1, jobs: [job], considered: 5, failures })
+    await expect(autoSearchMovie(client, 'm 1')).resolves.toEqual({
+      grabbed: 0,
+      jobs: [],
+      considered: 2,
+      reason: 'No release qualifies among the 2 found; the best was rejected: wrong language.',
+      failures,
+    })
+    await expect(autoSearchMovie(client, 'm 1')).rejects.toMatchObject({ kind: 'invalid', status: 409, message: 'a download for this movie is already in progress' })
+    expect(calls[0]).toEqual({ method: 'POST', url: 'http://nas:8080/api/v1/movies/m%201/search/auto', body: {} })
+  })
+
   it('passes the server’s reason on failure', async () => {
     const { client } = server(404, 409)
     await expect(getMovie(client, 'gone')).rejects.toMatchObject({ kind: 'notFound', message: 'Nope' })
@@ -110,6 +138,48 @@ describe('tv', () => {
       ['POST', 'http://nas:8080/api/v1/tv/s1/search', { season: 1, episode: 0 }],
       ['POST', 'http://nas:8080/api/v1/tv/s1/grab', { season: 1, episode: 3, releaseId: 'r1', override: true }],
       ['DELETE', 'http://nas:8080/api/v1/tv/s1?deleteFiles=true', undefined],
+    ])
+  })
+
+  it('searches TV automatically for a target across grabbed, no-match, conflict, and indexer failures', async () => {
+    const failures = [{ indexer: 'Drunken', error: 'timed out' }]
+    const headers = { 'X-Indexer-Failures': encodeURIComponent(JSON.stringify(failures)) }
+    const job = { id: 'j2', protocol: 'torrent', releaseId: 'r2', title: 'Show.S01.1080p', status: 'queued' }
+    const responses = [
+      new Response(JSON.stringify({ grabbed: 1, jobs: [job], considered: 4, reason: 'The search stopped early because the search ran out of time; episodes still wanted: 1. Search again for them.' }), { status: 202, headers }),
+      new Response(JSON.stringify({ grabbed: 0, jobs: null, considered: 0, reason: 'Nothing here needs a download.' }), { status: 200 }),
+      new Response(JSON.stringify({ error: 'a download for these episodes is already in progress' }), { status: 409 }),
+    ]
+    const calls: { method: string; url: string; body: unknown }[] = []
+    const fetcher = jest.fn(async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? 'GET', url, body: init.body === undefined ? undefined : JSON.parse(init.body as string) })
+      return responses.shift()!
+    }) as unknown as typeof fetch
+    const client = createClient({ serverURL: 'http://nas:8080', token: 't' }, fetcher)
+
+    await expect(autoSearchTv(client, 's1', { season: 1, episode: 0 })).resolves.toEqual({
+      grabbed: 1,
+      jobs: [job],
+      considered: 4,
+      reason: 'The search stopped early because the search ran out of time; episodes still wanted: 1. Search again for them.',
+      failures,
+    })
+    await expect(autoSearchTv(client, 's1', { season: -1, episode: 0 })).resolves.toEqual({
+      grabbed: 0,
+      jobs: [],
+      considered: 0,
+      reason: 'Nothing here needs a download.',
+      failures: [],
+    })
+    await expect(autoSearchTv(client, 's1', { season: 1, episode: 2 })).rejects.toMatchObject({
+      kind: 'invalid',
+      status: 409,
+      message: 'a download for these episodes is already in progress',
+    })
+    expect(calls.map((call) => [call.method, call.url, call.body])).toEqual([
+      ['POST', 'http://nas:8080/api/v1/tv/s1/search/auto', { season: 1, episode: 0 }],
+      ['POST', 'http://nas:8080/api/v1/tv/s1/search/auto', { season: -1, episode: 0 }],
+      ['POST', 'http://nas:8080/api/v1/tv/s1/search/auto', { season: 1, episode: 2 }],
     ])
   })
 })

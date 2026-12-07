@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { View } from 'react-native'
 
-import type { Release, SearchResults } from '@/api/movies'
+import type { AutoSearchResult, Release, SearchResults } from '@/api/movies'
 import { space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
@@ -11,17 +11,80 @@ import { List, ListRow } from '@/ui/list'
 import { ErrorState } from '@/ui/query-view'
 import { Text } from '@/ui/text'
 
-import { canGrab, grabMessage, indexerWarning, releaseFacts } from './library-model'
+import { canGrab, describeAutoSearch, grabMessage, indexerWarning, isConflict, releaseFacts, sentence, type AutoSearchFeedback } from './library-model'
 
-type Props = { label: string; root: 'movies' | 'tv'; search: () => Promise<SearchResults<Release>>; grab: (release: Release) => Promise<unknown> }
+type Automatic = { title: string; message: string; primary?: boolean; run: () => Promise<AutoSearchResult> }
 
-// Searches indexers when asked, never in the background, and downloads the release the person picks after confirming it.
-// One-tap automatic search waits on the server (Constellarr-backlog#33).
-export function ReleaseSearch({ label, root, search, grab }: Props) {
+type Props = {
+  label: string
+  root: 'movies' | 'tv'
+  search: () => Promise<SearchResults<Release>>
+  grab: (release: Release) => Promise<unknown>
+  automatic: Automatic
+}
+
+export function AutoSearchOutcome({ feedback, error, onRetry }: { feedback?: AutoSearchFeedback; error?: unknown; onRetry: () => void }) {
+  if (error) {
+    if (isConflict(error)) {
+      return (
+        <Callout tone="warning" title="Download already in progress">
+          {sentence(error.message)}
+        </Callout>
+      )
+    }
+    return <ErrorState error={error} onRetry={onRetry} />
+  }
+  if (!feedback) return null
+  return (
+    <>
+      <Callout tone={feedback.tone} title={feedback.title}>
+        {feedback.message}
+      </Callout>
+      {feedback.warning && <Callout tone="warning">{feedback.warning}</Callout>}
+    </>
+  )
+}
+
+// Searches indexers when asked, never in the background: automatic search confirms and grabs in one request, manual lets the person pick.
+export function ReleaseSearch({ label, root, search, grab, automatic }: Props) {
   const queries = useQueryClient()
+  const settleDownload = () =>
+    Promise.all([
+      queries.invalidateQueries({ queryKey: [root] }),
+      queries.invalidateQueries({ queryKey: ['downloads'] }),
+      queries.invalidateQueries({ queryKey: ['torrents'] }),
+    ])
   const results = useMutation({ mutationFn: search })
+  const auto = useMutation({
+    mutationFn: automatic.run,
+    onSuccess: (data) => {
+      if (data.grabbed > 0) void settleDownload()
+    },
+    onError: (error) => {
+      if (isConflict(error)) void settleDownload()
+    },
+  })
   const releases = results.data?.releases
   const warning = results.data && indexerWarning(results.data.failures)
+  const feedback = auto.data ? describeAutoSearch(auto.data) : undefined
+
+  const startAutomatic = () => {
+    void confirm({
+      title: automatic.title,
+      message: automatic.message,
+      confirmLabel: 'Search and download',
+      destructive: false,
+      action: async () => {
+        results.reset()
+        auto.mutate()
+      },
+    })
+  }
+
+  const startManual = () => {
+    auto.reset()
+    results.mutate()
+  }
 
   const choose = (release: Release) =>
     confirm({
@@ -32,14 +95,16 @@ export function ReleaseSearch({ label, root, search, grab }: Props) {
       action: async () => {
         await grab(release)
         results.reset()
-        await queries.invalidateQueries({ queryKey: [root] })
+        await settleDownload()
       },
     })
 
   return (
     <View style={{ gap: space.md }}>
-      <Button label={results.data ? 'Search again' : label} variant="outline" busy={results.isPending} onPress={() => results.mutate()} />
-      {results.error && <ErrorState error={results.error} onRetry={() => results.mutate()} />}
+      <Button label="Search automatically" variant={automatic.primary ? 'primary' : 'outline'} busy={auto.isPending} disabled={results.isPending} onPress={startAutomatic} />
+      <Button label={results.data ? 'Search again' : label} variant="outline" busy={results.isPending} disabled={auto.isPending} onPress={startManual} />
+      <AutoSearchOutcome feedback={feedback} error={auto.error} onRetry={startAutomatic} />
+      {results.error && <ErrorState error={results.error} onRetry={startManual} />}
       {warning && <Callout tone="warning">{warning}</Callout>}
       {releases?.length === 0 && <EmptyState title="No releases found" note={warning ? 'The indexers that answered had nothing for this search.' : 'The indexers had nothing for this search.'} />}
       {releases && releases.length > 0 && (

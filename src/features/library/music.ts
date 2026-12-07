@@ -1,4 +1,5 @@
-import type { Album, Artist, MonitorOption, MusicRelease } from '@/api/music'
+import type { Album, Artist, MonitorOption, MusicAutoSearchResult, MusicRelease } from '@/api/music'
+import { indexerWarning, type AutoSearchFeedback } from '@/features/library/library-model'
 import { formatBytes, parseInstant } from '@/ui/format'
 import { statuses, type Status } from '@/ui/status'
 
@@ -153,5 +154,18 @@ export function releaseDetail(release: MusicRelease) {
   return [quality, formatBytes(release.size), release.source || (release.protocol === 'torrent' ? 'Torrent' : 'Usenet'), seeders].filter(Boolean).join(' · ')
 }
 
-// The release automation would pick: the first one the quality profile allows, as the server sorts best first. Until Constellarr-backlog#34.
-export const bestRelease = (releases: MusicRelease[]) => releases.find((release) => release.decision.allowed)
+export const albumAutoSearchWarning = (album: Pick<Album, 'title' | 'size'>) =>
+  album.size > 0
+    ? `Constellarr will search your indexers for ${album.title} and immediately start downloading the best upgrade that fits the quality profile, which may replace its existing tracks.`
+    : `Constellarr will search your indexers for ${album.title} and immediately start downloading the best release that fits the quality profile.`
+
+export function describeMusicAutoSearch(result: MusicAutoSearchResult): AutoSearchFeedback {
+  const warning = indexerWarning(result.failures)
+  if (result.grabbed || result.job) {
+    const label = result.grabbed ? `${result.grabbed.title} (${releaseDetail(result.grabbed)})` : result.job?.title || 'The best matching release'
+    return { tone: 'success', title: 'Download started', message: `${label} is now queued to download.`, warning }
+  }
+  const checked = `Considered ${plural(result.considered, 'release')}.`
+  const reason = result.reason?.trim()
+  return { tone: 'info', title: 'No release grabbed', message: `${checked} ${reason || (result.considered > 0 ? 'None fits the quality profile.' : 'No releases were found.')}`, warning }
+}

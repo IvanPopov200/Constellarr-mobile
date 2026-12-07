@@ -1,8 +1,8 @@
 import { createClient } from '@/api/client'
-import { album, artists, coverPath, grabRelease, monitorAlbum, monitorArtist, refreshAlbum, searchAlbum } from '@/api/music'
+import { album, artists, coverPath, grabRelease, monitorAlbum, monitorArtist, refreshAlbum, searchAlbum, searchAlbumAutomatically } from '@/api/music'
 
-function server(body: unknown, status = 200) {
-  const fetcher = jest.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(body), { status })) as jest.Mock
+function server(body: unknown, status = 200, headers?: Record<string, string>) {
+  const fetcher = jest.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(body), { status, headers })) as jest.Mock
   return { fetcher, client: createClient({ serverURL: 'http://nas:8080', token: 'ctlr' }, fetcher as unknown as typeof fetch) }
 }
 
@@ -56,6 +56,32 @@ describe('music client', () => {
     const grab = server({ id: 'job1' })
     await grabRelease(grab.client, 'b1', 'nzb-7')
     expect(sent(grab.fetcher).body).toEqual({ releaseId: 'nzb-7', override: false })
+  })
+
+  it('searches an album automatically in one request across grabbed, no-match, conflict, and indexer failure outcomes', async () => {
+    const failures = [{ indexer: 'NZBGeek', error: 'timed out' }]
+    const headers = { 'X-Indexer-Failures': encodeURIComponent(JSON.stringify(failures)) }
+    const release = { id: 'r1', title: 'Artist - Album FLAC', size: 100, published: '', artist: 'Artist', album: 'Album', year: 2020, decision: { format: 'flac', bitrateKbps: 0, lossless: true, media: '', score: 10, rank: 1, allowed: true, upgrade: false, reasons: null, overridable: false } }
+    const job = { id: 'j1', protocol: 'usenet', releaseId: 'r1', title: release.title, status: 'queued' }
+
+    const grabbed = server({ grabbed: release, job, considered: 4 }, 202, headers)
+    await expect(searchAlbumAutomatically(grabbed.client, 'b/1')).resolves.toEqual({ grabbed: release, job, considered: 4, failures })
+    expect(sent(grabbed.fetcher)).toEqual({ url: 'http://nas:8080/api/v1/music/albums/b%2F1/search/automatic', method: 'POST', body: {} })
+
+    const none = server({ grabbed: null, considered: 3, reason: 'No release qualifies among the 3 found; the best was rejected: below cutoff.' }, 200, headers)
+    await expect(searchAlbumAutomatically(none.client, 'b1')).resolves.toEqual({
+      grabbed: null,
+      considered: 3,
+      reason: 'No release qualifies among the 3 found; the best was rejected: below cutoff.',
+      failures,
+    })
+
+    const busy = server({ error: 'a download for this album is already in progress' }, 409)
+    await expect(searchAlbumAutomatically(busy.client, 'b1')).rejects.toMatchObject({
+      kind: 'invalid',
+      status: 409,
+      message: 'a download for this album is already in progress',
+    })
   })
 
   it('only asks for a cover the server can have', () => {

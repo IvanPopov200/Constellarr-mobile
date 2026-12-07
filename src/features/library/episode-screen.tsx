@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams } from 'expo-router'
 
-import { grabTvRelease, monitorEpisodes, searchTvReleases, type Episode, type Series } from '@/api/tv'
+import { autoSearchTv, grabTvRelease, monitorEpisodes, searchTvReleases, type Episode, type Series } from '@/api/tv'
 import { useApi, useSession } from '@/session/session'
 import { confirm } from '@/ui/confirm'
 import { EmptyState } from '@/ui/empty-state'
@@ -10,7 +10,7 @@ import { List } from '@/ui/list'
 import { QueryView } from '@/ui/query-view'
 import { Screen } from '@/ui/screen'
 
-import { bestFile, episodeCode, episodeStatus, episodesMonitorWarning } from './library-model'
+import { autoSearchWarning, bestFile, episodeCode, episodeStatus, episodesMonitorWarning, usableFiles } from './library-model'
 import { patchEpisodes, useSeries, useSeriesHistory } from './queries'
 import { ReleaseSearch } from './release-search'
 import { SubtitlesSection } from './subtitles-section'
@@ -72,7 +72,18 @@ function EpisodeDetail({ series, episode }: { series: Series; episode: Episode }
       <Failure title="Monitoring was not changed" error={monitor.error} />
       {write && (
         <Section title="Releases">
-          <ReleaseSearch label="Search for releases" root="tv" search={() => searchTvReleases(api, series.id, target)} grab={(release) => grabTvRelease(api, series.id, target, release)} />
+          <ReleaseSearch
+            label="Choose a release"
+            root="tv"
+            search={() => searchTvReleases(api, series.id, target)}
+            grab={(release) => grabTvRelease(api, series.id, target, release)}
+            automatic={{
+              title: `Search automatically for ${episodeCode(episode)}?`,
+              message: autoSearchWarning(`${series.metadata.title} ${episodeCode(episode)}`, 'episode', usableFiles(files).length > 0),
+              primary: !best,
+              run: () => autoSearchTv(api, series.id, target),
+            }}
+          />
         </Section>
       )}
       {files.length > 0 && <FileSection kind="episode" id={episode.id} files={files} />}

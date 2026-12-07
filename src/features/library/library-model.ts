@@ -1,5 +1,6 @@
+import { ApiError } from '@/api/client'
 import type { Transfer } from '@/api/events'
-import type { IndexerFailure, MediaFile, Movie, Release } from '@/api/movies'
+import type { AutoSearchResult, IndexerFailure, MediaFile, Movie, Release } from '@/api/movies'
 import type { Sidecar, Stream, SubtitleResult } from '@/api/subtitles'
 import type { Episode, Series } from '@/api/tv'
 import { formatBytes, formatRelative, parseInstant } from '@/ui/format'
@@ -195,6 +196,41 @@ export function grabMessage(release: Release) {
   const via = release.protocol === 'torrent' ? 'the torrent client' : 'Usenet'
   const reasons = (release.decision.reasons ?? []).join('; ') || 'no reason given'
   return `${release.title} (${formatBytes(release.size)}) will download through ${via}.${release.decision.allowed ? '' : ` It does not meet the quality profile: ${reasons}.`}`
+}
+
+export type AutoSearchFeedback = { tone: 'success' | 'info'; title: string; message: string; warning: string | null }
+
+export const isConflict = (error: unknown): error is ApiError => error instanceof ApiError && error.status === 409
+
+// Automatic search starts downloads in one request, so it explains what may download or replace existing files first.
+export function autoSearchWarning(what: string, kind: 'movie' | 'episode' | 'season' | 'series', hasFiles: boolean) {
+  if (kind === 'movie' || kind === 'episode') {
+    return hasFiles
+      ? `Constellarr will search your indexers for ${what} and immediately start downloading the best upgrade that fits the quality profile, which may replace its existing file.`
+      : `Constellarr will search your indexers for ${what} and immediately start downloading the best release that fits the quality profile.`
+  }
+  return hasFiles
+    ? `Constellarr will search your indexers for monitored, aired episodes of ${what} that need a download or upgrade and immediately start downloading the best matching releases, which may replace existing episode files.`
+    : `Constellarr will search your indexers for monitored, aired episodes of ${what} and immediately start downloading the best matching releases.`
+}
+
+// Summarizes a movie or TV automatic search response, keeping partial early-stop reasons and indexer failures visible.
+export function describeAutoSearch(result: AutoSearchResult): AutoSearchFeedback {
+  const warning = indexerWarning(result.failures)
+  const reason = result.reason?.trim()
+  if (result.grabbed > 0) {
+    const titles = result.jobs.map((job) => job.title).filter(Boolean)
+    const base =
+      result.grabbed === 1
+        ? titles[0]
+          ? `${titles[0]} is now queued to download.`
+          : 'Queued 1 download.'
+        : `Queued ${result.grabbed} downloads${titles.length === 0 ? '' : titles.length <= 3 ? `: ${titles.join(', ')}` : `: ${titles.slice(0, 3).join(', ')} and ${titles.length - 3} more`}.`
+    return { tone: 'success', title: result.grabbed === 1 ? 'Download started' : 'Downloads started', message: reason ? `${base} ${reason}` : base, warning }
+  }
+  const checked = result.considered > 0 ? `Considered ${result.considered} ${result.considered === 1 ? 'release' : 'releases'}.` : ''
+  const detail = reason || (result.considered > 0 ? 'None fits the quality profile.' : 'No releases were found.')
+  return { tone: 'info', title: 'No release grabbed', message: [checked, detail].filter(Boolean).join(' '), warning }
 }
 
 export const subtitleLabel = ({ language, forced, hi }: { language: string; forced: boolean; hi: boolean }) => [language.toUpperCase() || 'Unknown', forced && 'Forced', hi && 'HI'].filter(Boolean).join(' · ')

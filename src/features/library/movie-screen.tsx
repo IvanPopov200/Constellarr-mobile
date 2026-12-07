@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 
-import { deleteMovie, grabMovieRelease, refreshMovie, searchMovieReleases, setMovieMonitored, type Movie } from '@/api/movies'
+import { autoSearchMovie, deleteMovie, grabMovieRelease, refreshMovie, searchMovieReleases, setMovieMonitored, type Movie } from '@/api/movies'
 import { useApi, useSession } from '@/session/session'
 import { confirm } from '@/ui/confirm'
 import { formatDuration } from '@/ui/format'
@@ -10,7 +10,7 @@ import { QueryView } from '@/ui/query-view'
 import { Screen } from '@/ui/screen'
 import { Text } from '@/ui/text'
 
-import { bestFile, liveProgress, movieMonitorWarning, movieStatus, removalMessage, usableFiles } from './library-model'
+import { autoSearchWarning, bestFile, liveProgress, movieMonitorWarning, movieStatus, removalMessage, usableFiles } from './library-model'
 import { useLiveProgress, useMovie, useMovieHistory } from './queries'
 import { ReleaseSearch } from './release-search'
 import { SubtitlesSection } from './subtitles-section'
@@ -94,7 +94,18 @@ function MovieDetail({ movie, progress }: { movie: Movie; progress?: number }) {
       <Failure title="Metadata was not refreshed" error={refresh.error} />
       {write && (
         <Section title="Releases">
-          <ReleaseSearch label="Search for releases" root="movies" search={() => searchMovieReleases(api, movie.id)} grab={(release) => grabMovieRelease(api, movie.id, release)} />
+          <ReleaseSearch
+            label="Choose a release"
+            root="movies"
+            search={() => searchMovieReleases(api, movie.id)}
+            grab={(release) => grabMovieRelease(api, movie.id, release)}
+            automatic={{
+              title: `Search automatically for ${title}?`,
+              message: autoSearchWarning(title, 'movie', usable.length > 0),
+              primary: !best,
+              run: () => autoSearchMovie(api, movie.id),
+            }}
+          />
         </Section>
       )}
       {files.length > 0 && <FileSection kind="movie" id={movie.id} files={files} />}

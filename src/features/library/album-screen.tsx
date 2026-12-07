@@ -1,12 +1,13 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Alert, Pressable, StyleSheet, Switch, View } from 'react-native'
+import { Pressable, StyleSheet, Switch, View } from 'react-native'
 
-import { album as loadAlbum, coverPath, grabRelease, monitorAlbum, refreshAlbum, searchAlbum, type Album, type MusicRelease } from '@/api/music'
-import { indexerWarning } from '@/features/library/library-model'
-import { albumStatus, bestRelease, plural, releaseDetail, trackRows, typeLabel } from '@/features/library/music'
+import { album as loadAlbum, coverPath, grabRelease, monitorAlbum, refreshAlbum, searchAlbum, searchAlbumAutomatically, type Album, type MusicRelease } from '@/api/music'
+import { indexerWarning, isConflict } from '@/features/library/library-model'
+import { albumAutoSearchWarning, albumStatus, describeMusicAutoSearch, plural, releaseDetail, trackRows, typeLabel } from '@/features/library/music'
 import { useMusicWrite } from '@/features/library/music-write'
 import { libraryPoll } from '@/features/library/queries'
+import { AutoSearchOutcome } from '@/features/library/release-search'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { colors, space } from '@/theme/tokens'
@@ -65,10 +66,18 @@ function Tracks({ album }: { album: Album }) {
 
 function Actions({ album }: { album: Album }) {
   const client = useApi()
-  const { settle, fail } = useMusicWrite()
+  const { settle, settleDownload, fail } = useMusicWrite()
   const monitor = useMutation({ mutationFn: async (monitored: boolean) => (await monitorAlbum(client, album.id, monitored), await settle()) })
   const refresh = useMutation({ mutationFn: async () => (await refreshAlbum(client, album.id), await settle()), onError: fail })
-  const automatic = useMutation({ mutationFn: () => searchAlbum(client, album.id), onError: fail })
+  const automatic = useMutation({
+    mutationFn: () => searchAlbumAutomatically(client, album.id),
+    onSuccess: (data) => {
+      if (data.grabbed || data.job) void settleDownload()
+    },
+    onError: (error) => {
+      if (isConflict(error)) void settleDownload()
+    },
+  })
   const choose = useMutation({ mutationFn: () => searchAlbum(client, album.id) })
 
   const download = (release: MusicRelease) => {
@@ -79,22 +88,27 @@ function Actions({ album }: { album: Album }) {
       message: `${release.title}\n${releaseDetail(release)}\n\n${override ? `The quality profile rejects it${reasons ? `: ${reasons}` : ''}.` : 'The download starts now and the album is imported when it finishes.'}`,
       confirmLabel: override ? 'Download anyway' : 'Download',
       destructive: false,
-      action: async () => (await grabRelease(client, album.id, release.id, override), await settle()),
+      action: async () => (await grabRelease(client, album.id, release.id, override), await settleDownload()),
     }).then((done) => done && choose.reset())
   }
 
-  const searchAutomatically = () =>
-    automatic.mutate(undefined, {
-      onSuccess: ({ releases, failures }) => {
-        const best = bestRelease(releases)
-        if (best) return void download(best)
-        const found =
-          releases.length === 0
-            ? 'The indexers found nothing for this album.'
-            : `None of the ${plural(releases.length, 'release')} found fits the quality profile. Choose a release to see why, or take one anyway.`
-        Alert.alert('No release fits', [found, indexerWarning(failures)].filter(Boolean).join('\n\n'))
+  const searchAutomatically = () => {
+    void confirm({
+      title: `Search automatically for ${album.title}?`,
+      message: albumAutoSearchWarning(album),
+      confirmLabel: 'Search and download',
+      destructive: false,
+      action: async () => {
+        choose.reset()
+        automatic.mutate()
       },
     })
+  }
+
+  const chooseRelease = () => {
+    automatic.reset()
+    choose.mutate()
+  }
 
   const setMonitored = (monitored: boolean) => {
     if (!monitored) return monitor.mutate(false, { onError: fail })
@@ -112,6 +126,7 @@ function Actions({ album }: { album: Album }) {
 
   const releases = choose.data?.releases
   const warning = choose.data && indexerWarning(choose.data.failures)
+  const feedback = automatic.data ? describeMusicAutoSearch(automatic.data) : undefined
   return (
     <>
       <View style={styles.block}>
@@ -122,10 +137,11 @@ function Actions({ album }: { album: Album }) {
           />
         </List>
         <Button label="Search automatically" busy={automatic.isPending} disabled={choose.isPending} onPress={searchAutomatically} />
-        <Button label="Choose a release" variant="outline" busy={choose.isPending} disabled={automatic.isPending} onPress={() => choose.mutate()} />
+        <Button label="Choose a release" variant="outline" busy={choose.isPending} disabled={automatic.isPending} onPress={chooseRelease} />
         {album.musicBrainzId !== '' && <Button label="Refresh metadata" variant="outline" busy={refresh.isPending} onPress={() => refresh.mutate()} />}
       </View>
-      {choose.isError && <ErrorState error={choose.error} onRetry={() => choose.mutate()} />}
+      <AutoSearchOutcome feedback={feedback} error={automatic.error} onRetry={searchAutomatically} />
+      {choose.isError && <ErrorState error={choose.error} onRetry={chooseRelease} />}
       {releases && (
         <View style={styles.block}>
           <SectionHeader title="Releases" />

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { StyleSheet, View } from 'react-native'
 
-import { grabTvRelease, monitorEpisodes, searchTvReleases, type Episode, type Series } from '@/api/tv'
+import { autoSearchTv, grabTvRelease, monitorEpisodes, searchTvReleases, type Episode, type Series } from '@/api/tv'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
 import { confirm } from '@/ui/confirm'
@@ -15,7 +15,7 @@ import { Screen } from '@/ui/screen'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 
-import { bestFile, episodeState, episodeStatus, episodesMonitorWarning, seasonLabel } from './library-model'
+import { autoSearchWarning, bestFile, episodeState, episodeStatus, episodesMonitorWarning, seasonLabel, usableFiles } from './library-model'
 import { patchEpisodes, useSeries } from './queries'
 import { ReleaseSearch } from './release-search'
 import { Failure, PlayIcon, Section, SwitchRow } from './title-parts'
@@ -38,6 +38,7 @@ function SeasonDetail({ series, season }: { series: Series; season: number }) {
   const queries = useQueryClient()
   const episodes = (series.episodes ?? []).filter((episode) => episode.season === season).sort((a, b) => a.number - b.number)
   const monitored = episodes.length > 0 && episodes.every((episode) => episode.monitored)
+  const hasFiles = episodes.some((episode) => usableFiles(episode.files).length > 0)
   const write = can('library.write')
   const target = { season, episode: 0 }
 
@@ -76,7 +77,18 @@ function SeasonDetail({ series, season }: { series: Series; season: number }) {
       </Section>
       {write && (
         <Section title="Releases">
-          <ReleaseSearch label={`Search for ${seasonLabel(season).toLowerCase()} releases`} root="tv" search={() => searchTvReleases(api, series.id, target)} grab={(release) => grabTvRelease(api, series.id, target, release)} />
+          <ReleaseSearch
+            label={`Choose a ${seasonLabel(season).toLowerCase()} release`}
+            root="tv"
+            search={() => searchTvReleases(api, series.id, target)}
+            grab={(release) => grabTvRelease(api, series.id, target, release)}
+            automatic={{
+              title: `Search automatically for ${seasonLabel(season)}?`,
+              message: autoSearchWarning(`${series.metadata.title} ${seasonLabel(season)}`, 'season', hasFiles),
+              primary: true,
+              run: () => autoSearchTv(api, series.id, target),
+            }}
+          />
         </Section>
       )}
     </>
