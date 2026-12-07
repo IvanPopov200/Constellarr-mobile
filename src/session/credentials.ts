@@ -5,15 +5,18 @@ import type { Saved } from '@/session/storage'
 // unreachable is true when the last account check could not reach the server, so the account is unknown, not loading.
 export type Credentials = { connection: Saved | null; client: ApiClient | null; user: AuthUser | null; unreachable: boolean }
 
+const checkMs = 15_000
+
 // The connection in memory and in the keystore. Changes run one at a time, so a slow keystore write never lands after a
 // newer change, and a check answered for a connection that has since been replaced changes nothing.
 export function createCredentials(save: (connection: Saved | null) => Promise<void>, publish: (state: Credentials, switched: boolean) => void) {
   let state: Credentials = { connection: null, client: null, user: null, unreachable: false }
   let queue: Promise<unknown> = Promise.resolve()
-  let checking: ApiClient | null = null
+  let checking: { client: ApiClient; controller: AbortController } | null = null
 
   const set = (connection: Saved | null, user: AuthUser | null, unreachable = false) => {
     const switched = connection !== state.connection
+    if (switched) checking?.controller.abort()
     state = { connection, client: !switched ? state.client : connection && createClient(connection), user, unreachable }
     publish(state, switched)
   }
@@ -42,13 +45,16 @@ export function createCredentials(save: (connection: Saved | null) => Promise<vo
       }),
     forget,
     // Asks the server whether the token still works, one check at a time. A revoked or expired token signs out only the
-    // connection it was checked for; an unreachable server keeps it, since phones leave the network.
+    // connection it was checked for; an unreachable server keeps it, since phones leave the network. A check that outlives
+    // checkMs counts as unreachable, so a hung request never blocks the next one.
     check: () => {
       const { client, connection } = state
-      if (!client || !connection || checking === client) return
-      checking = client
+      if (!client || !connection || checking?.client === client) return
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), checkMs)
+      checking = { client, controller }
       if (state.unreachable) set(connection, state.user)
-      me(client)
+      me(client, controller.signal)
         .then(
           (user) => {
             if (state.client === client) set(connection, user)
@@ -60,7 +66,8 @@ export function createCredentials(save: (connection: Saved | null) => Promise<vo
         )
         .catch(() => undefined)
         .finally(() => {
-          if (checking === client) checking = null
+          clearTimeout(timer)
+          if (checking?.controller === controller) checking = null
         })
     },
   }

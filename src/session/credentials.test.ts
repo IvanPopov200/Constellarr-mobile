@@ -1,5 +1,7 @@
 import type { AuthUser } from '@/api/auth'
+import { createClient } from '@/api/client'
 import { createCredentials, type Credentials } from '@/session/credentials'
+import { signOut } from '@/session/sign-out'
 import type { Saved } from '@/session/storage'
 
 const old: Saved = { serverURL: 'http://nas:8080', token: 'ctlr_old', minted: true }
@@ -14,11 +16,15 @@ const deferred = <T,>() => {
 const flush = () => new Promise((resolve) => setImmediate(() => resolve(undefined)))
 const answer = (status: number) => new Response(status === 200 ? JSON.stringify(account) : '{"error":"authentication required"}', { status })
 
+// Each request waits for the test to answer it, and fails as fetch does when its signal aborts.
 let answers: ReturnType<typeof deferred<Response>>[]
-const fetcher = jest.fn(() => {
+const fetcher = jest.fn((_: string, init?: RequestInit) => {
   const reply = deferred<Response>()
   answers.push(reply)
-  return reply.promise
+  return new Promise<Response>((resolve, reject) => {
+    reply.promise.then(resolve)
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+  })
 })
 const realFetch = globalThis.fetch
 
@@ -123,4 +129,46 @@ it('keeps a newer sign-in in the keystore when the old session is forgotten whil
   await Promise.all([signIn, signOut])
   expect(save.mock.calls).toEqual([[next]])
   expect(current()?.connection).toBe(next)
+})
+
+it('never lets a sign-out that finishes late erase a newer sign-in', async () => {
+  const { credentials, save, current } = setUp()
+  credentials.check()
+  const leaving = signOut(old, createClient(old), credentials.forget)
+  answers[0].resolve(answer(401))
+  await flush()
+  await credentials.replace(next, account)
+  answers[1].resolve(new Response(null, { status: 204 }))
+  await expect(leaving).resolves.toBe('revoked')
+  await flush()
+  expect(save.mock.calls).toEqual([[null], [next]])
+  expect(current()?.connection).toBe(next)
+})
+
+describe('a check that never answers', () => {
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
+
+  it('gives up after its deadline, says the server is unreachable, and lets the next check ask again', async () => {
+    const { credentials, current } = setUp()
+    credentials.check()
+    await jest.advanceTimersByTimeAsync(14_999)
+    credentials.check()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    await jest.advanceTimersByTimeAsync(1)
+    expect(current()).toMatchObject({ connection: old, unreachable: true })
+    credentials.check()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('is cancelled when its connection is replaced', async () => {
+    const { credentials, current } = setUp()
+    credentials.check()
+    await credentials.replace(next, account)
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    await jest.advanceTimersByTimeAsync(0)
+    expect(current()).toMatchObject({ connection: next, user: account, unreachable: false })
+    credentials.check()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
 })
