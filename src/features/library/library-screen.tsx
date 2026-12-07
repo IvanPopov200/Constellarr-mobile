@@ -33,7 +33,12 @@ const kinds: { value: Kind; label: string }[] = [
 export function LibraryScreen() {
   const [kind, setKind] = useState<Kind>('movies')
   const [query, setQuery] = useState('')
-  const segments = <Segmented options={kinds} value={kind} onChange={setKind} />
+  // Each segment starts unfiltered, as its native search field does.
+  const choose = (next: Kind) => {
+    setKind(next)
+    setQuery('')
+  }
+  const segments = <Segmented options={kinds} value={kind} onChange={choose} />
   return (
     <>
       {kind !== 'music' && (

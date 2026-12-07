@@ -61,8 +61,8 @@ function MovieDetail({ movie }: { movie: Movie }) {
       action: async () => {
         await deleteMovie(api, movie.id, deleteFiles)
         router.back()
-        queries.removeQueries({ queryKey: key })
-        await changed()
+        // Only the list: refetching the closing page would answer 404 on its way out.
+        await queries.invalidateQueries({ queryKey: ['movies', 'list'] })
       },
     })
 

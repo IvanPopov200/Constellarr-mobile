@@ -60,8 +60,8 @@ function SeriesDetail({ series }: { series: Series }) {
       action: async () => {
         await deleteSeries(api, series.id, deleteFiles)
         router.back()
-        queries.removeQueries({ queryKey: key })
-        await changed()
+        // Only the list: refetching the closing page would answer 404 on its way out.
+        await queries.invalidateQueries({ queryKey: ['tv', 'list'] })
       },
     })
 
