@@ -279,8 +279,8 @@ describe('confirmations', () => {
     expect(autoSearchWarning('Heat', 'movie', true)).toMatch(/best upgrade.*may replace its existing file/)
     expect(autoSearchWarning('Show', 'series', false)).toMatch(/monitored, aired episodes of Show/)
     expect(autoSearchWarning('Show Season 1', 'season', true)).toMatch(/may replace existing episode files/)
-    expect(autoSearchWarning('Show S01E01', 'episode', false)).toMatch(/monitored, aired episodes.*replace other episode files/)
-    expect(autoSearchWarning('Show S01E01', 'episode', true)).toMatch(/monitored, aired episodes.*may replace its existing file/)
+    expect(autoSearchWarning('Show S01E01', 'episode', false)).toMatch(/monitored, aired episodes.*season pack or multi-episode release may also replace other episode files/)
+    expect(autoSearchWarning('Show S01E01', 'episode', true)).toMatch(/monitored, aired episodes.*may replace its existing file.*season pack or multi-episode release may also replace other episode files/)
   })
 
   it('summarizes partial multi-download TV outcomes with remaining-work reason and indexer failures', () => {

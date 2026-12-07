@@ -211,7 +211,7 @@ export function autoSearchWarning(what: string, kind: 'movie' | 'episode' | 'sea
   }
   if (kind === 'episode') {
     return hasFiles
-      ? `Automatic search only considers monitored, aired episodes. Constellarr will search your indexers for ${what} if it is monitored and has aired, and immediately start downloading the best upgrade that fits the quality profile, which may replace its existing file or other episode files if a pack matches.`
+      ? `Automatic search only considers monitored, aired episodes. Constellarr will search your indexers for ${what} if it is monitored and has aired, and immediately start downloading the best upgrade that fits the quality profile, which may replace its existing file; a matching season pack or multi-episode release may also replace other episode files.`
       : `Automatic search only considers monitored, aired episodes. Constellarr will search your indexers for ${what} if it is monitored and has aired, and immediately start downloading the best release that fits the quality profile; a matching season pack or multi-episode release may also replace other episode files.`
   }
   return hasFiles
