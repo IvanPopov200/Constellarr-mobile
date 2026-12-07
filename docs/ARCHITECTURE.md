@@ -108,7 +108,7 @@ own screens under `src/features/<area>`. Only the owner of a route edits it;
 | Downloads | `src/features/downloads` | `downloads.ts` (Usenet and torrents) |
 | Calendar | `src/features/calendar` | `calendar.ts` |
 | Requests and Explore | `src/features/explore` | `requests.ts`, `discovery.ts` |
-| Home | `src/features/home` | whatever only Home reads, such as `alerts.ts` |
+| Home | `src/features/home` | `alerts.ts` (firing alerts), `home.ts` (Jellyfin rows, Constellarr-backlog#24) |
 | Player | `src/player`, `src/features/player` | `playback.ts` |
 
 Shared and changed only with care: `src/ui`, `src/theme`, `src/session`,
