@@ -121,7 +121,7 @@ function Decision({ request, reload }: { request: MediaRequest; reload?: { retry
         </Callout>
       ) : null}
       {request.mediaType === 'music' ? (
-        <Button label="Approve" busy={busy && !declining} disabled={held} onPress={() => approve(`${request.title} will be added to the music library, and Constellarr will look for it.`, {})} />
+        <Button label="Approve" busy={busy && !declining} disabled={held} onPress={() => approve(`${request.title} will be added to the music library, and Constellarr will look for it. If the album is already there, a better release may download and replace its tracks.`, {})} />
       ) : (
         <TitleApproval request={request as TitleRequest} busy={busy && !declining} disabled={held} onApprove={approve} />
       )}

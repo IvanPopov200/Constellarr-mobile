@@ -80,8 +80,11 @@ Reporting follows one rule, so it cannot be wrong about where the person was:
   Any other such stop is taken for a dropped stream, which is a playback error.
 - The screen shows a seek's target until the engine's next sample, then follows
   the engine; the spinner waits for that sample too.
-- After a playback error nothing more is reported but a stop marked `Failed`, so
-  Jellyfin neither moves the resume point nor marks the title watched.
+- On a playback error the last sample goes out as progress, because Jellyfin
+  ignores a `Failed` stop's position; after that only the `Failed` stop is sent.
+- Jellyfin applies its own played threshold (90% by default) to any reported
+  position, so rewinding past it and closing still marks the title watched, as
+  Jellyfin's own clients do.
 
 ## Opening the player
 

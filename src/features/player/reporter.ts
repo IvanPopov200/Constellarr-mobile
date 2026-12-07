@@ -88,11 +88,10 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
       clock = duration
       return true
     },
-    // After an error only the stop is sent, and it says playback failed, so Jellyfin neither moves the resume point nor marks the title watched.
+    // Jellyfin ignores a failed stop's position, so the last sample goes out first as progress; after that only the failed stop is sent.
     failed() {
       if (phase !== 'playing') return
-      clearTimeout(trailing)
-      trailing = undefined
+      flush()
       phase = 'failed'
     },
     // Backgrounding: the moment people most often leave, and the OS may suspend the app before a throttled report fires.

@@ -224,7 +224,7 @@ describe('createReporter', () => {
     ])
   })
 
-  it('after an error sends nothing more but a stop that says playback failed', () => {
+  it('after an error saves the last sample as progress, then sends nothing more but a stop that says playback failed', () => {
     const { send, reporter } = setup(4800)
     reporter.start()
     jest.advanceTimersByTime(reportInterval - 1)
@@ -236,6 +236,7 @@ describe('createReporter', () => {
     reporter.stop()
     expect(send.mock.calls.map(([event, state]) => [event, state])).toEqual([
       ['start', { position: 4800, paused: false }],
+      ['progress', { position: 4809, paused: false }],
       ['stopped', { position: 4809, paused: true, failed: true }],
     ])
   })
