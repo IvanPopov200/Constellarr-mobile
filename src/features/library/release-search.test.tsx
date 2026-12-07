@@ -92,17 +92,30 @@ describe('ReleaseSearch automatic search', () => {
     queries.clear()
   })
 
-  it('explains a 409 active download conflict and refreshes queries', async () => {
-    const run = jest.fn(async () => {
-      throw new ApiError('invalid', 'a download for this movie is already in progress', 409)
-    })
+  it('explains a 409 conflict and refreshes queries, and shows indexer failures on 502 errors', async () => {
+    const run = jest
+      .fn()
+      .mockRejectedValueOnce(new ApiError('invalid', 'a metadata refresh is already in progress', 409))
+      .mockRejectedValueOnce(
+        new ApiError(
+          'server',
+          'no indexer answered',
+          502,
+          undefined,
+          new Headers({ 'X-Indexer-Failures': encodeURIComponent(JSON.stringify([{ indexer: 'NZBGeek', error: 'timed out' }])) }),
+        ),
+      )
     const { invalidate, queries, unmount } = await setup(run)
 
     await fireEvent.press(screen.getByText('Search automatically'))
     await act(async () => void pressAlert('Search and download'))
-    await screen.findByText('Download already in progress')
-    await screen.findByText('A download for this movie is already in progress')
+    await screen.findByText('Cannot search right now')
+    await screen.findByText('A metadata refresh is already in progress')
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['movies'] }))
+
+    await fireEvent.press(screen.getByText('Search automatically'))
+    await act(async () => void pressAlert('Search and download'))
+    await screen.findByText('Not every indexer answered, so results may be missing. NZBGeek: timed out.')
     await unmount()
     queries.clear()
   })

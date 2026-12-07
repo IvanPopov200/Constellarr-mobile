@@ -144,12 +144,8 @@ export const refreshAlbum = (client: ApiClient, id: string) => client.post<Album
 export const searchAlbum = (client: ApiClient, id: string, signal?: AbortSignal) => withFailures((onHeaders) => client.post<MusicRelease[] | null>(albumPath(id, '/search'), undefined, { signal, onHeaders }))
 
 // Searches once and grabs the release scheduled searches would pick, or explains why none was started.
-export async function searchAlbumAutomatically(client: ApiClient, id: string, signal?: AbortSignal): Promise<MusicAutoSearchResult> {
-  const result = await withIndexerFailures((onHeaders) =>
-    client.post<Omit<MusicAutoSearchResult, 'failures'>>(albumPath(id, '/search/automatic'), undefined, { signal, onHeaders }),
-  )
-  return { ...result, grabbed: result.grabbed ?? null }
-}
+export const searchAlbumAutomatically = (client: ApiClient, id: string, signal?: AbortSignal): Promise<MusicAutoSearchResult> =>
+  withIndexerFailures((onHeaders) => client.post<Omit<MusicAutoSearchResult, 'failures'>>(albumPath(id, '/search/automatic'), undefined, { signal, onHeaders }))
 
 // The server searches again and refuses a release that no longer appears; override takes one the profile rejected.
 export const grabRelease = (client: ApiClient, albumId: string, releaseId: string, override = false) => client.post<{ id: string }>(albumPath(albumId, '/grab'), { releaseId, override })

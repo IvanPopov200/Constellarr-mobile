@@ -1,5 +1,4 @@
 import type { ApiClient } from '@/api/client'
-import type { Job } from '@/api/downloads'
 import { list, withFailures, withIndexerFailures, type AutoSearchResult, type HistoryEntry, type MediaFile, type Release, type Title } from '@/api/movies'
 
 // Mirrors backend/internal/tv/types.go and frontend/src/lib/tv-api.ts.
@@ -74,12 +73,8 @@ export const deleteSeries = (client: ApiClient, id: string, deleteFiles: boolean
 export const searchTvReleases = (client: ApiClient, id: string, target: Target) => withFailures((onHeaders) => client.post<Release[] | null>(path(id, '/search'), target, { onHeaders }))
 
 // Searches once for a series, season, or episode and grabs releases for its needed episodes.
-export async function autoSearchTv(client: ApiClient, id: string, target: Target, signal?: AbortSignal): Promise<AutoSearchResult> {
-  const result = await withIndexerFailures((onHeaders) =>
-    client.post<Omit<AutoSearchResult, 'failures' | 'jobs'> & { jobs: Job[] | null }>(path(id, '/search/auto'), target, { signal, onHeaders }),
-  )
-  return { ...result, jobs: list(result.jobs) }
-}
+export const autoSearchTv = (client: ApiClient, id: string, target: Target, signal?: AbortSignal): Promise<AutoSearchResult> =>
+  withIndexerFailures((onHeaders) => client.post<Omit<AutoSearchResult, 'failures'>>(path(id, '/search/auto'), target, { signal, onHeaders }))
 
 export const grabTvRelease = (client: ApiClient, id: string, target: Target, release: Release) =>
   client.post<unknown>(path(id, '/grab'), { ...target, releaseId: release.id, override: !release.decision.allowed })

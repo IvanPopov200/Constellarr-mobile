@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Pressable, StyleSheet, Switch, View } from 'react-native'
 
+import { errorIndexerFailures } from '@/api/movies'
 import { album as loadAlbum, coverPath, grabRelease, monitorAlbum, refreshAlbum, searchAlbum, searchAlbumAutomatically, type Album, type MusicRelease } from '@/api/music'
 import { indexerWarning, isConflict } from '@/features/library/library-model'
 import { albumAutoSearchWarning, albumStatus, describeMusicAutoSearch, plural, releaseDetail, trackRows, typeLabel } from '@/features/library/music'
@@ -72,7 +73,7 @@ function Actions({ album }: { album: Album }) {
   const automatic = useMutation({
     mutationFn: () => searchAlbumAutomatically(client, album.id),
     onSuccess: (data) => {
-      if (data.grabbed || data.job) void settleDownload()
+      if (data.grabbed) void settleDownload()
     },
     onError: (error) => {
       if (isConflict(error)) void settleDownload()
@@ -141,7 +142,12 @@ function Actions({ album }: { album: Album }) {
         {album.musicBrainzId !== '' && <Button label="Refresh metadata" variant="outline" busy={refresh.isPending} onPress={() => refresh.mutate()} />}
       </View>
       <AutoSearchOutcome feedback={feedback} error={automatic.error} onRetry={searchAutomatically} />
-      {choose.isError && <ErrorState error={choose.error} onRetry={chooseRelease} />}
+      {choose.isError && (
+        <>
+          <ErrorState error={choose.error} onRetry={chooseRelease} />
+          {indexerWarning(errorIndexerFailures(choose.error)) && <Callout tone="warning">{indexerWarning(errorIndexerFailures(choose.error))}</Callout>}
+        </>
+      )}
       {releases && (
         <View style={styles.block}>
           <SectionHeader title="Releases" />

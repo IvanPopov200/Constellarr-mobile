@@ -1,5 +1,5 @@
 import { createClient } from '@/api/client'
-import { autoSearchMovie, deleteMovie, getMovie, grabMovieRelease, indexerFailures, listMovies, movieHistory, refreshMovie, searchMovieReleases, setMovieMonitored, type Movie, type Release } from '@/api/movies'
+import { autoSearchMovie, deleteMovie, errorIndexerFailures, getMovie, grabMovieRelease, indexerFailures, listMovies, movieHistory, refreshMovie, searchMovieReleases, setMovieMonitored, type Movie, type Release } from '@/api/movies'
 import { downloadSubtitle, finished, searchSubtitles, subtitleDetail, subtitleJob, videoStreams, type SubtitleResult } from '@/api/subtitles'
 import { autoSearchTv, deleteSeries, getSeries, grabTvRelease, listSeries, monitorEpisodes, searchTvReleases, setSeriesMonitored } from '@/api/tv'
 
@@ -77,8 +77,9 @@ describe('movies', () => {
     const job = { id: 'j1', protocol: 'usenet', releaseId: 'r1', title: 'Heat.1995.1080p', status: 'queued' }
     const responses = [
       new Response(JSON.stringify({ grabbed: 1, jobs: [job], considered: 5 }), { status: 202, headers }),
-      new Response(JSON.stringify({ grabbed: 0, jobs: null, considered: 2, reason: 'No release qualifies among the 2 found; the best was rejected: wrong language.' }), { status: 200, headers }),
+      new Response(JSON.stringify({ grabbed: 0, jobs: [], considered: 2, reason: 'No release qualifies among the 2 found; the best was rejected: wrong language.' }), { status: 200, headers }),
       new Response(JSON.stringify({ error: 'a download for this movie is already in progress' }), { status: 409 }),
+      new Response(JSON.stringify({ error: 'every configured indexer failed' }), { status: 502, headers }),
     ]
     const calls: { method: string; url: string; body: unknown }[] = []
     const fetcher = jest.fn(async (url: string, init: RequestInit) => {
@@ -96,6 +97,9 @@ describe('movies', () => {
       failures,
     })
     await expect(autoSearchMovie(client, 'm 1')).rejects.toMatchObject({ kind: 'invalid', status: 409, message: 'a download for this movie is already in progress' })
+    const failed = await autoSearchMovie(client, 'm 1').catch((error: unknown) => error)
+    expect(failed).toMatchObject({ kind: 'server', status: 502, message: 'every configured indexer failed' })
+    expect(errorIndexerFailures(failed)).toEqual(failures)
     expect(calls[0]).toEqual({ method: 'POST', url: 'http://nas:8080/api/v1/movies/m%201/search/auto', body: {} })
   })
 
@@ -147,7 +151,7 @@ describe('tv', () => {
     const job = { id: 'j2', protocol: 'torrent', releaseId: 'r2', title: 'Show.S01.1080p', status: 'queued' }
     const responses = [
       new Response(JSON.stringify({ grabbed: 1, jobs: [job], considered: 4, reason: 'The search stopped early because the search ran out of time; episodes still wanted: 1. Search again for them.' }), { status: 202, headers }),
-      new Response(JSON.stringify({ grabbed: 0, jobs: null, considered: 0, reason: 'Nothing here needs a download.' }), { status: 200 }),
+      new Response(JSON.stringify({ grabbed: 0, jobs: [], considered: 0, reason: 'Nothing here needs a download.' }), { status: 200 }),
       new Response(JSON.stringify({ error: 'a download for these episodes is already in progress' }), { status: 409 }),
     ]
     const calls: { method: string; url: string; body: unknown }[] = []

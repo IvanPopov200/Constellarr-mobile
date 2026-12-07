@@ -161,9 +161,8 @@ export const albumAutoSearchWarning = (album: Pick<Album, 'title' | 'size'>) =>
 
 export function describeMusicAutoSearch(result: MusicAutoSearchResult): AutoSearchFeedback {
   const warning = indexerWarning(result.failures)
-  if (result.grabbed || result.job) {
-    const label = result.grabbed ? `${result.grabbed.title} (${releaseDetail(result.grabbed)})` : result.job?.title || 'The best matching release'
-    return { tone: 'success', title: 'Download started', message: `${label} is now queued to download.`, warning }
+  if (result.grabbed) {
+    return { tone: 'success', title: 'Download started', message: `${result.grabbed.title} (${releaseDetail(result.grabbed)}) is now queued to download.`, warning }
   }
   const checked = `Considered ${plural(result.considered, 'release')}.`
   const reason = result.reason?.trim()

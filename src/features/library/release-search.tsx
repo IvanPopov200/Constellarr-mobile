@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { View } from 'react-native'
 
-import type { AutoSearchResult, Release, SearchResults } from '@/api/movies'
+import { errorIndexerFailures, type AutoSearchResult, type Release, type SearchResults } from '@/api/movies'
 import { space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
@@ -25,14 +25,23 @@ type Props = {
 
 export function AutoSearchOutcome({ feedback, error, onRetry }: { feedback?: AutoSearchFeedback; error?: unknown; onRetry: () => void }) {
   if (error) {
+    const errorWarning = indexerWarning(errorIndexerFailures(error))
     if (isConflict(error)) {
       return (
-        <Callout tone="warning" title="Download already in progress">
-          {sentence(error.message)}
-        </Callout>
+        <>
+          <Callout tone="warning" title="Cannot search right now">
+            {sentence(error.message)}
+          </Callout>
+          {errorWarning && <Callout tone="warning">{errorWarning}</Callout>}
+        </>
       )
     }
-    return <ErrorState error={error} onRetry={onRetry} />
+    return (
+      <>
+        <ErrorState error={error} onRetry={onRetry} />
+        {errorWarning && <Callout tone="warning">{errorWarning}</Callout>}
+      </>
+    )
   }
   if (!feedback) return null
   return (
@@ -104,7 +113,12 @@ export function ReleaseSearch({ label, root, search, grab, automatic }: Props) {
       <Button label="Search automatically" variant={automatic.primary ? 'primary' : 'outline'} busy={auto.isPending} disabled={results.isPending} onPress={startAutomatic} />
       <Button label={results.data ? 'Search again' : label} variant="outline" busy={results.isPending} disabled={auto.isPending} onPress={startManual} />
       <AutoSearchOutcome feedback={feedback} error={auto.error} onRetry={startAutomatic} />
-      {results.error && <ErrorState error={results.error} onRetry={startManual} />}
+      {results.error && (
+        <>
+          <ErrorState error={results.error} onRetry={startManual} />
+          {indexerWarning(errorIndexerFailures(results.error)) && <Callout tone="warning">{indexerWarning(errorIndexerFailures(results.error))}</Callout>}
+        </>
+      )}
       {warning && <Callout tone="warning">{warning}</Callout>}
       {releases?.length === 0 && <EmptyState title="No releases found" note={warning ? 'The indexers that answered had nothing for this search.' : 'The indexers had nothing for this search.'} />}
       {releases && releases.length > 0 && (

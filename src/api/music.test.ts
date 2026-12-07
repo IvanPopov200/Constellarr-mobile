@@ -1,4 +1,5 @@
 import { createClient } from '@/api/client'
+import { errorIndexerFailures } from '@/api/movies'
 import { album, artists, coverPath, grabRelease, monitorAlbum, monitorArtist, refreshAlbum, searchAlbum, searchAlbumAutomatically } from '@/api/music'
 
 function server(body: unknown, status = 200, headers?: Record<string, string>) {
@@ -82,6 +83,11 @@ describe('music client', () => {
       status: 409,
       message: 'a download for this album is already in progress',
     })
+
+    const down = server({ error: 'no indexer answered' }, 502, headers)
+    const failed = await searchAlbumAutomatically(down.client, 'b1').catch((error: unknown) => error)
+    expect(failed).toMatchObject({ kind: 'server', status: 502, message: 'no indexer answered' })
+    expect(errorIndexerFailures(failed)).toEqual(failures)
   })
 
   it('only asks for a cover the server can have', () => {

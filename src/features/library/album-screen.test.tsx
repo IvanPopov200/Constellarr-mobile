@@ -146,7 +146,7 @@ describe('AlbumScreen automatic search', () => {
 
     await fireEvent.press(screen.getByText('Search automatically'))
     await act(async () => void pressAlert('Search and download'))
-    await screen.findByText('Download already in progress')
+    await screen.findByText('Cannot search right now')
     await screen.findByText('A download for this album is already in progress')
     await unmount()
     queries.clear()

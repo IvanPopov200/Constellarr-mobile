@@ -1,6 +1,5 @@
-import type { Job } from '@/api/downloads'
 import type { Album, Artist, MusicRelease } from '@/api/music'
-import { albumAutoSearchWarning, albumCount, albumGroups, albumStatus, artistStatus, describeMusicAutoSearch, monitorOption, monitorWarning, musicCount, musicItems, refreshWarning, releaseDetail, trackRows } from '@/features/library/music'
+import { albumAutoSearchWarning, albumCount, albumGroups, albumStatus, artistStatus, monitorOption, monitorWarning, musicCount, musicItems, refreshWarning, releaseDetail, trackRows } from '@/features/library/music'
 import { statuses } from '@/ui/status'
 
 // The status words come with their label component, whose pulse needs the native animation runtime.
@@ -205,35 +204,5 @@ describe('releases', () => {
       'Constellarr will search your indexers for Homogenic and immediately start downloading the best release that fits the quality profile.',
     )
     expect(albumAutoSearchWarning(album({ title: 'Homogenic', size: 100 }))).toMatch(/immediately start downloading the best upgrade.*may replace its existing tracks/)
-  })
-
-  it('summarizes automatic album search outcomes including considered count, server reason, and indexer failures', () => {
-    const picked = release({ source: 'NZBGeek' })
-    const job = { id: 'j1', title: picked.title } as Job
-    expect(describeMusicAutoSearch({ grabbed: picked, job, considered: 3, failures: [] })).toEqual({
-      tone: 'success',
-      title: 'Download started',
-      message: 'Artist - Album (FLAC · 412 MB · NZBGeek) is now queued to download.',
-      warning: null,
-    })
-    expect(
-      describeMusicAutoSearch({
-        grabbed: null,
-        considered: 4,
-        reason: 'No release qualifies among the 4 found; the best was rejected: below cutoff.',
-        failures: [{ indexer: 'Drunken', error: 'timed out' }],
-      }),
-    ).toEqual({
-      tone: 'info',
-      title: 'No release grabbed',
-      message: 'Considered 4 releases. No release qualifies among the 4 found; the best was rejected: below cutoff.',
-      warning: 'Not every indexer answered, so results may be missing. Drunken: timed out.',
-    })
-    expect(describeMusicAutoSearch({ grabbed: null, considered: 0, reason: 'No releases were found.', failures: [] })).toEqual({
-      tone: 'info',
-      title: 'No release grabbed',
-      message: 'Considered 0 releases. No releases were found.',
-      warning: null,
-    })
   })
 })

@@ -204,10 +204,15 @@ export const isConflict = (error: unknown): error is ApiError => error instanceo
 
 // Automatic search starts downloads in one request, so it explains what may download or replace existing files first.
 export function autoSearchWarning(what: string, kind: 'movie' | 'episode' | 'season' | 'series', hasFiles: boolean) {
-  if (kind === 'movie' || kind === 'episode') {
+  if (kind === 'movie') {
     return hasFiles
       ? `Constellarr will search your indexers for ${what} and immediately start downloading the best upgrade that fits the quality profile, which may replace its existing file.`
       : `Constellarr will search your indexers for ${what} and immediately start downloading the best release that fits the quality profile.`
+  }
+  if (kind === 'episode') {
+    return hasFiles
+      ? `Automatic search only considers monitored, aired episodes. Constellarr will search your indexers for ${what} if it is monitored and has aired, and immediately start downloading the best upgrade that fits the quality profile, which may replace its existing file.`
+      : `Automatic search only considers monitored, aired episodes. Constellarr will search your indexers for ${what} if it is monitored and has aired, and immediately start downloading the best release that fits the quality profile.`
   }
   return hasFiles
     ? `Constellarr will search your indexers for monitored, aired episodes of ${what} that need a download or upgrade and immediately start downloading the best matching releases, which may replace existing episode files.`

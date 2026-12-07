@@ -11,6 +11,7 @@ export class ApiError extends Error {
     message: string,
     readonly status = 0,
     readonly body?: unknown,
+    readonly headers?: Headers,
   ) {
     super(message)
   }
@@ -111,7 +112,7 @@ export function createClient(connection: Connection, fetcher: typeof fetch = fet
     }
     if (!response.ok) {
       const message = (payload as { error?: unknown } | undefined)?.error
-      throw new ApiError(kindFor(response.status), typeof message === 'string' ? message : `The server answered ${response.status}.`, response.status, payload)
+      throw new ApiError(kindFor(response.status), typeof message === 'string' ? message : `The server answered ${response.status}.`, response.status, payload, response.headers)
     }
     onHeaders?.(response.headers)
     return payload as T

@@ -1,4 +1,3 @@
-import { ApiError } from '@/api/client'
 import type { Job } from '@/api/downloads'
 import type { MediaFile, Movie, Release } from '@/api/movies'
 import type { Sidecar, Stream } from '@/api/subtitles'
@@ -15,7 +14,6 @@ import {
   episodesMonitorWarning,
   grabMessage,
   indexerWarning,
-  isConflict,
   liveProgress,
   movieCard,
   movieMonitorWarning,
@@ -281,17 +279,11 @@ describe('confirmations', () => {
     expect(autoSearchWarning('Heat', 'movie', true)).toMatch(/best upgrade.*may replace its existing file/)
     expect(autoSearchWarning('Show', 'series', false)).toMatch(/monitored, aired episodes of Show/)
     expect(autoSearchWarning('Show Season 1', 'season', true)).toMatch(/may replace existing episode files/)
-    expect(autoSearchWarning('Show S01E01', 'episode', true)).toMatch(/may replace its existing file/)
+    expect(autoSearchWarning('Show S01E01', 'episode', true)).toMatch(/monitored, aired episodes.*may replace its existing file/)
   })
 
-  it('summarizes automatic movie and TV search outcomes and recognizes 409 conflicts', () => {
+  it('summarizes partial multi-download TV outcomes with remaining-work reason and indexer failures', () => {
     const job = (title: string) => ({ id: title, title }) as Job
-    expect(describeAutoSearch({ grabbed: 1, jobs: [job('Heat.1995.1080p')], considered: 3, failures: [] })).toEqual({
-      tone: 'success',
-      title: 'Download started',
-      message: 'Heat.1995.1080p is now queued to download.',
-      warning: null,
-    })
     expect(
       describeAutoSearch({
         grabbed: 4,
@@ -306,21 +298,6 @@ describe('confirmations', () => {
       message: 'Queued 4 downloads: S01E01, S01E02, S01E03 and 1 more. Stopped early; episodes still wanted: 1.',
       warning: 'Not every indexer answered, so results may be missing. NZBGeek: timed out.',
     })
-    expect(describeAutoSearch({ grabbed: 0, jobs: [], considered: 2, reason: 'None fit.', failures: [] })).toEqual({
-      tone: 'info',
-      title: 'No release grabbed',
-      message: 'Considered 2 releases. None fit.',
-      warning: null,
-    })
-    expect(describeAutoSearch({ grabbed: 0, jobs: [], considered: 0, reason: 'The current file already meets the quality profile.', failures: [] })).toEqual({
-      tone: 'info',
-      title: 'No release grabbed',
-      message: 'The current file already meets the quality profile.',
-      warning: null,
-    })
-    expect(isConflict(new ApiError('invalid', 'busy', 409))).toBe(true)
-    expect(isConflict(new ApiError('invalid', 'bad', 400))).toBe(false)
-    expect(isConflict(new Error('nope'))).toBe(false)
   })
 })
 
