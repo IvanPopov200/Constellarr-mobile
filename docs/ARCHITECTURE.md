@@ -82,6 +82,7 @@ shared screens only through `routes` in `src/ui/routes.ts`.
 | `/requests` | `routes.requests` | Requests and Explore |
 | `/requests/[id]` | `routes.request(id)` | Requests and Explore |
 | `/player` | full-screen player, outside the tabs | Player |
+| `/connect` | sign-in while signed out; `constellarr://connect?server=…&code=…` from the web app's Connect a phone opens it filled in | Onboarding |
 
 Explore and Requests sit under More, as in the web app's phone navigation.
 Requesting happens on Explore and title pages; Requests is the administrator's

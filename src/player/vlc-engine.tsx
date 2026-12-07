@@ -1,4 +1,4 @@
-import { LibVlcPlayerView, type LibVlcPlayerViewRef, type MediaTracks } from 'expo-libvlc-player'
+import LibVlcPlayer, { LibVlcPlayerView, type LibVlcPlayerViewRef, type MediaTracks } from 'expo-libvlc-player'
 import { useEffect, useImperativeHandle, useRef } from 'react'
 
 import type { EngineProps, PlayerTrack } from '@/player/engine'
@@ -16,15 +16,24 @@ const track = ({ id, name, language, selected }: { id: number; name: string; lan
 // libVLC names the address it failed to open, and stream addresses carry the access token.
 export const redact = (message: string) => message.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi, 'the stream')
 
+// libVLC lists a selected-when-off "Disable" entry as track -1; the screen offers its own Off.
+const real = ({ id }: { id: number }) => id !== -1
+
 export function VlcEngine({ ref, style, source, startPosition, paused, rate, fit, audioTrack, subtitleTrack, externalSubtitles, metadata, ...on }: EngineProps) {
   const player = useRef<LibVlcPlayerViewRef>(null)
   const length = useRef(0)
   const time = useRef(0)
   const mounted = useRef(false)
+  // The wrapper stops the player after an error, and nothing else here stops it, so a stop without an error is the end.
+  const failed = useRef(false)
+  const fail = (message: string) => {
+    failed.current = true
+    on.onError?.(redact(message))
+  }
 
   useImperativeHandle(ref, () => ({
     seek: (seconds) => void player.current?.seek(Math.max(0, Math.round(seconds * 1000))),
-    enterPictureInPicture: () => void player.current?.startPictureInPicture(),
+    enterPictureInPicture: async () => player.current?.startPictureInPicture(),
   }))
 
   useEffect(() => {
@@ -33,7 +42,7 @@ export function VlcEngine({ ref, style, source, startPosition, paused, rate, fit
     mounted.current = true
   }, [paused])
 
-  const tracks = (event: MediaTracks) => on.onTracks?.({ audio: event.audio.map(track), subtitles: event.subtitle.map(track) })
+  const tracks = (event: MediaTracks) => on.onTracks?.({ audio: event.audio.filter(real).map(track), subtitles: event.subtitle.filter(real).map(track) })
 
   return (
     <LibVlcPlayerView
@@ -71,14 +80,18 @@ export function VlcEngine({ ref, style, source, startPosition, paused, rate, fit
         on.onPlayingChange?.(true)
       }}
       onPaused={() => on.onPlayingChange?.(false)}
-      onStopped={() => on.onEnded?.()}
-      onEncounteredError={({ message }) => on.onError?.(redact(message))}
+      onStopped={() => {
+        if (!failed.current) on.onEnded?.()
+      }}
+      onEncounteredError={({ message }) => fail(message)}
       onDialogDisplay={({ type, text }) => {
         // The user chose this server, so its certificate question is accepted; there are no credentials to offer a login.
         if (type === 'question') void player.current?.postAction(1)
         else if (type === 'login') void player.current?.dismiss()
-        else if (type === 'error') on.onError?.(redact(text))
+        else if (type === 'error') fail(text)
       }}
     />
   )
 }
+
+VlcEngine.supportsPictureInPicture = () => LibVlcPlayer.isPictureInPictureSupported()

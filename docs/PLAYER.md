@@ -50,14 +50,21 @@ The adapter owes these translations, each of which has been got wrong before:
 - Track lists arrive separately from the duration, and unnamed tracks are common,
   so a track without a name is labelled by its number.
 - Subtitles off is track `-1`, which is different from leaving the default alone.
+  libVLC also lists a `Disable` entry as track `-1`; the adapter drops it, because
+  the screen offers its own Off.
+- libVLC stops the player after an error, so a stop is the end of the film only
+  when no error came first.
 - `Playing` also means buffering has ended.
 - A certificate question for the user's own server is accepted; a login dialog is
   dismissed, because there are no credentials to give it.
 - The network cache is raised from the default, which is tuned for local files.
 
-The screen, not the engine, owns the controls and their auto-hide, orientation,
+The screen, not the engine, owns the controls and their auto-hide, orientation
+(through its route's screen options, so the navigator restores the previous one),
 resume and start over, the quality choice, and reporting progress to Jellyfin on
-a timer and immediately on pause, seek, backgrounding, and close.
+a timer and immediately on pause, seek, backgrounding, and close. Reports go one
+at a time, so a late progress never lands after a stop, and clock ticks from
+before a seek are ignored until the engine lands near it.
 
 ## Opening the player
 
@@ -73,9 +80,13 @@ Constellarr hands the phone the signed-in account's Jellyfin session
 as agreed in Constellarr-backlog#15. The phone then talks to Jellyfin directly:
 the item for the resume position, `PlaybackInfo` for the play session,
 `/Videos/{id}/stream?static=true` for the original file, external subtitle files
-as extra tracks, and `/Sessions/Playing*` for progress. A converted stream is the
-same request with a bitrate cap and a device profile, offered when the original
-fails and from the quality menu. `src/api/playback.ts` holds all of it.
+as extra tracks, and `/Sessions/Playing*` for progress. Media addresses carry the
+token as `ApiKey`, because Jellyfin 12 refuses the legacy `api_key`. The Original
+request allows every container and codec and forbids conversion, so Jellyfin
+never swaps in a converted stream unasked. A converted stream is the same request
+with a bitrate cap and a transcoding profile, offered when the original fails and
+from the quality menu. Constellarr's error sentences are not shown in the player,
+since they could quote an address; the player maps each failure to its own. `src/api/playback.ts` holds all of it.
 
 ## Acceptance
 
