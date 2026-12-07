@@ -65,11 +65,11 @@ every 20 s), is dropped and retried, so polling takes over.
 - Polling and refetching stop in the background; returning to the app
   refetches stale queries.
 - A 401 on any query or on the event stream makes the session check the token
-  with `/auth/me`; a revoked token signs the phone out. A 403 on any query, and
-  the stream's `account` and `signed-out` events (Constellarr-backlog#43), check
-  it too, so sections the account lost are hidden. Progress never patches a
-  transfer list whose last load failed. Checks run one at a
-  time, credential changes are saved in order, and an answer about a connection
+  with `/auth/me`; a revoked token signs the phone out. A 403 on any query or
+  write, and the stream's `account` and `signed-out` events (Constellarr-backlog#43),
+  check it too, so sections the account lost are hidden. Progress never patches a
+  transfer list whose last load failed. Checks run one at a time, and a reason to
+  check that arrives during one asks once more after it; credential changes are saved in order, and an answer about a connection
   that has since been replaced is ignored (`src/session/credentials.ts`). 401, 403, 404, and 400 are not retried.
 - While `/auth/me` has not answered, `user` is null and `unreachable` says
   whether the last check failed; it is asked again when the app returns to the

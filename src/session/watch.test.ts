@@ -186,6 +186,17 @@ describe('recheckOnRefusal', () => {
     expect(await refused(new ApiError('forbidden', 'x', 403))).toHaveBeenCalledTimes(1)
   })
 
+  it('rechecks the account when a write is refused, such as pausing transfers after losing downloads.write', async () => {
+    const queries = new QueryClient()
+    const recheck = jest.fn()
+    const stop = recheckOnRefusal(queries, recheck)
+    const pause = (error: ApiError) => queries.getMutationCache().build(queries, { mutationFn: () => Promise.reject(error) }).execute(undefined).catch(() => undefined)
+    await pause(new ApiError('forbidden', 'x', 403))
+    await pause(new ApiError('invalid', 'x', 400))
+    stop()
+    expect(recheck).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves the account alone after other failures', async () => {
     expect(await refused(new ApiError('server', 'x', 502))).not.toHaveBeenCalled()
   })

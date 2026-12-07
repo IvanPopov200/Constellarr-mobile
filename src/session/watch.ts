@@ -79,11 +79,14 @@ export async function refreshQueries(queries: QueryClient, filters: QueryFilters
   if (!signal?.aborted) await queries.invalidateQueries(filters, { cancelRefetch: false })
 }
 
-// A query refused with 401 may mean the token was revoked, or only that Jellyfin refused; one refused with 403 may mean the
-// account lost a permission. Either way the session asks the server again, so a revoked token signs out and screens re-gate.
+// A query or write refused with 401 may mean the token was revoked, or only that Jellyfin refused; one refused with 403 may
+// mean the account lost a permission. Either way the session asks the server again, so a revoked token signs out and screens re-gate.
 export function recheckOnRefusal(queries: QueryClient, recheck: () => void) {
-  return queries.getQueryCache().subscribe((event) => {
-    const error = event.type === 'updated' && event.action.type === 'error' ? event.action.error : undefined
-    if (error instanceof ApiError && (error.kind === 'unauthorized' || error.kind === 'forbidden')) recheck()
-  })
+  const refused = (error: unknown) => error instanceof ApiError && (error.kind === 'unauthorized' || error.kind === 'forbidden') && recheck()
+  const stopQueries = queries.getQueryCache().subscribe((event) => event.type === 'updated' && event.action.type === 'error' && refused(event.action.error))
+  const stopMutations = queries.getMutationCache().subscribe((event) => event.type === 'updated' && event.action.type === 'error' && refused(event.action.error))
+  return () => {
+    stopQueries()
+    stopMutations()
+  }
 }

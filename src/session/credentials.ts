@@ -20,7 +20,8 @@ export class UndoFailed extends Error {
 export function createCredentials(save: (connection: Saved | null) => Promise<void>, publish: (state: Credentials, switched: boolean) => void, retryMs = 500) {
   let state: Credentials = { connection: null, client: null, user: null, unreachable: false }
   let queue: Promise<unknown> = Promise.resolve()
-  let checking: { client: ApiClient; controller: AbortController } | null = null
+  // again is set when a reason to ask arrives during a check, which may have read the account before that change.
+  let checking: { client: ApiClient; controller: AbortController; again: boolean } | null = null
 
   const set = (connection: Saved | null, user: AuthUser | null, unreachable = false) => {
     const switched = connection !== state.connection
@@ -58,6 +59,36 @@ export function createCredentials(save: (connection: Saved | null) => Promise<vo
     )
   }
 
+  // Asks the server whether the token still works, one check at a time; asking during a check asks once more after it.
+  // A revoked or expired token signs out only the connection it was checked for; an unreachable server keeps it, since
+  // phones leave the network. A check that outlives checkMs counts as unreachable, so a hung request never blocks the next.
+  const check = () => {
+    const { client, connection } = state
+    if (!client || !connection) return
+    if (checking?.client === client) return void (checking.again = true)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), checkMs)
+    const current = (checking = { client, controller, again: false })
+    if (state.unreachable) set(connection, state.user)
+    me(client, controller.signal)
+      .then(
+        (user) => {
+          if (state.client === client) set(connection, user)
+        },
+        (error: unknown) => {
+          if (error instanceof ApiError && error.kind === 'unauthorized') return forget(connection)
+          if (state.client === client) set(connection, state.user, true)
+        },
+      )
+      .catch(() => undefined)
+      .finally(() => {
+        clearTimeout(timer)
+        if (checking !== current) return
+        checking = null
+        if (current.again) check()
+      })
+  }
+
   return {
     load: (connection: Saved | null) => set(connection, null),
     // A sign-in cancelled while its save was pending puts back what memory holds, so it never comes back on the next launch;
@@ -73,31 +104,6 @@ export function createCredentials(save: (connection: Saved | null) => Promise<vo
         set(connection, user)
       }),
     forget,
-    // Asks the server whether the token still works, one check at a time. A revoked or expired token signs out only the
-    // connection it was checked for; an unreachable server keeps it, since phones leave the network. A check that outlives
-    // checkMs counts as unreachable, so a hung request never blocks the next one.
-    check: () => {
-      const { client, connection } = state
-      if (!client || !connection || checking?.client === client) return
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), checkMs)
-      checking = { client, controller }
-      if (state.unreachable) set(connection, state.user)
-      me(client, controller.signal)
-        .then(
-          (user) => {
-            if (state.client === client) set(connection, user)
-          },
-          (error: unknown) => {
-            if (error instanceof ApiError && error.kind === 'unauthorized') return forget(connection)
-            if (state.client === client) set(connection, state.user, true)
-          },
-        )
-        .catch(() => undefined)
-        .finally(() => {
-          clearTimeout(timer)
-          if (checking?.controller === controller) checking = null
-        })
-    },
+    check,
   }
 }
