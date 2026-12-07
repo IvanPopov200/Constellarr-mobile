@@ -75,9 +75,14 @@ describe('requestState', () => {
     ['cancelled', 'Download cancelled'],
     ['removed', 'Removed'],
     ['unmonitored', 'Unmonitored'],
-    ['unknown', 'Approved'],
+    ['unknown', 'Unknown'],
+    ['matching', 'Approved'],
   ])('names the %s delivery phase as %s', (phase, label) => {
     expect(requestState(request({ status: 'approved', delivery: { phase, available: false } }), false).label).toBe(label)
+  })
+  it('says availability is unknown, with the server’s reason, when the library cannot be read after the request was available', () => {
+    const unreadable = request({ status: 'available', delivery: { phase: 'unknown', available: false, message: 'the music library could not be read' } })
+    expect(requestState(unreadable, false)).toEqual({ label: 'Unknown', tone: 'faint', detail: 'The music library could not be read' })
   })
   it('renders a decided request from its current delivery, not the status it once reached', () => {
     const available = (phase: string, isAvailable = false) => request({ status: 'available', delivery: { phase, available: isAvailable } })
@@ -85,7 +90,7 @@ describe('requestState', () => {
     expect(requestState(available('paused'), false).label).toBe('Paused')
     expect(requestState(available('cancelled'), false).label).toBe('Download cancelled')
     expect(requestState(available('downloading'), false).label).toMatch(/^Downloading/)
-    expect(requestState(available('unknown'), false).label).toBe('Available')
+    expect(requestState(available('matching'), false).label).toBe('Available')
     expect(requestState(request({ status: 'approved', delivery: { phase: 'available', available: true } }), false).label).toBe('Available')
   })
   it('says a removed title is no longer available and drops its library link', () => {
