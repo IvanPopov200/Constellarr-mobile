@@ -5,7 +5,8 @@ import { FlatList, Pressable, RefreshControl, StyleSheet, View, useWindowDimensi
 
 import { artists, type Album, type Artist } from '@/api/music'
 import { AlbumTile } from '@/features/library/album-tile'
-import { albumCount, artistStatus, isActive, musicItems, type MusicView } from '@/features/library/music'
+import { albumCount, artistStatus, musicCount, musicItems, type MusicView } from '@/features/library/music'
+import { libraryPoll } from '@/features/library/queries'
 import { useApi } from '@/session/session'
 import { usePollInterval } from '@/session/live'
 import { colors, space } from '@/theme/tokens'
@@ -53,12 +54,8 @@ const RowGap = () => <View style={styles.rowGap} />
 // of its own list and passes its segment control as header, which scrolls with the covers.
 export function MusicLibrary({ header }: { header?: ReactElement }) {
   const client = useApi()
-  const poll = usePollInterval(10_000)
-  const query = useQuery({
-    queryKey: ['music', 'artists'],
-    queryFn: ({ signal }) => artists(client, signal),
-    refetchInterval: ({ state }) => (state.data?.some((artist) => artist.albums?.some(isActive)) ? poll : false),
-  })
+  // Change events keep it current; it polls only while the event stream is down.
+  const query = useQuery({ queryKey: ['music', 'artists'], queryFn: ({ signal }) => artists(client, signal), refetchInterval: usePollInterval(libraryPoll) })
   const [view, setView] = useState<MusicView>('albums')
   const [search, setSearch] = useState('')
   const [refreshing, setRefreshing] = useState(false)
@@ -66,7 +63,7 @@ export function MusicLibrary({ header }: { header?: ReactElement }) {
 
   const library = query.data ?? []
   const items = musicItems(library, view, search)
-  const count = (of: MusicView) => musicItems(library, of, '').length
+  const count = (of: MusicView) => musicCount(library, of)
   const searching = search.trim() !== ''
 
   const refresh = async () => {

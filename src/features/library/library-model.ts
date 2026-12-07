@@ -1,5 +1,5 @@
 import type { Transfer } from '@/api/events'
-import type { MediaFile, Movie, Release } from '@/api/movies'
+import type { IndexerFailure, MediaFile, Movie, Release } from '@/api/movies'
 import type { Stream } from '@/api/subtitles'
 import type { Episode, Series } from '@/api/tv'
 import { formatBytes, formatRelative, parseInstant } from '@/ui/format'
@@ -17,14 +17,26 @@ export const bestFile = (files: MediaFile[] | null | undefined) => usableFiles(f
 
 const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
-// "2026-12-08" or OMDb's "08 Dec 2026" as a calendar day "2026-12-08"; anything else is unknown.
+const pad = (value: string) => value.padStart(2, '0')
+
+const named = (year: string, month: string, day: string) => {
+  const index = months.indexOf(month.toLowerCase())
+  return index < 0 ? null : `${year}-${pad(String(index + 1))}-${pad(day)}`
+}
+
+// Every form the server accepts ("2026-12-08", "2026/12/08", "08 Dec 2026", "Dec 8, 2026", "2026-12", "2026") as ISO:
+// "2026-12-08", or "2026-12" and "2026" when that is all it says, which sort and parse as their first day. Anything else is unknown.
 export function releaseDay(value: string | null | undefined) {
   const text = (value ?? '').trim()
-  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(text)
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`
-  const omdb = /^(\d{1,2}) ([a-z]{3}) (\d{4})$/i.exec(text)
-  const month = omdb ? months.indexOf(omdb[2].toLowerCase()) : -1
-  return omdb && month >= 0 ? `${omdb[3]}-${String(month + 1).padStart(2, '0')}-${omdb[1].padStart(2, '0')}` : null
+  const numeric = /^(\d{4})(?:[-/](\d{2})(?:[-/](\d{2})(?:T.*)?)?)?$/.exec(text)
+  const dayFirst = /^(\d{1,2}) ([a-z]{3}) (\d{4})$/i.exec(text)
+  const monthFirst = /^([a-z]{3}) (\d{1,2}), (\d{4})$/i.exec(text)
+  const day = numeric
+    ? [numeric[1], numeric[2], numeric[3]].filter(Boolean).join('-')
+    : dayFirst
+      ? named(dayFirst[3], dayFirst[2], dayFirst[1])
+      : monthFirst && named(monthFirst[3], monthFirst[1], monthFirst[2])
+  return day && parseInstant(day) ? day : null
 }
 
 // A day still ahead of today, where the person is; past and unknown days give nothing to show.
@@ -54,12 +66,15 @@ export function movieState(movie: Movie): State {
   return bestFile(movie.files) ? 'downloaded' : 'missing'
 }
 
+// wanted also counts upgrades. The episodes, when loaded, or a missing count tell the two apart;
+// without either, a series with a file for every episode can only want upgrades.
 export function seriesState(series: Series): State {
   const active = running[series.status]
   if (active) return active
   if (!series.monitored) return 'unmonitored'
-  if (series.wanted > 0) return 'missing'
-  if (series.status === 'cutoff-unmet') return 'upgrade'
+  const missing = series.episodes?.length ? series.episodes.some((episode) => episodeState(episode) === 'missing') : (series.missing ?? (series.downloaded < series.total ? series.wanted : 0)) > 0
+  if (missing) return 'missing'
+  if (series.wanted > 0 || series.status === 'cutoff-unmet') return 'upgrade'
   return series.downloaded > 0 ? 'downloaded' : 'soon'
 }
 
@@ -113,11 +128,15 @@ export const seriesStatus = (series: Series) => statusFor(seriesState(series), {
 
 export const episodeStatus = (episode: Episode) => statusFor(episodeState(episode), { date: upcomingDay(episode.airDate), error: episode.error })
 
-// A transfer's progress on the movie it downloads, so a poster moves without refetching every second.
-export function withTransfer(movies: Movie[], transfer: Transfer) {
-  if (!movies.some((movie) => movie.jobId === transfer.id)) return movies
-  return movies.map((movie) => (movie.jobId === transfer.id && movie.status === 'downloading' ? { ...movie, progress: Math.floor(transfer.percent) } : movie))
+// Records a transfer's whole percentage when it downloads one of these movies; the same object back when nothing shown changed.
+export function withTransfer(percents: Record<string, number>, movies: Movie[], transfer: Transfer) {
+  const percent = Math.floor(transfer.percent)
+  if (percents[transfer.id] === percent || !movies.some((movie) => movie.jobId === transfer.id && movie.status === 'downloading')) return percents
+  return { ...percents, [transfer.id]: percent }
 }
+
+// A downloading movie's percentage, live when a transfer event has given one.
+export const liveProgress = (movie: Movie, percents: Record<string, number>) => (movie.status === 'downloading' && movie.jobId ? (percents[movie.jobId] ?? movie.progress) : movie.progress)
 
 export type Filter = 'all' | 'missing' | 'downloading' | 'downloaded' | 'soon' | 'unmonitored'
 
@@ -162,6 +181,8 @@ export type Card = {
   rating: number | null
   size: number | null
   search: string
+  // The running transfer, whose live percentage replaces the one in status.
+  job?: string
 }
 
 const searchText = (title: Movie['metadata'], extra: (string | null | undefined)[] = []) =>
@@ -181,6 +202,7 @@ export const movieCard = (movie: Movie): Card => ({
   rating: positive(movie.metadata.rating),
   size: bestFile(movie.files)?.size ?? null,
   search: searchText(movie.metadata, [movie.collection, ...(movie.tags ?? [])]),
+  job: movie.status === 'downloading' ? movie.jobId : undefined,
 })
 
 export const seriesCard = (series: Series): Card => ({
@@ -237,12 +259,27 @@ export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.sl
 export const fileName = (path: string) => path.split(/[\\/]/).at(-1) || path
 
 // What the delete confirmation says will happen, file sizes included, so nobody removes more than they meant to.
-export function removalMessage(title: string, files: MediaFile[], deleteFiles: boolean) {
+// A file shared by several episodes counts once; companions names what moves with the files besides subtitles.
+export function removalMessage(title: string, files: MediaFile[], deleteFiles: boolean, companions = 'their subtitles') {
   const kept = `${title} leaves the library and is no longer searched for. Running downloads are left alone.`
   if (!deleteFiles) return `${kept} Its files stay on disk.`
-  const size = formatBytes(files.reduce((total, file) => total + file.size, 0))
-  return `${kept} ${files.length === 1 ? 'Its file' : `Its ${files.length} files`} (${size}) and their subtitles move to the .recycle folder inside the library folder.`
+  const unique = [...new Map(files.map((file) => [`${file.rootId}:${file.path}`, file])).values()]
+  const size = formatBytes(unique.reduce((total, file) => total + file.size, 0))
+  return `${kept} ${unique.length === 1 ? 'Its file' : `Its ${unique.length} files`} (${size}) and ${companions} move to the .recycle folder inside the library folder.`
 }
+
+// Indexers that failed or were skipped, so a short or empty result is not taken for everything there is.
+export const indexerWarning = (failures: IndexerFailure[]) =>
+  failures.length === 0 ? null : `Not every indexer answered, so results may be missing. ${failures.map(({ indexer, error, until }) => `${indexer}: ${error}${until ? `, tried again ${formatRelative(until)}` : ''}`).join('; ')}.`
+
+const queued = 'Constellarr may then queue a download automatically, without asking again.'
+
+// Turning monitoring on lets automation download; these say so before it happens, and are null when nothing can be queued.
+export const movieMonitorWarning = (movie: Movie, monitored: boolean) =>
+  monitored && movie.autoDownload ? `${movie.metadata.title || 'This movie'} will be searched for whenever a matching release or an upgrade appears. ${queued}` : null
+
+export const episodesMonitorWarning = (what: string, seriesMonitored: boolean, monitored: boolean) =>
+  monitored && seriesMonitored ? `${what}: aired episodes without a file, or below the quality cutoff, will be searched for. ${queued}` : null
 
 export function releaseFacts(release: Release) {
   const via = release.protocol === 'torrent' ? `${release.seeders ?? 0} seeders` : 'Usenet'

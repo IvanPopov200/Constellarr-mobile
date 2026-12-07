@@ -6,14 +6,16 @@ export const plural = (count: number, word: string) => `${count} ${word}${count 
 
 const owned = (album: Album) => album.size > 0
 
-// The server's album status in the shared vocabulary. Paused and cancelled downloads have no word of their own,
-// so they read as what the album is without them: missing when monitored, unmonitored otherwise.
+// The server's album status in the shared vocabulary. A cancelled download has no word of its own,
+// so it reads as what the album is without it: missing when monitored, unmonitored otherwise.
 export function albumStatus(album: Album, now = new Date()): Status {
   switch (album.status) {
     case 'downloading':
       return statuses.downloading()
     case 'importing':
       return statuses.importing
+    case 'paused':
+      return statuses.paused
     case 'cutoff-unmet':
       return statuses.upgradeWanted
     case 'failed':
@@ -33,8 +35,9 @@ export function artistStatus(artist: Artist): Status {
   switch (artist.status) {
     case 'downloading':
       return statuses.downloading()
-    case 'wanted':
     case 'paused':
+      return statuses.paused
+    case 'wanted':
     case 'cancelled':
       return albums.some((album) => album.status === 'cutoff-unmet') && !albums.some((album) => album.status === 'wanted') ? statuses.upgradeWanted : statuses.missing
     case 'failed':
@@ -49,7 +52,6 @@ export function artistStatus(artist: Artist): Status {
 // What /music/wanted returns: monitored albums still missing files, below cutoff, downloading, or failed.
 export const isWanted = (album: Album) => album.monitored && ['wanted', 'cutoff-unmet', 'downloading', 'failed'].includes(album.status)
 
-export const isActive = (album: Album) => album.status === 'downloading' || album.status === 'importing'
 
 export type MusicView = 'albums' | 'artists' | 'wanted'
 
@@ -67,6 +69,13 @@ export function musicItems(artists: Artist[], view: MusicView, search: string): 
     .flatMap((artist) => artist.albums ?? [])
     .filter((album) => (view === 'albums' || isWanted(album)) && matches(needle, album.title, album.artistName))
     .sort(byArtist)
+}
+
+// How many items a view holds before any search, without sorting them.
+export function musicCount(artists: Artist[], view: MusicView) {
+  if (view === 'artists') return artists.length
+  const albums = artists.flatMap((artist) => artist.albums ?? [])
+  return view === 'albums' ? albums.length : albums.filter(isWanted).length
 }
 
 // "3 of 5 albums" until everything is downloaded, then "5 albums".
@@ -117,6 +126,20 @@ export const monitorOptions: { value: MonitorOption; label: string }[] = [
 ]
 
 const monitorWords: Record<MonitorOption, string> = { all: 'every album', future: 'new releases', missing: 'missing albums', none: 'nothing' }
+
+const queued = 'Constellarr may then queue downloads automatically, without asking again.'
+
+// Monitoring options that send automation after albums ask first, saying what may download.
+export function monitorWarning(option: MonitorOption, name: string) {
+  if (option === 'all') return `Every album by ${name} will be monitored, and the ones without files will be searched for. ${queued}`
+  if (option === 'missing') return `Albums by ${name} without files will be monitored and searched for. ${queued}`
+  if (option === 'future') return `New releases by ${name} will be monitored and searched for as they appear. ${queued}`
+  return null
+}
+
+// Refreshing a monitored artist adds new releases from MusicBrainz as monitored albums.
+export const refreshWarning = (artist: Artist) =>
+  monitorOption(artist) === 'none' ? null : `New releases by ${artist.name} found on MusicBrainz will be added as monitored albums and searched for. ${queued}`
 
 export const monitorOption = (artist: Artist): MonitorOption => (artist.monitored ? ((artist.monitorOption || 'all') as MonitorOption) : 'none')
 

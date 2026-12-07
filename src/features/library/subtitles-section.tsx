@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 
 import { downloadSubtitle, searchSubtitles, type SubtitleResult, type VideoKind } from '@/api/subtitles'
@@ -14,8 +15,8 @@ import { ErrorState, QueryView } from '@/ui/query-view'
 import { SkeletonRows } from '@/ui/skeleton'
 import { StatusLabel, statuses } from '@/ui/status'
 
-import { subtitleLabel } from './library-model'
-import { useSubtitles } from './queries'
+import { fileName, subtitleLabel } from './library-model'
+import { useSubtitleJob, useSubtitles } from './queries'
 import { Section } from './title-parts'
 
 // Subtitle files beside the video and the languages its profile still wants; searching and downloading need subtitles.write.
@@ -25,20 +26,29 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
   const queries = useQueryClient()
   const detail = useSubtitles(kind, id)
   const search = useMutation({ mutationFn: () => searchSubtitles(api, kind, id) })
+  // The server queues the download; the job says later whether the provider delivered.
+  const [jobId, setJobId] = useState<string>()
+  const job = useSubtitleJob(jobId).data
+  const done = job?.status === 'done'
+  useEffect(() => {
+    if (done) void queries.invalidateQueries({ queryKey: ['subtitles', 'detail', kind, id] })
+  }, [done, queries, kind, id])
   if (!can('subtitles.read')) return null
 
-  const choose = (result: SubtitleResult) =>
-    confirm({
+  const choose = (result: SubtitleResult) => {
+    const existing = detail.data?.sidecars.find((sidecar) => sidecar.language.toLowerCase() === result.language.toLowerCase() && sidecar.forced === result.forced && sidecar.hi === result.hi)
+    const replaces = existing ? ` ${fileName(existing.path)} is already there; a new file with the same name replaces it, and the old one moves to the .recycle folder inside the library folder.` : ''
+    return confirm({
       title: 'Download these subtitles?',
-      message: `${subtitleLabel(result)} subtitles from ${result.providerName} (${result.release || result.fileName}) will be saved next to the video file.`,
+      message: `${subtitleLabel(result)} subtitles from ${result.providerName} (${result.release || result.fileName}) will be saved next to the video file.${replaces}`,
       confirmLabel: 'Download',
       destructive: false,
       action: async () => {
-        await downloadSubtitle(api, kind, id, result)
+        setJobId((await downloadSubtitle(api, kind, id, result)).id)
         search.reset()
-        await queries.invalidateQueries({ queryKey: ['subtitles', 'detail', kind, id] })
       },
     })
+  }
 
   return (
     <Section title="Subtitles">
@@ -68,6 +78,11 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
       {can('subtitles.write') && (
         <View style={{ gap: space.md }}>
           <Button label={search.data ? 'Search again' : 'Search for subtitles'} variant="outline" busy={search.isPending} onPress={() => search.mutate()} />
+          {job && !done && (
+            <Callout tone={job.status === 'failed' ? 'danger' : job.status === 'cancelled' ? 'warning' : 'info'} title={job.status === 'failed' ? 'The subtitles were not downloaded' : undefined}>
+              {job.status === 'failed' ? job.error || 'The provider did not deliver them.' : job.status === 'cancelled' ? 'The subtitle download was cancelled.' : 'Downloading the subtitles…'}
+            </Callout>
+          )}
           {search.error && <ErrorState error={search.error} onRetry={() => search.mutate()} />}
           {search.data?.warnings.map((warning) => (
             <Callout key={warning} tone="warning">

@@ -1,5 +1,5 @@
 import type { Album, Artist, MusicRelease } from '@/api/music'
-import { albumCount, albumGroups, albumStatus, artistStatus, bestRelease, monitorOption, musicItems, releaseDetail, trackRows } from '@/features/library/music'
+import { albumCount, albumGroups, albumStatus, artistStatus, bestRelease, monitorOption, monitorWarning, musicCount, musicItems, refreshWarning, releaseDetail, trackRows } from '@/features/library/music'
 import { statuses } from '@/ui/status'
 
 // The status words come with their label component, whose pulse needs the native animation runtime.
@@ -64,7 +64,9 @@ describe('albumStatus', () => {
     [album({ status: 'wanted' }), statuses.missing],
     [album({ status: 'unmonitored', monitored: false }), statuses.unmonitored],
     [album({ status: 'unmonitored', monitored: false, size: 5 }), statuses.downloaded],
-    [album({ status: 'paused' }), statuses.missing],
+    // A paused download is not missing, even with no files yet.
+    [album({ status: 'paused' }), statuses.paused],
+    [album({ status: 'cancelled' }), statuses.missing],
     [album({ status: 'cancelled', monitored: false }), statuses.unmonitored],
   ])('reads %#', (input, expected) => {
     expect(albumStatus(input, now)).toEqual(expected)
@@ -84,6 +86,7 @@ describe('artistStatus', () => {
 
   it.each([
     ['downloading', statuses.downloading()],
+    ['paused', statuses.paused],
     ['failed', statuses.failed()],
     ['available', statuses.downloaded],
     ['unmonitored', statuses.unmonitored],
@@ -116,12 +119,25 @@ describe('musicItems', () => {
     expect(ids(musicItems(library, 'wanted', ''))).toEqual(['b2'])
   })
 
+  it('counts each view without sorting it', () => {
+    expect([musicCount(library, 'albums'), musicCount(library, 'artists'), musicCount(library, 'wanted')]).toEqual([4, 2, 1])
+  })
+
   it('sorts artists by sort name and searches album and artist names', () => {
     expect(ids(musicItems(library, 'artists', ''))).toEqual(['b', 'z'])
     expect(ids(musicItems(library, 'artists', 'beatles,'))).toEqual(['b'])
     expect(ids(musicItems(library, 'albums', '  ABBEY '))).toEqual(['b2'])
     expect(ids(musicItems(library, 'albums', 'zola'))).toEqual(['z1'])
   })
+})
+
+it('asks before monitoring or refreshing that can queue downloads', () => {
+  expect(monitorWarning('all', 'Björk')).toMatch(/^Every album by Björk will be monitored.*may then queue downloads automatically/)
+  expect(monitorWarning('missing', 'Björk')).toMatch(/without files will be monitored and searched for/)
+  expect(monitorWarning('future', 'Björk')).toMatch(/^New releases by Björk will be monitored and searched for/)
+  expect(monitorWarning('none', 'Björk')).toBeNull()
+  expect(refreshWarning(artist({ name: 'Björk', monitored: true, monitorOption: 'future' }))).toMatch(/^New releases by Björk found on MusicBrainz will be added as monitored albums/)
+  expect(refreshWarning(artist({ monitored: false, monitorOption: 'all' }))).toBeNull()
 })
 
 it('counts downloaded albums against the whole discography', () => {

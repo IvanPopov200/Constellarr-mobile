@@ -11,7 +11,7 @@ import { Screen } from '@/ui/screen'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 
-import { removalMessage, seasonLabel, seasonState, seasons, seriesStatus, statusFor, usableFiles } from './library-model'
+import { episodesMonitorWarning, removalMessage, seasonLabel, seasonState, seasons, seriesStatus, statusFor, usableFiles } from './library-model'
 import { useSeries, useSeriesHistory } from './queries'
 import { ReleaseSearch } from './release-search'
 import { ActionRow, Failure, HistorySection, Section, SwitchRow, TitleHero } from './title-parts'
@@ -37,7 +37,7 @@ function SeriesDetail({ series }: { series: Series }) {
   const changed = () => queries.invalidateQueries({ queryKey: ['tv'] })
 
   const monitor = useMutation({
-    mutationFn: (monitored: boolean) => setSeriesMonitored(api, series, monitored),
+    mutationFn: (monitored: boolean) => setSeriesMonitored(api, series.id, monitored),
     onMutate: (monitored) => queries.setQueryData<Series>(key, (current) => current && { ...current, monitored }),
     onError: () => queries.setQueryData(key, series),
     onSettled: changed,
@@ -52,10 +52,16 @@ function SeriesDetail({ series }: { series: Series }) {
   const write = can('library.write')
   const { year, rating } = series.metadata
 
+  const setMonitored = (monitored: boolean) => {
+    const warning = episodesMonitorWarning(`${title} and its monitored episodes`, true, monitored)
+    if (!warning) return monitor.mutate(monitored)
+    confirm({ title: `Monitor ${title}?`, message: warning, confirmLabel: 'Monitor', destructive: false, action: async () => monitor.mutate(monitored) })
+  }
+
   const remove = (deleteFiles: boolean) =>
     confirm({
       title: `Remove ${title}?`,
-      message: removalMessage(title, files, deleteFiles),
+      message: removalMessage(title, files, deleteFiles, 'their subtitles and .nfo metadata files'),
       confirmLabel: deleteFiles ? 'Remove and delete' : 'Remove',
       action: async () => {
         await deleteSeries(api, series.id, deleteFiles)
@@ -77,7 +83,7 @@ function SeriesDetail({ series }: { series: Series }) {
       {series.metadata.plot ? <Text>{series.metadata.plot}</Text> : null}
       {write && (
         <List>
-          <SwitchRow title="Monitored" subtitle={series.monitored ? 'Constellarr looks for the episodes it monitors' : 'Constellarr leaves it alone'} value={series.monitored} onChange={(value) => monitor.mutate(value)} />
+          <SwitchRow title="Monitored" subtitle={series.monitored ? 'Constellarr looks for the episodes it monitors' : 'Constellarr leaves it alone'} value={series.monitored} onChange={setMonitored} />
           <ActionRow title="Refresh episodes and metadata" busy={refresh.isPending} onPress={() => refresh.mutate()} />
         </List>
       )}
