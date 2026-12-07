@@ -2,8 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 
-import { listRequests } from '@/api/requests'
-import { requesterName, requestGroup, requestGroups, requestState, type RequestGroup } from '@/features/explore/state'
+import { listRequestsIn } from '@/api/requests'
+import { requesterName, requestGroups, requestState, type RequestGroup } from '@/features/explore/state'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
@@ -19,45 +19,53 @@ import { Text } from '@/ui/text'
 
 const labels: Record<RequestGroup, string> = { review: 'Review', approved: 'Approved', available: 'Available', declined: 'Declined' }
 
-// The administrator's view of every request, newest first, grouped by state. Without requests.approve the server
-// returns only the caller's own requests, so the same list shows those.
-export function RequestsScreen() {
+function useGroup(group: RequestGroup) {
   const client = useApi()
+  return useQuery({ queryKey: ['requests', 'list', group], queryFn: ({ signal }) => listRequestsIn(client, requestGroups[group], signal), refetchInterval: usePollInterval(30_000) })
+}
+
+// The administrator's view of every request, newest first, grouped by state; each group asks the server for its own
+// states so an old pending request never falls behind the list limit. Without requests.approve the server returns only
+// the caller's own requests, so the same list shows those.
+export function RequestsScreen() {
   const { user, can } = useSession()
   const canApprove = can('requests.approve')
   const [group, setGroup] = useState<RequestGroup>('review')
-  const requests = useQuery({ queryKey: ['requests', 'list'], queryFn: ({ signal }) => listRequests(client, { limit: 200 }, signal), refetchInterval: usePollInterval(30_000) })
-  const counts = requests.data?.requests.reduce<Partial<Record<RequestGroup, number>>>((total, request) => {
-    const key = requestGroup(request.status)
-    return { ...total, [key]: (total[key] ?? 0) + 1 }
-  }, {})
+  const review = useGroup('review')
+  const requests = useGroup(group)
   return (
-    <Screen onRefresh={requests.refetch}>
-      <Segmented options={requestGroups.map((value) => ({ value, label: labels[value], count: counts?.[value] ?? 0 }))} value={group} onChange={setGroup} />
+    <Screen onRefresh={() => Promise.all([review.refetch(), requests.refetch()])}>
+      <Segmented
+        options={(Object.keys(requestGroups) as RequestGroup[]).map((value) => ({ value, label: labels[value], count: value === 'review' ? review.data?.requests.length : undefined }))}
+        value={group}
+        onChange={setGroup}
+      />
       <QueryView
         query={requests}
-        empty={{ when: (data) => !data.requests.some((request) => requestGroup(request.status) === group), title: group === 'review' ? 'Nothing to review' : `No ${labels[group].toLowerCase()} requests`, note: group === 'review' ? 'New requests appear here as people ask for titles.' : undefined }}>
+        empty={{
+          when: (data) => data.requests.length === 0,
+          title: group === 'review' ? 'Nothing to review' : `No ${labels[group].toLowerCase()} requests`,
+          note: group === 'review' ? 'New requests appear here as people ask for titles.' : undefined,
+        }}>
         {(data) => (
           <List>
-            {data.requests
-              .filter((request) => requestGroup(request.status) === group)
-              .map((request) => (
-                <ListRow
-                  key={request.id}
-                  title={request.year ? `${request.title} (${request.year})` : request.title}
-                  subtitle={
-                    <View style={styles.subtitle}>
-                      <StatusLabel status={requestState(request, canApprove)} />
-                      <Text variant="label" tone="faintForeground" numberOfLines={1} style={styles.who}>
-                        {`${requesterName(request, user?.id)} · ${formatRelative(request.createdAt)}`}
-                      </Text>
-                    </View>
-                  }
-                  leading={<Poster src={request.poster} title={request.title} kind={request.mediaType} width={40} />}
-                  href={routes.request(request.id)}
-                  chevron
-                />
-              ))}
+            {data.requests.map((request) => (
+              <ListRow
+                key={request.id}
+                title={request.year ? `${request.title} (${request.year})` : request.title}
+                subtitle={
+                  <View style={styles.subtitle}>
+                    <StatusLabel status={requestState(request, canApprove)} />
+                    <Text variant="label" tone="faintForeground" numberOfLines={1} style={styles.who}>
+                      {`${requesterName(request, user?.id)} · ${formatRelative(request.createdAt)}`}
+                    </Text>
+                  </View>
+                }
+                leading={<Poster src={request.poster} title={request.title} kind={request.mediaType} width={40} />}
+                href={routes.request(request.id)}
+                chevron
+              />
+            ))}
           </List>
         )}
       </QueryView>

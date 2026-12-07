@@ -1,6 +1,10 @@
+import type { Href } from 'expo-router'
+
 import type { Permission } from '@/api/auth'
-import type { AddChoice, ExploreCard, TitleType } from '@/api/discovery'
-import type { ApproveInput, MediaRequest, RequestStatus } from '@/api/requests'
+import { ApiError } from '@/api/client'
+import type { AddChoice, ExploreCard, SeriesMonitor, TitleType } from '@/api/discovery'
+import type { ApprovalState, ApproveInput, MediaRequest, RequestStatus } from '@/api/requests'
+import { routes } from '@/ui/routes'
 import { statuses, type Status } from '@/ui/status'
 
 export type RequestState = Status & { detail?: string }
@@ -23,6 +27,8 @@ export function cardStatus(card: Pick<ExploreCard, 'libraryStatus' | 'progress' 
       return statuses.downloading(card.progress)
     case 'importing':
       return statuses.importing
+    case 'paused':
+      return statuses.paused
     case 'failed':
     case 'import-failed':
       return statuses.failed()
@@ -44,7 +50,8 @@ export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' |
     case 'approving':
       return message ? { label: 'Approval failed', tone: 'destructive', detail: `${message}. Retrying automatically.` } : { label: 'Approving', tone: 'signal', live: true }
     case 'available':
-      return { label: 'Available', tone: 'success' }
+      if (request.delivery.phase !== 'removed') return { label: 'Available', tone: 'success' }
+      break
     case 'rejected':
       return { label: 'Declined', tone: 'neutral', detail: request.decisionNote ? sentence(request.decisionNote) : undefined }
     case 'cancelled':
@@ -60,6 +67,10 @@ export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' |
       return { label: 'Searching', tone: 'neutral' }
     case 'failed':
       return { ...statuses.failed(), detail: message || undefined }
+    case 'paused':
+      return statuses.paused
+    case 'cancelled':
+      return { label: 'Download cancelled', tone: 'faint', detail: message || undefined }
     case 'unmonitored':
       return statuses.unmonitored
     case 'removed':
@@ -69,14 +80,37 @@ export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' |
   }
 }
 
+// The library page a request leads to; none for music or once the title was removed from the library.
+export function requestLibraryHref(request: Pick<MediaRequest, 'mediaType' | 'libraryId' | 'delivery'>): Href | undefined {
+  if (!request.libraryId || request.delivery.phase === 'removed') return undefined
+  if (request.mediaType === 'movie') return routes.movie(request.libraryId)
+  return request.mediaType === 'tv' ? routes.series(request.libraryId) : undefined
+}
+
+// What an approver may do now: approve while pending or retrying; the server declines only pending requests.
+export const decisions = (status: RequestStatus) => ({ approve: status === 'pending' || status === 'approving', decline: status === 'pending' })
+
+// Who last decided, named by where the request is now: an approval still running or sent back to review is not one yet.
+export function decisionLabel(status: RequestStatus) {
+  if (status === 'rejected') return 'Declined by'
+  if (status === 'approved' || status === 'available') return 'Approved by'
+  return status === 'approving' ? 'Approval started by' : 'Approval tried by'
+}
+
+// Explore answers 503 when the server has neither the metadata proxy nor a TMDB key; that is setup, not a failure.
+export const notSetUp = (error: unknown) => (error instanceof ApiError && error.status === 503 ? error.message : undefined)
+
 // People by name, the signed-in account as You; the server names deleted and unknown accounts itself.
 export const requesterName = (person: { userId: string; userName: string }, me?: string) => (person.userId === me ? 'You' : person.userName || 'Unknown user')
 
-// The groups of the administrator's Requests list.
-export const requestGroups = ['review', 'approved', 'available', 'declined'] as const
-export type RequestGroup = (typeof requestGroups)[number]
-export const requestGroup = (status: RequestStatus): RequestGroup =>
-  status === 'pending' || status === 'approving' ? 'review' : status === 'approved' ? 'approved' : status === 'available' ? 'available' : 'declined'
+// The groups of the administrator's Requests list and the request states each reads from the server.
+export const requestGroups = {
+  review: ['pending', 'approving'],
+  approved: ['approved'],
+  available: ['available'],
+  declined: ['rejected', 'cancelled'],
+} as const satisfies Record<string, readonly RequestStatus[]>
+export type RequestGroup = keyof typeof requestGroups
 
 export type TitleAction = 'library' | 'add' | 'request' | 'requested' | null
 
@@ -97,14 +131,52 @@ export function approvePayload(choice: AddChoice): ApproveInput {
 export const defaultChoice = (type: TitleType): AddChoice =>
   type === 'movie' ? { mediaType: 'movie', monitored: true, search: true, profileId: '', rootId: '' } : { mediaType: 'tv', monitor: 'all', search: true, profileId: '', rootId: '' }
 
+// A retried approval starts from the choices the server saved for it, which it keeps unless new ones are sent.
+export function approvalChoice(type: TitleType, saved?: ApprovalState): AddChoice {
+  const choice = defaultChoice(type)
+  if (!saved) return choice
+  const places = { profileId: saved.profileId ?? '', rootId: saved.rootId ?? '' }
+  if (choice.mediaType === 'movie') return { ...choice, ...places, monitored: saved.monitored }
+  return { ...choice, ...places, monitor: !saved.monitored ? 'none' : saved.monitorMode === 'future' ? 'future' : 'all' }
+}
+
+const episodes: Record<SeriesMonitor, string> = { all: 'every episode', future: 'episodes that air from now on', none: 'no episodes' }
+
+type Places = { profile?: string; root?: string }
+const placeText = (where: Places) => [where.profile && `${where.profile} quality`, where.root && `in ${where.root}`].filter(Boolean).join(', ')
+
 // The sentence a confirmation shows, saying exactly what adding will do.
-export function describeAdd(title: string, choice: AddChoice, where: { profile?: string; root?: string } = {}) {
-  const place = [where.profile && `${where.profile} quality`, where.root && `in ${where.root}`].filter(Boolean).join(', ')
+export function describeAdd(title: string, choice: AddChoice, where: Places = {}) {
+  const place = placeText(where)
   const added = `${title} will be added to the library${place ? ` with ${place}` : ''}`
   if (choice.mediaType === 'movie') {
     if (choice.search) return `${added}. Constellarr will search for it and download the best release.`
     return choice.monitored ? `${added} and wait in Wanted until you choose a release.` : `${added}, not monitored. Nothing is downloaded.`
   }
   if (choice.monitor === 'none') return `${added}, not monitored. Nothing is downloaded.`
-  return `${added}. Constellarr will search for ${choice.monitor === 'all' ? 'every episode' : 'episodes that air from now on'} and download them.`
+  return `${added}. Constellarr will search for ${episodes[choice.monitor]} and download them.`
+}
+
+// A library entry as approval sees it; null when the title is not in the library, undefined when that is unknown.
+export type LibraryEntry = { monitored: boolean; autoDownload: boolean; complete: boolean }
+
+// What approving does as the server applies it (approval.go): a new title takes the choices; one already in the library
+// keeps its monitoring and download setting, takes any monitoring and places chosen, and is searched for what is monitored.
+export function describeApproval(title: string, choice: AddChoice, entry: LibraryEntry | null | undefined, where: Places = {}) {
+  const monitors = choice.mediaType === 'movie' ? choice.monitored : choice.monitor !== 'none'
+  const added = describeAdd(title, { ...choice, search: monitors }, where)
+  if (entry === null) return added
+  if (entry === undefined) return `${added} If it is already in the library, it keeps its monitoring and download settings instead.`
+  const tv = choice.mediaType === 'tv'
+  const place = placeText(where)
+  const intro = `${title} is already in the library${place ? `; it will use ${place}` : ''}.`
+  if (!entry.monitored && !monitors) return `${intro} It stays unmonitored, so nothing is downloaded.`
+  const change = tv && monitors ? `It will be monitored for ${episodes[choice.monitor]}.` : !entry.monitored ? 'It will be monitored.' : !monitors ? (tv ? 'It keeps its current monitoring.' : 'It stays monitored.') : ''
+  const outcome =
+    entry.complete && !(tv && monitors)
+      ? 'It already has its files, so nothing new is downloaded.'
+      : entry.autoDownload
+        ? `Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}.`
+        : `Nothing downloads automatically; ${tv ? 'episodes wait' : 'it waits'} in Wanted until someone chooses a release.`
+  return [intro, change, outcome].filter(Boolean).join(' ')
 }

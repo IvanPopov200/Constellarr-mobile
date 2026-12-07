@@ -3,15 +3,16 @@ import { Stack, useRouter } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Alert, View } from 'react-native'
 
-import { deviceRegion, getExplore, getTitle, searchCard, searchTitles, type SearchTitle, type TitleType } from '@/api/discovery'
-import { Rail } from '@/features/explore/rail'
+import { deviceRegion, getExplore, getTitle, searchTitles, type SearchTitle, type TitleType } from '@/api/discovery'
+import { cardHref, Rail } from '@/features/explore/rail'
+import { notSetUp } from '@/features/explore/state'
 import { useApi } from '@/session/session'
 import { colors, space } from '@/theme/tokens'
+import { EmptyState } from '@/ui/empty-state'
 import { describeError } from '@/ui/errors'
 import { List, ListRow } from '@/ui/list'
 import { Poster } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
-import { routes } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
 import { Segmented } from '@/ui/segmented'
 import { SkeletonPosters } from '@/ui/skeleton'
@@ -36,16 +37,16 @@ function SearchResults({ text }: { text: string }) {
   const [opening, setOpening] = useState<string>()
   const results = useQuery({ queryKey: ['explore', 'search', type, text], queryFn: ({ signal }) => searchTitles(client, type, text, signal) })
 
-  // Search hits carry an IMDb ID; the title page is keyed by TMDB ID, which /explore/title resolves (Constellarr-backlog#31).
+  // Search hits carry an IMDb ID; the server's title card resolves it to a library title or a TMDB-keyed title page.
   const open = async (hit: SearchTitle) => {
     setOpening(hit.imdbId)
     try {
-      const view = await queries.fetchQuery({ queryKey: ['explore', 'title', type, hit.imdbId], queryFn: ({ signal }) => getTitle(client, type, hit.imdbId, signal) })
-      queries.setQueryData(['explore', 'picked', type, view.tmdbId], searchCard(hit, type, view))
-      router.push(routes.exploreTitle(type, view.tmdbId))
+      const view = await queries.fetchQuery({ queryKey: ['explore', 'title', type, hit.imdbId], queryFn: ({ signal }) => getTitle(client, type, { imdb: hit.imdbId }, signal) })
+      queries.setQueryData(['explore', 'title', type, view.tmdbId], view)
+      router.push(cardHref(view.card))
     } catch (error) {
       const problem = describeError(error)
-      Alert.alert(problem.title, problem.note)
+      Alert.alert(notSetUp(error) ? 'Explore is not set up yet' : problem.title, problem.note)
     } finally {
       setOpening(undefined)
     }
@@ -88,6 +89,7 @@ export function ExploreScreen() {
   const [search, setSearch] = useState('')
   const text = useSettled(search.trim())
   const explore = useQuery({ queryKey: ['explore', 'rows', region], queryFn: ({ signal }) => getExplore(client, region, signal) })
+  const reason = explore.data === undefined && notSetUp(explore.error)
   return (
     <>
       <Stack.SearchBar placeholder="Search movies and TV" onChangeText={(event) => setSearch(event.nativeEvent.text)} onCancelButtonPress={() => setSearch('')} />
@@ -95,15 +97,22 @@ export function ExploreScreen() {
         <SearchResults text={text} />
       ) : (
         <Screen onRefresh={explore.refetch}>
-          <QueryView query={explore} loading={<SkeletonPosters count={6} />} empty={{ when: (data) => data.rows.length === 0, title: 'Nothing to explore yet', note: 'TMDB lists appear here once the server has loaded them.' }}>
-            {(data) => (
-              <View style={{ gap: space.xl }}>
-                {data.rows.map((row) => (
-                  <Rail key={row.id} row={row} />
-                ))}
-              </View>
-            )}
-          </QueryView>
+          {reason ? (
+            <EmptyState title="Explore is not set up yet" note={reason} />
+          ) : (
+            <QueryView
+              query={explore}
+              loading={<SkeletonPosters count={6} />}
+              empty={{ when: (data) => data.rows.length === 0, title: 'Nothing to explore yet', note: 'TMDB lists appear here once the server has loaded them.' }}>
+              {(data) => (
+                <View style={{ gap: space.xl }}>
+                  {data.rows.map((row) => (
+                    <Rail key={row.id} row={row} />
+                  ))}
+                </View>
+              )}
+            </QueryView>
+          )}
         </Screen>
       )}
     </>

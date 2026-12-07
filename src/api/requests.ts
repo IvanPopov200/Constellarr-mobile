@@ -6,7 +6,11 @@ import type { Permissions } from '@/api/discovery'
 
 export type RequestStatus = 'pending' | 'approving' | 'approved' | 'rejected' | 'cancelled' | 'available'
 
-// How an approved request is getting into the library; progress is a fraction 0–1.
+// The approver's saved choices, which a retried approval keeps unless it names new ones.
+export type ApprovalState = { profileId?: string; rootId?: string; monitored: boolean; monitorMode?: string }
+
+// How an approved request is getting into the library; progress is a fraction 0–1. Phases: searching, downloading,
+// importing, paused, cancelled, failed, unmonitored, removed, available, and approving or failed while not yet approved.
 export type Delivery = {
   phase: string
   available: boolean
@@ -15,6 +19,7 @@ export type Delivery = {
   total?: number
   message?: string
   attempts?: number
+  approval?: ApprovalState
 }
 
 export type MediaRequest = {
@@ -59,6 +64,12 @@ const list = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) ? 
 export const listRequests = async (client: ApiClient, filter: RequestFilter = {}, signal?: AbortSignal): Promise<RequestList> => {
   const answer = await client.get<RequestList>('/requests', { query: filter, signal })
   return { ...answer, requests: list(answer.requests) }
+}
+
+// The server filters by one status at a time, so a group of states reads each and merges them newest first.
+export async function listRequestsIn(client: ApiClient, statuses: readonly RequestStatus[], signal?: AbortSignal): Promise<RequestList> {
+  const lists = await Promise.all(statuses.map((status) => listRequests(client, { status, limit: 200 }, signal)))
+  return { ...lists[0], requests: lists.flatMap((list) => list.requests).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) }
 }
 
 export const getRequest = async (client: ApiClient, id: string, signal?: AbortSignal): Promise<RequestDetail> => {

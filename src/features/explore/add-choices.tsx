@@ -21,11 +21,12 @@ export function useAddOptions(type: AddChoice['mediaType']) {
   return useQuery({ queryKey: ['explore', 'add-options', type], queryFn: ({ signal }) => getAddOptions(client, type, signal), staleTime: 5 * 60_000 }).data
 }
 
-// The names the confirmation states; an empty choice means the server's first profile and folder.
-export function chosenPlaces(choice: AddChoice, options?: AddOptions) {
+// The names the confirmation states; an empty choice means the server's first profile and folder for a new title,
+// and leaves an existing one where it is (defaults false).
+export function chosenPlaces(choice: AddChoice, options?: AddOptions, defaults = true) {
   return {
-    profile: (options?.profiles.find((profile) => profile.id === choice.profileId) ?? options?.profiles[0])?.name,
-    root: (options?.roots.find((root) => root.id === choice.rootId) ?? options?.roots[0])?.path,
+    profile: (options?.profiles.find((profile) => profile.id === choice.profileId) ?? (defaults ? options?.profiles[0] : undefined))?.name,
+    root: (options?.roots.find((root) => root.id === choice.rootId) ?? (defaults ? options?.roots[0] : undefined))?.path,
   }
 }
 
