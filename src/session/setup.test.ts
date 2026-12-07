@@ -18,6 +18,15 @@ describe('normalizeServerURL', () => {
     expect(normalizeServerURL('http://nas/a.b/..c')).toEqual({ value: 'http://nas/a.b/..c' })
   })
 
+  // A proxy may route an escaped reserved character apart from the raw one, so only unreserved escapes are decoded.
+  it('decodes escapes of unreserved characters only, and keeps every other escape in upper case', () => {
+    expect(normalizeServerURL('http://nas/%41%7e%2d%5F%30')).toEqual({ value: 'http://nas/A~-_0' })
+    expect(normalizeServerURL('http://nas/media%3barchive')).toEqual({ value: 'http://nas/media%3Barchive' })
+    expect(normalizeServerURL('http://nas/media;archive')).toEqual({ value: 'http://nas/media;archive' })
+    expect(normalizeServerURL('http://nas/a%40b%25c%3A%2b')).toEqual({ value: 'http://nas/a%40b%25c%3A%2B' })
+    expect(normalizeServerURL('http://nas/[x]^`{|}')).toEqual({ value: 'http://nas/%5Bx%5D%5E%60%7B%7C%7D' })
+  })
+
   // Android removes dot segments and refuses a zone id before contacting, so neither could be the address shown.
   it.each(['http://[FE80::1%25en0]:8080/', 'http://nas/Media/%2e%2e', 'http://nas/Media/.%2E', 'http://nas/Media/..', 'http://nas/old/../media', 'http://nas/./Media', 'http://nas/a//b', 'http://nas/a%2Fb', 'http://nas/a%5cb', 'http://nas/a%00', 'http://nas/a%1F', 'http://nas/a%7f', 'http://nas/a%zz', 'http://nas/a%', 'http://nas/a%FF', 'http://nas/a\u0001b', 'http://nas/a\\b', 'http://nas/\ud800'])(
     'refuses %j, which the HTTP stack would rewrite or refuse',

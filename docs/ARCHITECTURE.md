@@ -86,8 +86,11 @@ every 20 s), is dropped and retried, so polling takes over.
   The address is parsed once, and the same canonical form is shown, classified,
   and contacted. Like the web app's Connect a phone, the base path must be plain:
   each segment, decoded, must not be empty, `.` or `..`, or hold a separator or
-  control character, which Android would rewrite before sending; other escapes,
-  such as `%20`, are kept, in one spelling. An IPv6 zone id, which Android refuses,
+  control character, which Android would rewrite before sending. Escapes of
+  unreserved characters (letters, digits, `-._~`) are decoded; any other, such as
+  `%20` or `%3B`, stays an escape in upper case, since a proxy may route it apart
+  from the raw character. A redirect suggests its destination only when that
+  differs in this spelling. An IPv6 zone id, which Android refuses,
   is not accepted either. An http address that does not parse counts as public.
   A saved address is checked again at launch; one that fails is never contacted,
   and the sign-in screen says why.

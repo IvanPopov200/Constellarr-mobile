@@ -78,6 +78,8 @@ describe('redirects', () => {
       [redirecting('/Media%20Archive/api/v1/auth/status/'), base.serverURL],
       [redirecting('HTTPS://NAS.example.com:443/Media%20Archive/api/v1/auth/status'), base.serverURL],
       [redirecting('https://sso.example.com/login?next=/Media%20Archive/api/v1/auth/status'), base.serverURL],
+      [redirecting('/media%2Earchive/api/v1/auth/status'), 'https://nas.example.com/media.archive'],
+      [redirecting('/a%2Fb/api/v1/auth/status'), connection.serverURL],
       [redirecting(), connection.serverURL],
       [opaque, connection.serverURL],
     ] as const) {
@@ -91,5 +93,6 @@ describe('redirects', () => {
     const moved = async (location: string) => ((await createClient({ serverURL: 'http://nas:8080/media', token: '' }, redirecting(location)).get('/auth/status').catch((error: unknown) => error)) as Error).message
     expect(await moved('https://nas/media/api/v1/auth/status')).toContain('forwards to https://nas/media, which')
     expect(await moved('/constellarr/api/v1/auth/status/')).toContain('forwards to http://nas:8080/constellarr, which')
+    expect(await moved('/media%3barchive/api/v1/auth/status')).toContain('forwards to http://nas:8080/media%3Barchive, which')
   })
 })

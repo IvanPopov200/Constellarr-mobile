@@ -9,6 +9,14 @@ const authority = /^(https?):\/\/(?:\[([\da-f:.]+)\]|([\w-]+(?:\.[\w-]+)*\.?))(?
 // A path character sent as written; any other is shown and sent percent-encoded, as UTF-8.
 const unescaped = /^[\w\-.~!$&'()*+,;=:@]$/
 
+// RFC 3986 §6.2.2: an escape of an unreserved character is that character; any other escape keeps its meaning, so it
+// stays an escape, in upper case. A proxy may route /a%3Bb and /a;b apart, and the token must reach the route entered.
+function canonicalPart(part: string) {
+  if (!part.startsWith('%')) return [...part].map((char) => (unescaped.test(char) ? char : encodeURIComponent(char))).join('')
+  const char = String.fromCharCode(parseInt(part.slice(1), 16))
+  return /^[\w\-.~]$/.test(char) ? char : part.toUpperCase()
+}
+
 // The server's base path in one canonical spelling, or undefined when it is not plain, as the web app's Connect a phone
 // checks it: each segment, once decoded, must be non-empty, not . or .., and free of separators and control characters,
 // which Android would rewrite or the server would read differently after the address was shown.
@@ -20,7 +28,7 @@ function canonicalPath(path: string) {
       .map((segment) => {
         const text = decodeURIComponent(segment)
         if (!text || text === '.' || text === '..' || /[/\\\u0000-\u001f\u007f]/.test(text)) throw new Error('not plain')
-        return `/${[...text].map((char) => (unescaped.test(char) ? char : encodeURIComponent(char))).join('')}`
+        return `/${segment.replace(/%[\da-f]{2}|[^%]+/gi, canonicalPart)}`
       })
       .join('')
   } catch {
