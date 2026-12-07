@@ -105,6 +105,18 @@ describe('deciding', () => {
     expect(approvalChoice('movie', { monitored: false, rootId: 'r1' })).toMatchObject({ monitored: false, rootId: 'r1' })
     expect(approvalChoice('movie')).toMatchObject({ monitored: true, profileId: '' })
   })
+  it.each(['latest', 'first', 'missing', 'existing'])('keeps a saved %s monitoring exactly, and leaves it out of the retry unless changed', (mode) => {
+    const saved = { monitored: true, monitorMode: mode, rootId: 'r1' }
+    const choice = approvalChoice('tv', saved)
+    expect(choice).toMatchObject({ monitor: mode })
+    expect(approvePayload(choice, saved)).toEqual({ profileId: undefined, rootId: 'r1' })
+    expect(approvePayload({ ...choice, monitor: 'all' } as typeof choice, saved)).toEqual({ profileId: undefined, rootId: 'r1', monitored: true, monitorMode: 'all' })
+    expect(describeApproval('Dark', choice, null)).toMatch(new RegExp(`search for the ${mode} season|episodes (without|that already have) a file`))
+  })
+  it('keeps a saved unmonitored series unmonitored without restating it', () => {
+    const saved = { monitored: false, monitorMode: 'latest' }
+    expect(approvePayload(approvalChoice('tv', saved), saved)).toEqual({ profileId: undefined, rootId: undefined })
+  })
 })
 
 describe('describeApproval', () => {
@@ -128,8 +140,17 @@ describe('describeApproval', () => {
     expect(describeApproval('Inception', movie(true), entry({ monitored: false, autoDownload: false }))).toBe('Inception is already in the library. It will be monitored. Nothing downloads automatically; it waits in Wanted until someone chooses a release.')
     expect(describeApproval('Inception', movie(true), entry({ complete: true }))).toMatch(/already has its files, so nothing new is downloaded/)
   })
-  it('hedges when the library cannot be read', () => {
-    expect(describeApproval('Inception', movie(true), undefined)).toMatch(/If it is already in the library, it keeps its monitoring and download settings instead\.$/)
+  it('says existing settings are kept and a search may run when whether the title is in the library is unknown', () => {
+    expect(describeApproval('Inception', movie(false), undefined)).toBe(
+      'Inception will be added to the library, not monitored. Nothing is downloaded. If it is already in the library instead, its settings are kept. It keeps its current monitoring. It keeps its own download setting: if that downloads automatically, Constellarr will search for it and download the best release.',
+    )
+  })
+  it('never says nothing downloads for a library title the approver cannot read', () => {
+    const text = describeApproval('Dark', none, 'unreadable')
+    expect(text).toBe(
+      'Dark is already in the library. Its library settings are not visible to you, so they are kept. It keeps its current monitoring. It keeps its own download setting: if that downloads automatically, Constellarr will search for its monitored episodes and download them.',
+    )
+    expect(text).not.toMatch(/[Nn]othing (is downloaded|downloads)/)
   })
 })
 

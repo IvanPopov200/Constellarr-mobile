@@ -14,6 +14,7 @@ const monitors: { value: SeriesMonitor; label: string }[] = [
   { value: 'future', label: 'Future' },
   { value: 'none', label: 'None' },
 ]
+const otherModes: Partial<Record<SeriesMonitor, string>> = { missing: 'Missing', existing: 'Existing', first: 'First season', latest: 'Latest season' }
 
 // Profiles and folders sit behind settings.read; without it the lists come back empty and the server's defaults apply.
 export function useAddOptions(type: AddChoice['mediaType']) {
@@ -56,6 +57,10 @@ function Picker({ label, value, options, onChange }: { label: string; value: str
 
 // Monitoring, quality profile, and root folder for adding or approving a title, defaulted to the server's first ones.
 export function AddChoices({ choice, onChange, options }: { choice: AddChoice; onChange: (choice: AddChoice) => void; options?: AddOptions }) {
+  // A retried approval may start from a mode set in the web app; it stays on offer exactly as saved.
+  const [saved] = useState(choice.mediaType === 'tv' ? choice.monitor : 'all')
+  const label = otherModes[saved]
+  const modes = label ? [...monitors, { value: saved, label }] : monitors
   return (
     <View style={{ gap: space.md }}>
       {choice.mediaType === 'movie' ? (
@@ -68,7 +73,7 @@ export function AddChoices({ choice, onChange, options }: { choice: AddChoice; o
           onChange={(value) => onChange({ ...choice, monitored: value === 'on' })}
         />
       ) : (
-        <Segmented options={monitors} value={choice.monitor} onChange={(monitor) => onChange({ ...choice, monitor })} />
+        <Segmented options={modes} value={choice.monitor} onChange={(monitor) => onChange({ ...choice, monitor })} />
       )}
       <Picker label="Quality profile" value={choice.profileId} options={options?.profiles ?? []} onChange={(profileId) => onChange({ ...choice, profileId })} />
       <Picker label="Root folder" value={choice.rootId} options={(options?.roots ?? []).map(({ id, path }) => ({ id, name: path }))} onChange={(rootId) => onChange({ ...choice, rootId })} />
