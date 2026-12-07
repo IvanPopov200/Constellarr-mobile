@@ -5,6 +5,7 @@ import type { AuthUser } from '@/api/auth'
 import type { ApiClient } from '@/api/client'
 import { addDays, windowDays } from '@/features/calendar/agenda'
 import { agendaOptions, keptWindows, loadedRange, loadWindow, refused, todayLoaded } from '@/features/calendar/queries'
+import { refreshQueries } from '@/session/watch'
 
 // Statuses come from a module that also draws the pulsing dot, which needs the native animation runtime.
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
@@ -52,6 +53,25 @@ describe('agenda windows', () => {
     await Promise.all([loadWindow(observer, true), loadWindow(observer, false)])
     expect(get).toHaveBeenCalledTimes(1)
     expect(get.mock.calls[0][1].signal.aborted).toBe(false)
+    expect(observer.getCurrentResult().data?.pageParams).toEqual(['2026-12-07', addDays('2026-12-07', windowDays)])
+    unsubscribe()
+  })
+
+  it('lets a window that is loading finish before a refresh reloads every window, rather than cancelling it', async () => {
+    const { get, queries, observer, unsubscribe } = agenda()
+    await observer.refetch()
+    let answer!: () => void
+    get.mockImplementationOnce((_path, _options) => new Promise((resolve) => (answer = () => resolve({ entries: [], sources: [], from: '', to: '' }))))
+    get.mockClear()
+    const paging = loadWindow(observer, true)
+    const refreshed = refreshQueries(queries, { queryKey: ['calendar', 'agenda', '2026-12-07'], exact: true })
+    await Promise.resolve()
+    expect(get).toHaveBeenCalledTimes(1)
+    answer()
+    await Promise.all([paging, refreshed])
+    expect(get.mock.calls[0][1].signal.aborted).toBe(false)
+    // The new window, then both windows again.
+    expect(get).toHaveBeenCalledTimes(3)
     expect(observer.getCurrentResult().data?.pageParams).toEqual(['2026-12-07', addDays('2026-12-07', windowDays)])
     unsubscribe()
   })
