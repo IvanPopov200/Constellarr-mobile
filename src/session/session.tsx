@@ -3,6 +3,7 @@ import { createContext, use, useEffect, useMemo, useState, type ReactNode } from
 
 import { me, type AuthUser, type Permission } from '@/api/auth'
 import { ApiError, createClient, type ApiClient, type Connection } from '@/api/client'
+import { signOut } from '@/session/sign-out'
 import { loadConnection, saveConnection } from '@/session/storage'
 
 type Session = {
@@ -14,7 +15,8 @@ type Session = {
   can: (permission: Permission) => boolean
   // Resolves once the server has accepted the token; rejects with the ApiError otherwise.
   connect: (connection: Connection) => Promise<void>
-  disconnect: () => Promise<void>
+  // Resolves false when the server could not revoke the token; the phone is signed out either way.
+  signOut: () => Promise<boolean>
 }
 
 const SessionContext = createContext<Session | null>(null)
@@ -66,12 +68,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setUser(account)
         setConnection(next)
       },
-      disconnect: async () => {
-        await saveConnection(null)
-        queries.clear()
-        setUser(null)
-        setConnection(null)
-      },
+      signOut: () =>
+        client
+          ? signOut(client, async () => {
+              await saveConnection(null)
+              queries.clear()
+              setUser(null)
+              setConnection(null)
+            })
+          : Promise.resolve(true),
     }),
     [ready, connection, client, user, queries],
   )
