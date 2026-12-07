@@ -40,8 +40,8 @@ function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: Lib
   if (!title.data) return { loading: false }
   if (!id) return { loading: false, entry: null }
   if (!item.data) return { loading: false, entry: 'unreadable' }
-  // Series report autoDownload from Constellarr's explore-title-pages work on; before that every series downloads automatically.
-  const entry = { monitored: item.data.monitored, autoDownload: (item.data as { autoDownload?: boolean }).autoDownload !== false, complete: item.data.status === 'available' }
+  // Series without autoDownload come from servers on which every series downloads automatically.
+  const entry = { monitored: item.data.monitored, autoDownload: item.data.autoDownload !== false, complete: item.data.status === 'available' }
   return { loading: false, entry }
 }
 

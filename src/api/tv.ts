@@ -8,6 +8,8 @@ export type Series = {
   metadata: Title
   monitored: boolean
   monitorMode: string
+  // Automation searches for monitored episodes and grabs them; reads from older servers omit it, which means true.
+  autoDownload?: boolean
   profileId: string
   rootId: string
   tags: string[] | null
