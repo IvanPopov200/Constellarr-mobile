@@ -238,12 +238,14 @@ describe('confirmations', () => {
     expect(episodesMonitorWarning('Show Season 2', true, false)).toBeNull()
   })
 
-  it('asks before a refresh that can search, including today’s episode of a series monitoring only future ones', () => {
+  it('asks before every refresh of a series that downloads automatically, including today’s episode of a series monitoring only future ones', () => {
     const monitoring = (monitorMode: string, extra: object = {}) => ({ monitored: true, autoDownload: true, monitorMode, ...extra })
     expect(refreshWarning(monitoring('all'))).toMatch(/^Episodes listed since the last refresh that have already aired will be monitored and searched for\. .*queue a download/)
     expect(refreshWarning(monitoring('future'))).toMatch(/^Episodes listed since the last refresh that air today will be monitored/)
-    expect(refreshWarning(monitoring('none'))).toBeNull()
-    expect(refreshWarning(monitoring('existing'))).toBeNull()
+    // Under None or Existing, an episode monitored by hand can still get an aired date from the refresh.
+    expect(refreshWarning(monitoring('none'))).toMatch(/^A refresh can also change air dates, and monitored episodes that have then aired without a file will be searched for\. .*queue a download/)
+    expect(refreshWarning(monitoring('existing'))).toMatch(/^A refresh can also change air dates/)
+    expect(refreshWarning(monitoring('all'))).toMatch(/A refresh can also change air dates/)
     expect(refreshWarning(monitoring('all', { monitored: false }))).toBeNull()
     expect(refreshWarning(monitoring('all', { autoDownload: false }))).toBeNull()
   })

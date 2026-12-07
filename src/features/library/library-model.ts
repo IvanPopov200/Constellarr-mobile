@@ -162,12 +162,15 @@ export const movieMonitorWarning = (movie: Movie, monitored: boolean) =>
 export const episodesMonitorWarning = (what: string, seriesMonitored: boolean, monitored: boolean) =>
   monitored && seriesMonitored ? `${what}: aired episodes without a file, or below the quality cutoff, will be searched for. ${queued}` : null
 
-// A refresh can list episodes this series' monitoring would then search for. The server counts today (UTC) as both
-// upcoming and aired, so a series monitoring only future episodes can download today's.
+// A refresh can list episodes this series' monitoring would then search for, and can give any monitored episode, even one
+// monitored by hand under None, an air date that has passed; so every refresh of a series that downloads automatically asks.
+// The server counts today (UTC) as both upcoming and aired, so a series monitoring only future episodes can download today's.
 export function refreshWarning(series: Pick<Series, 'monitored' | 'autoDownload' | 'monitorMode'>) {
-  if (!series.monitored || series.autoDownload === false || ['none', 'existing'].includes(series.monitorMode)) return null
-  const listed = series.monitorMode === 'future' ? 'that air today' : 'that have already aired'
-  return `Episodes listed since the last refresh ${listed} will be monitored and searched for. ${queued}`
+  if (!series.monitored || series.autoDownload === false) return null
+  const listed = ['none', 'existing'].includes(series.monitorMode)
+    ? ''
+    : `Episodes listed since the last refresh ${series.monitorMode === 'future' ? 'that air today' : 'that have already aired'} will be monitored and searched for. `
+  return `${listed}A refresh can also change air dates, and monitored episodes that have then aired without a file will be searched for. ${queued}`
 }
 
 // A download is saved as video.language[.forced][.hi].format and replaces only a file of exactly that name. The format is
