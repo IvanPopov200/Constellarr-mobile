@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Image } from 'expo-image'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { useState, type ReactNode } from 'react'
@@ -79,10 +79,12 @@ function Actions({ card }: { card: ExploreCard }) {
   const options = useAddOptions(card.mediaType)
   const [choice, setChoice] = useState<AddChoice>(() => defaultChoice(card.mediaType))
   const [busy, setBusy] = useState(false)
+  // Writes go through the mutation cache, so a 401 or 403 makes the session check the account again.
+  const write = useMutation({ mutationFn: (act: () => Promise<unknown>) => act() }).mutateAsync
 
   const run = async (title: string, message: string, label: string, act: () => Promise<unknown>) => {
     setBusy(true)
-    await confirm({ title, message, confirmLabel: label, destructive: false, action: act })
+    await confirm({ title, message, confirmLabel: label, destructive: false, action: () => write(act) })
     setBusy(false)
   }
 

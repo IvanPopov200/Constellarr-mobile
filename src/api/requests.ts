@@ -79,11 +79,11 @@ export const getRequest = async (client: ApiClient, id: string, signal?: AbortSi
 
 const path = (id: string, action: string) => `/requests/${encodeURIComponent(id)}/${action}`
 
-// Approves only while the saved approval is still the one the confirmation described: another approver may have saved
-// other choices while it was open, and the server keeps those for every field the input leaves out.
+// Approves only while the saved approval is still the one the confirmation described: another approver, or this one's own
+// failed attempt, may have saved other choices since, and the server keeps those for every field the input leaves out.
 export async function approveRequest(client: ApiClient, id: string, input: ApproveInput, described: ApprovalState | undefined) {
   const saved = (await getRequest(client, id)).request.delivery.approval
-  if (JSON.stringify(saved) !== JSON.stringify(described)) throw new ApiError('invalid', 'Another approver changed the choices for this request. Check them, then approve again.', 409)
+  if (JSON.stringify(saved) !== JSON.stringify(described)) throw new ApiError('invalid', 'The saved choices changed. Check them, then approve again.', 409)
   return client.post<MediaRequest>(path(id, 'approve'), input)
 }
 

@@ -79,7 +79,7 @@ it('sends approval choices, a decline reason, and comments to their own endpoint
 it('refuses to approve once another approver has saved other choices than the confirmation described', async () => {
   const saved = { monitored: false, monitorMode: 'none' }
   const { client, calls } = server({ request: request({ delivery: { phase: 'failed', available: false, approval: saved } }) })
-  await expect(approveRequest(client, 'r1', {}, undefined)).rejects.toMatchObject({ kind: 'invalid', message: expect.stringMatching(/^Another approver changed the choices/) })
+  await expect(approveRequest(client, 'r1', {}, undefined)).rejects.toMatchObject({ kind: 'invalid', message: 'The saved choices changed. Check them, then approve again.' })
   await expect(approveRequest(client, 'r1', {}, { monitored: true, monitorMode: 'all' })).rejects.toMatchObject({ kind: 'invalid' })
   expect(calls.every(({ method }) => method === 'GET')).toBe(true)
   await approveRequest(client, 'r1', { rootId: 'r2' }, { ...saved })

@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
@@ -24,7 +24,7 @@ import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
-import { confirm } from '@/ui/confirm'
+import { confirm, notify } from '@/ui/confirm'
 import { describeError } from '@/ui/errors'
 import { formatRelative } from '@/ui/format'
 import { List, ListRow } from '@/ui/list'
@@ -92,15 +92,22 @@ function Decision({ request }: { request: MediaRequest }) {
   const [declining, setDeclining] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  // Writes go through the mutation cache, so a 401 or 403 makes the session check the account again.
+  const write = useMutation({ mutationFn: (act: () => Promise<unknown>) => act() }).mutateAsync
   const decide = async (title: string, message: string, label: string, destructive: boolean, act: () => Promise<unknown>) => {
     setBusy(true)
     await confirm({ title, message, confirmLabel: label, destructive, action: act })
     setBusy(false)
   }
   const done = () => queries.invalidateQueries({ queryKey: ['requests'] })
-  // The message describes this render's saved approval; a refusal reloads the request too, so the form shows what changed.
+  // The message describes this render's saved approval, so a failure is never retried with it: the server may have saved the
+  // choices before failing. The request reloads, and the form, showing what is saved now, asks for a new confirmation.
   const approve = (message: string, input: ApproveInput) =>
-    decide(`Approve ${request.title}?`, message, 'Approve', false, () => approveRequest(client, request.id, input, request.delivery.approval).finally(done))
+    decide(`Approve ${request.title}?`, message, 'Approve', false, () =>
+      write(() => approveRequest(client, request.id, input, request.delivery.approval))
+        .catch((error: unknown) => notify('Approve failed', describeError(error).note))
+        .finally(done),
+    )
   return (
     <View style={styles.block}>
       {request.mediaType === 'music' ? (
@@ -119,7 +126,7 @@ function Decision({ request }: { request: MediaRequest }) {
               disabled={!reason.trim() || busy}
               onPress={() =>
                 decide(`Decline ${request.title}?`, `${requesterName(request)} will see it was declined: “${reason.trim()}”`, 'Decline', true, async () => {
-                  await declineRequest(client, request.id, reason)
+                  await write(() => declineRequest(client, request.id, reason))
                   await done()
                 })
               }
@@ -137,20 +144,14 @@ function Comments({ request, comments }: { request: MediaRequest; comments: { id
   const queries = useQueryClient()
   const { user, can } = useSession()
   const [body, setBody] = useState('')
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string>()
-  const send = async () => {
-    setSending(true)
-    setError(undefined)
-    try {
-      await commentOnRequest(client, request.id, body)
+  // A mutation, so a 401 or 403 makes the session check the account again and the composer goes with the permission.
+  const post = useMutation({
+    mutationFn: () => commentOnRequest(client, request.id, body),
+    onSuccess: () => {
       setBody('')
-      await queries.invalidateQueries({ queryKey: ['requests', 'detail', request.id] })
-    } catch (failure) {
-      setError(describeError(failure).note)
-    }
-    setSending(false)
-  }
+      return queries.invalidateQueries({ queryKey: ['requests', 'detail', request.id] })
+    },
+  })
   if (comments.length === 0 && !can('requests.write')) return null
   return (
     <View style={styles.block}>
@@ -164,8 +165,8 @@ function Comments({ request, comments }: { request: MediaRequest; comments: { id
       )}
       {can('requests.write') && (
         <>
-          <TextField label="Add a comment" value={body} onChangeText={setBody} autoCapitalize="sentences" autoCorrect multiline maxLength={1000} error={error} />
-          <Button label="Send" variant="outline" busy={sending} disabled={!body.trim()} onPress={send} />
+          <TextField label="Add a comment" value={body} onChangeText={setBody} autoCapitalize="sentences" autoCorrect multiline maxLength={1000} error={post.error ? describeError(post.error).note : undefined} />
+          <Button label="Send" variant="outline" busy={post.isPending} disabled={!body.trim()} onPress={() => post.mutate()} />
         </>
       )}
     </View>
