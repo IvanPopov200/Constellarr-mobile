@@ -1,4 +1,5 @@
 import { createJob } from '@/features/onboarding/job'
+import { UndoFailed } from '@/session/credentials'
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void
@@ -61,4 +62,19 @@ it('reports a failure and frees the job for another try', async () => {
   expect(failed).toHaveBeenCalledWith(new Error('unreachable'))
   expect(busy.mock.calls).toEqual([[true], [false]])
   await start(Promise.resolve('again')).finished
+})
+
+it('still reports a cancelled sign-in the phone could not undo, and nothing else that failed after cancelling', async () => {
+  const { job, start, failed } = setUp()
+  const kept = deferred<string>()
+  const first = start(kept.promise)
+  job.cancel()
+  kept.reject(new UndoFailed())
+  await first.finished
+  const other = deferred<string>()
+  const second = start(other.promise)
+  job.cancel()
+  other.reject(new Error('aborted'))
+  await second.finished
+  expect(failed.mock.calls).toEqual([[expect.any(UndoFailed)]])
 })

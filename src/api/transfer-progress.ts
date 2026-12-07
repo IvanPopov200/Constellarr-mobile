@@ -72,7 +72,8 @@ export function applyProgress(queries: QueryClient, event: ServerEvent, now = Da
   const usenet = transfer.topic === 'downloads'
   const key = usenet ? transferKeys.usenet : transferKeys.torrents
   const rows = queries.getQueryData<Job[] | TorrentJob[]>(key)
-  if (!rows) return
+  // A list whose last load failed, after a 403 say, still holds its old rows; a patch would mark them current again.
+  if (!rows || queries.getQueryState(key)?.status === 'error') return
   const next = usenet ? patchJobs(rows as Job[], transfer) : patchTorrents(rows as TorrentJob[], transfer)
   const id = `${transfer.topic}:${transfer.id}`
   if (next) queries.setQueryData(key, next)

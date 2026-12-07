@@ -319,7 +319,7 @@ export type HomeQueries = {
   requests: Source<RequestList>
 }
 
-// One section: nothing until every source has answered, then the rows from those that loaded, the first failure beside them.
+// One section: the rows from the sources that loaded so far, the first failure beside them, and whether any is still loading.
 export type Part<T> = { rows: T[]; error?: unknown; loading: boolean }
 
 // Data the account may read now and the query has not since failed on; a disabled query still holds what it loaded before.
@@ -327,8 +327,7 @@ const usable = <T>(allowed: boolean, source: Source<T>) => (allowed && !source.i
 
 function part<T>(allowed: boolean, sources: Source<unknown>[], rows: () => T[]): Part<T> {
   if (!allowed) return { rows: [], loading: false }
-  const loading = sources.some((source) => source.isPending)
-  return { rows: loading ? [] : rows(), error: sources.find((source) => source.isError)?.error, loading }
+  return { rows: rows(), error: sources.find((source) => source.isError)?.error, loading: sources.some((source) => source.isPending) }
 }
 
 // Everything Home shows, from only what the account may read now; nothing is true only when every section answered empty.
@@ -343,7 +342,8 @@ export function homeView(sections: Sections, queries: HomeQueries, today: string
     nextUp: jellyfin?.nextUp ?? [],
     attention: attentionItems({ alerts: usable(sections.alerts, queries.alerts), jobs, torrents, diskHold: effective?.held ? effective.reason : undefined, downloads }),
     alertsError: sections.alerts && queries.alerts.isError ? queries.alerts.error : undefined,
-    transfers: part(downloads, [queries.usenet, queries.torrents], () => activeTransfers(jobs, torrents, effective?.paused)),
+    // The policy says whether transfers are paused or held, so its failure is the section's too.
+    transfers: part(downloads, [queries.usenet, queries.torrents, queries.policy], () => activeTransfers(jobs, torrents, effective?.paused)),
     recent: part(recent, [queries.movies, queries.series], () => recentlyAdded(usable(recent, queries.movies), usable(recent, queries.series))),
     comingUp: part(sections.comingUp, [queries.comingUp], () => comingUp(usable(sections.comingUp, queries.comingUp)?.entries, today)),
     requests: part(sections.requests, [queries.requests], () => myRequests(usable(sections.requests, queries.requests)?.requests)),

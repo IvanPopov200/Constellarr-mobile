@@ -26,7 +26,7 @@ export async function signOut(connection: Saved, client: ApiClient, forget: (con
 export function signOutNote({ token, forgotten }: SignOut) {
   const notes = [
     !forgotten && 'This phone could not delete its saved connection, so it may be signed in again the next time the app opens.',
-    token === 'unrevoked' && 'The server could not be reached, so this phone’s token still works. Revoke it in the web app under Settings → Connect a phone.',
+    token === 'unrevoked' && 'Revocation could not be confirmed: the server did not answer, so this phone’s token may still work. Revoke it in the web app under Settings → Connect a phone.',
     !forgotten && token === 'kept' && 'The pasted token was not revoked; revoke it in the web app if nothing else needs it.',
   ].filter(Boolean)
   return notes.length ? { title: forgotten ? 'Signed out on this phone' : 'Sign-out may not last', message: notes.join(' ') } : null

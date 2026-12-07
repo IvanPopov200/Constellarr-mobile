@@ -370,9 +370,23 @@ describe('Home when a source fails', () => {
     expect([view.continueWatching, view.nextUp]).toEqual([[], []])
   })
 
-  it('waits for every source of a section before showing it', () => {
-    const view = homeView(everything, queries({ series: waiting }), '2026-12-07')
-    expect(view.recent).toMatchObject({ rows: [], loading: true })
+  it('shows what loaded while another source of the section is still loading', () => {
+    const view = homeView(everything, queries({ series: waiting, torrents: waiting }), '2026-12-07')
+    expect(view.recent).toMatchObject({ rows: [expect.objectContaining({ key: 'movie:m1' })], loading: true })
+    expect(view.transfers.rows.map((row) => row.key)).toEqual(['usenet:u1'])
+    expect(view.nothing).toBe(false)
+  })
+
+  it('keeps loading, not empty, while a section has nothing yet', () => {
+    const view = homeView(everything, queries({ usenet: answered([]), torrents: waiting }), '2026-12-07')
+    expect(view.transfers).toMatchObject({ rows: [], loading: true })
+    expect(view.nothing).toBe(false)
+  })
+
+  it('reports a failed transfer policy instead of calling empty queues nothing', () => {
+    const quiet = queries({ jellyfin: answered({ continueWatching: [], nextUp: [] }), alerts: answered([]), usenet: answered([]), torrents: answered([]), movies: answered([]), series: answered([]), comingUp: answered({ entries: [], sources: [], from: '', to: '' }), requests: answered({ requests: [], canApprove: false, permissions: {} as never }) })
+    const view = homeView(everything, { ...quiet, policy: failed() }, '2026-12-07')
+    expect(view.transfers).toMatchObject({ rows: [], error: expect.any(ApiError) })
     expect(view.nothing).toBe(false)
   })
 })

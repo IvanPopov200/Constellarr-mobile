@@ -25,6 +25,7 @@ than building a local version.
 | A search field inside content | `SearchInput` (`ui/search-input`) |
 | A note that must not be missed | `Callout` (`ui/callout`) |
 | Delete, start a download, anything consequential | `confirm()` (`ui/confirm`): says what will happen, keeps a failure on screen |
+| A notice the person must read, such as a sign-out that did not go as promised | `notify()` (`ui/confirm`): the native alert, or the browser's in the web build |
 | Icons | `Icon` (`ui/icon`): name the SF Symbol and the Material Symbol |
 | Sizes, speeds, durations, dates | `ui/format`: `formatBytes`, `formatSpeed`, `formatDuration`, `formatDate`, `formatTime`, `formatRelative` |
 | Buttons, text, fields, empty states | `Button`, `Text`, `TextField`, `EmptyState` |
@@ -62,7 +63,10 @@ every 20 s), is dropped and retried, so polling takes over.
 - Polling and refetching stop in the background; returning to the app
   refetches stale queries.
 - A 401 on any query or on the event stream makes the session check the token
-  with `/auth/me`; a revoked token signs the phone out. Checks run one at a
+  with `/auth/me`; a revoked token signs the phone out. A 403 on any query, and
+  the stream's `account` and `signed-out` events (Constellarr-backlog#43), check
+  it too, so sections the account lost are hidden. Progress never patches a
+  transfer list whose last load failed. Checks run one at a
   time, credential changes are saved in order, and an answer about a connection
   that has since been replaced is ignored (`src/session/credentials.ts`). 401, 403, 404, and 400 are not retried.
 - While `/auth/me` has not answered, `user` is null and `unreachable` says
@@ -77,14 +81,22 @@ every 20 s), is dropped and retried, so polling takes over.
   must accept a "Not encrypted" warning each time (`maySendSecret` in
   `src/session/consent.ts`, which asks `sendsInTheClear` in `src/session/setup.ts`).
   The address is parsed once, and the same canonical form is shown, classified,
-  and contacted; a `%` is allowed only as an IPv6 zone id, and an http address
-  that does not parse counts as public.
+  and contacted. Like the web app's Connect a phone, the base path must be plain:
+  no `.` or `..` segment, empty segment, or encoded separator, which Android would
+  rewrite before sending; an IPv6 zone id, which Android refuses, is not accepted
+  either. An http address that does not parse counts as public.
+- Requests that carry the token or a secret never follow a redirect, which would
+  resend them wherever it points without that warning: the client and the event
+  stream fetch with `redirect: 'manual'`, and a 3xx answer is an `ApiError` of
+  kind `redirected` naming the address to connect with instead.
 - Signing out drops the connection, its queries, and the event stream at once,
   then revokes the token in the background. Only tokens this app minted, by
   signing in or pairing, are revoked; a pasted token may be shared with scripts
   and is only forgotten. The saved connection records which it is (`minted`).
   A keystore that refuses to delete the connection is asked again; if it still
-  refuses, More says the sign-out may not survive the next launch.
+  refuses, More says the sign-out may not survive the next launch. A sign-in
+  cancelled while the keystore saved it is removed the same way, and the sign-in
+  screen says so when the keystore keeps it.
 - The browser build keeps the connection in memory only.
 
 ## Routes

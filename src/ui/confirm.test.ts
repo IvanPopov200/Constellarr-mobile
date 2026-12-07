@@ -1,7 +1,7 @@
 import { Alert, Platform, type AlertButton } from 'react-native'
 
 import { ApiError } from '@/api/client'
-import { confirm } from '@/ui/confirm'
+import { confirm, notify } from '@/ui/confirm'
 
 const press = (call: number, label: string) => {
   const buttons = jest.mocked(Alert.alert).mock.calls[call][2] as AlertButton[]
@@ -47,6 +47,11 @@ it('keeps an action that throws before returning a promise on screen as a failur
   await expect(result).resolves.toBe(false)
 })
 
+it('shows a notice with the native alert', () => {
+  notify('Signed out on this phone', 'The server did not confirm it.')
+  expect(Alert.alert).toHaveBeenCalledWith('Signed out on this phone', 'The server did not confirm it.')
+})
+
 describe('in the browser build, where Alert.alert does nothing', () => {
   const ask = jest.fn<boolean, [string?]>()
   beforeEach(() => {
@@ -69,6 +74,14 @@ describe('in the browser build, where Alert.alert does nothing', () => {
     await expect(deleting(action)).resolves.toBe(true)
     expect(ask).toHaveBeenLastCalledWith('Delete failed\n\nThe disk is read-only.\n\nTry again?')
     expect(action).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a notice with the browser’s own alert', () => {
+    const alert = jest.fn()
+    globalThis.alert = alert
+    notify('Signed out on this phone', 'The server did not confirm it.')
+    expect(alert).toHaveBeenCalledWith('Signed out on this phone\n\nThe server did not confirm it.')
+    expect(Alert.alert).not.toHaveBeenCalled()
   })
 
   it('resolves false when the person gives up after a failure', async () => {

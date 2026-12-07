@@ -42,3 +42,9 @@ async function confirmInBrowser(title: string, message: string, confirmLabel: st
   }
   return false
 }
+
+// A notice the person must read before going on; Alert.alert does nothing in the browser build, so it uses the browser's.
+export function notify(title: string, message: string) {
+  if (Platform.OS === 'web') globalThis.alert(`${title}\n\n${message}`)
+  else Alert.alert(title, message)
+}

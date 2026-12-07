@@ -14,6 +14,7 @@ const unreachable = 'Constellarr could not be reached at this address. Check the
 export function addressProblem(error: unknown) {
   if (!(error instanceof ApiError)) return 'Something went wrong. Try again.'
   if (error.kind === 'network') return unreachable
+  if (error.kind === 'redirected') return error.message
   if (error.kind === 'notFound') return 'This address answers, but not as Constellarr. Check the port and any base path, such as /constellarr.'
   if (error.kind === 'rateLimited') return 'The server is refusing requests for now. Wait a few minutes, then try again.'
   return `The server could not answer: ${sentence(error.message)} Try again in a moment.`

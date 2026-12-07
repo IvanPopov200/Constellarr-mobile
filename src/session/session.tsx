@@ -3,10 +3,11 @@ import { createContext, use, useEffect, useMemo, useState, type ReactNode } from
 import { AppState } from 'react-native'
 
 import { me, type AuthUser, type Permission } from '@/api/auth'
-import { ApiError, createClient, type ApiClient } from '@/api/client'
+import { createClient, type ApiClient } from '@/api/client'
 import { createCredentials, type Credentials } from '@/session/credentials'
 import { signOut, type SignOut } from '@/session/sign-out'
 import { loadConnection, saveConnection, type Saved } from '@/session/storage'
+import { recheckOnRefusal } from '@/session/watch'
 
 type Session = {
   // False until the stored connection has been read, so the first screen is never a guess.
@@ -56,14 +57,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => subscription.remove()
   }, [state.user, state.client, credentials])
 
-  // A query answered 401 may mean the token was revoked, or only that Jellyfin refused, so ask the server again.
-  useEffect(
-    () =>
-      queries.getQueryCache().subscribe((event) => {
-        if (event.type === 'updated' && event.action.type === 'error' && event.action.error instanceof ApiError && event.action.error.kind === 'unauthorized') credentials.check()
-      }),
-    [credentials, queries],
-  )
+  useEffect(() => recheckOnRefusal(queries, credentials.check), [credentials, queries])
 
   const session = useMemo<Session>(
     () => ({

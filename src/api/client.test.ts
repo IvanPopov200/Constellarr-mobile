@@ -54,3 +54,27 @@ describe('createClient', () => {
     expect((failure as Error).message).not.toContain('ctlr_secret')
   })
 })
+
+describe('redirects', () => {
+  const redirecting = (location?: string) => jest.fn(async () => new Response(null, { status: 307, headers: location ? { Location: location } : {} })) as unknown as typeof fetch
+
+  it('never follows one, so a password is not resent where the warning never looked', async () => {
+    const fetcher = redirecting('http://nas.example.com/api/v1/auth/devices')
+    const failure = await createClient({ serverURL: 'https://nas.example.com', token: '' }, fetcher).post('/auth/devices', { password: 'secret' }).catch((error: unknown) => error)
+    expect(fetcher).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ redirect: 'manual' }))
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(failure).toMatchObject({ kind: 'redirected', status: 307, message: expect.stringContaining('forwards to http://nas.example.com, which') })
+  })
+
+  it('names the final address relative to the request, less the API path', async () => {
+    const failure = await createClient(connection, redirecting('/constellarr/api/v1/movies')).get('/movies').catch((error: unknown) => error)
+    expect((failure as Error).message).toContain('forwards to http://nas:8080/constellarr, which')
+  })
+
+  it('still refuses one whose target it cannot tell, as a browser reports it', async () => {
+    const failure = await createClient(connection, redirecting()).get('/movies').catch((error: unknown) => error)
+    expect(failure).toMatchObject({ kind: 'redirected', message: expect.stringContaining('somewhere else') })
+    const opaque = jest.fn(async () => ({ type: 'opaqueredirect', status: 0, headers: new Headers() })) as unknown as typeof fetch
+    await expect(createClient(connection, opaque).get('/movies')).rejects.toMatchObject({ kind: 'redirected' })
+  })
+})

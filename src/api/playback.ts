@@ -100,7 +100,7 @@ export const needs = (error: unknown, flag: 'passwordRequired' | 'conversionRequ
 
 // Constellarr's own sentences are written for its web pages and may quote an address, so the player says only what it knows.
 const setupFailed = (step: 'session' | 'item') => (error: unknown): never => {
-  if (!(error instanceof ApiError) || error.kind === 'network') throw error
+  if (!(error instanceof ApiError) || error.kind === 'network' || error.kind === 'redirected') throw error
   const { kind, status } = error
   if (step === 'session' && needs(error, 'passwordRequired'))
     throw new ApiError('invalid', 'Quick Connect is off on your Jellyfin server, so Constellarr needs your Jellyfin password once to start playback for your account. Constellarr does not keep it.', 409, { passwordRequired: true })

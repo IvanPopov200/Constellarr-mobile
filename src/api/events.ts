@@ -8,10 +8,12 @@ export type ChangeTopic = 'downloads' | 'torrents' | 'movies' | 'tv' | 'music' |
 // Live state of one Usenet download (topic "downloads") or torrent ("torrents"), at most once a second per transfer.
 export type Transfer = { topic: 'downloads' | 'torrents'; id: string; state: string; percent: number; bytesPerSecond: number; remainingSeconds: number }
 
-// A change names its topic and, when only one item changed, that item; resync means events were dropped and everything may be stale.
-export type ServerEvent = { topic: ChangeTopic; id?: string } | { topic: 'progress'; transfer: Transfer } | { topic: 'resync' }
+// A change names its topic and, when only one item changed, that item; resync means events were dropped and everything may be
+// stale. account (the account's permissions changed) and signed-out (the token stopped working) are Constellarr-backlog#43.
+export type ServerEvent = { topic: ChangeTopic; id?: string } | { topic: 'progress'; transfer: Transfer } | { topic: 'resync' | 'account' | 'signed-out' }
 
-const topics = new Set(['downloads', 'torrents', 'movies', 'tv', 'music', 'subtitles', 'requests', 'alerts', 'progress', 'resync'])
+const topics = new Set(['downloads', 'torrents', 'movies', 'tv', 'music', 'subtitles', 'requests', 'alerts', 'progress', 'resync', 'account', 'signed-out'])
+const signals = new Set(['resync', 'account', 'signed-out'])
 
 // Splits server-sent event text into complete events and the unfinished tail to carry into the next chunk.
 export function parseEvents(text: string): { events: ServerEvent[]; rest: string } {
@@ -35,7 +37,7 @@ export function parseEvents(text: string): { events: ServerEvent[]; rest: string
       continue
     }
     if (topic === 'progress') events.push({ topic, transfer: payload as Transfer })
-    else if (topic === 'resync') events.push({ topic })
+    else if (signals.has(topic)) events.push({ topic: topic as 'resync' | 'account' | 'signed-out' })
     else events.push({ topic: topic as ChangeTopic, id: typeof payload.id === 'string' && payload.id ? payload.id : undefined })
   }
   return { events, rest }
@@ -58,7 +60,7 @@ export async function streamEvents(client: ApiClient, onOpen: () => void, onEven
   try {
     let response: Awaited<ReturnType<typeof fetcher>>
     try {
-      response = await quiet(fetcher(uri, { headers: { ...headers, Accept: 'text/event-stream' }, signal: attempt.signal }))
+      response = await quiet(fetcher(uri, { headers: { ...headers, Accept: 'text/event-stream' }, redirect: 'manual', signal: attempt.signal }))
     } catch {
       if (signal.aborted) return
       throw new ApiError('network', 'The server could not be reached.')

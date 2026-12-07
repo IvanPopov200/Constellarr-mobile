@@ -2,16 +2,21 @@ import type { Connection } from '@/api/client'
 
 export type Parsed<T> = { value: T } | { error: string }
 
-// scheme://host[:port] and what follows: a host name, an IPv4 address, or a bracketed IPv6 address whose zone id (%25en0)
-// is the only place a % may appear. One parse serves the address shown, the one contacted, and the cleartext check.
-const authority = /^(https?):\/\/(?:\[([\da-f:.]+)(?:%25([\w.~-]+))?\]|([\w-]+(?:\.[\w-]+)*\.?))(?::(\d{1,5}))?(?=[/?#]|$)(.*)$/i
+// scheme://host[:port] and what follows: a host name, an IPv4 address, or a bracketed IPv6 address without a zone id,
+// which Android's HTTP stack refuses. One parse serves the address shown, the one contacted, and the cleartext check.
+const authority = /^(https?):\/\/(?:\[([\da-f:.]+)\]|([\w-]+(?:\.[\w-]+)*\.?))(?::(\d{1,5}))?(?=[/?#]|$)(.*)$/i
+
+// The server's plain base path, as the web app's Connect a phone checks it: no empty, . or .. segment, backslash, space,
+// control character, or encoded separator, which the HTTP stack would rewrite after the address was shown.
+const plainPath = (path: string) =>
+  /^(\/[^/\\]+)*$/.test(path) && /^[!-~\u0080-\uffff]*$/.test(path) && !/(^|\/)\.\.?(\/|$)|%(?:[01][\da-f]|20|2e|2f|5c|7f)|%(?![\da-f]{2})/i.test(path)
 
 function parseAuthority(url: string) {
   const match = authority.exec(url)
   if (!match) return null
-  const [, scheme, v6, zone, name, port, rest] = match
+  const [, scheme, v6, name, port, rest] = match
   if ((v6 && !ipv6Groups(v6)) || (port && !(Number(port) >= 1 && Number(port) <= 65535))) return null
-  const host = v6 ? `[${v6.toLowerCase()}${zone ? `%25${zone}` : ''}]` : name.toLowerCase()
+  const host = v6 ? `[${v6.toLowerCase()}]` : name.toLowerCase()
   return { scheme: scheme.toLowerCase(), host, v6: v6?.toLowerCase(), name: name?.toLowerCase(), port, rest }
 }
 
@@ -22,7 +27,9 @@ export function normalizeServerURL(input: string): Parsed<string> {
   if (!trimmed) return { error: 'Enter the address of your Constellarr server.' }
   const parsed = parseAuthority(trimmed)
   if (!parsed || !/^(\/[^?#\s]*)?$/.test(parsed.rest)) return { error: 'Enter a full address, for example http://192.168.1.10:8080.' }
-  return { value: `${parsed.scheme}://${parsed.host}${parsed.port ? `:${parsed.port}` : ''}${parsed.rest.replace(/\/+$/, '')}` }
+  const path = parsed.rest.replace(/\/+$/, '')
+  if (!plainPath(path)) return { error: 'Use the address with a plain base path, such as /constellarr, without . or .. parts or encoded characters like %2F.' }
+  return { value: `${parsed.scheme}://${parsed.host}${parsed.port ? `:${parsed.port}` : ''}${path}` }
 }
 
 // The setup text the web app copies from Settings: {"version":1,"serverURL":"…","token":"…"}.

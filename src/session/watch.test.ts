@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 
-import { createClient } from '@/api/client'
-import { watchEvents } from '@/session/watch'
+import { ApiError, createClient } from '@/api/client'
+import { recheckOnRefusal, watchEvents } from '@/session/watch'
 
 const client = createClient({ serverURL: 'http://nas:8080', token: 'ctlr_secret' })
 
@@ -23,11 +23,11 @@ const watch = (fetcher: jest.Mock, opened = { current: false }, connected = jest
   const queries = new QueryClient()
   queries.setQueryData(['movies', 'list'], [])
   queries.setQueryData(['playback', { movieId: '7' }, 'auto'], {})
-  const onUnauthorized = jest.fn()
+  const recheck = jest.fn()
   const onEvent = jest.fn()
-  const stop = watchEvents({ client, queries, opened, onEvent, onConnected: connected, onUnauthorized, fetcher: fetcher as never })
+  const stop = watchEvents({ client, queries, opened, onEvent, onConnected: connected, recheck, fetcher: fetcher as never })
   const invalidated = (key: readonly unknown[]) => queries.getQueryState(key as never)?.isInvalidated
-  return { stop, connected, onUnauthorized, onEvent, invalidated }
+  return { stop, connected, recheck, onEvent, invalidated }
 }
 // The server's first frame, which proves the body is flowing and not held by a proxy.
 const hello = ': connected\n\n'
@@ -66,12 +66,12 @@ it('refreshes server data on reconnection but leaves the playing title alone', a
 
 it('asks the session to check the token when the stream is refused', async () => {
   const { fetcher } = server(401, 502)
-  const { stop, onUnauthorized } = watch(fetcher)
+  const { stop, recheck } = watch(fetcher)
   await jest.advanceTimersByTimeAsync(0)
-  expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  expect(recheck).toHaveBeenCalledTimes(1)
   await jest.advanceTimersByTimeAsync(2_000)
   expect(fetcher).toHaveBeenCalledTimes(2)
-  expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  expect(recheck).toHaveBeenCalledTimes(1)
   stop()
 })
 
@@ -133,4 +133,36 @@ it('never reports a stopped attempt after its replacement opened', async () => {
   expect(connected).toHaveBeenLastCalledWith(true)
   expect(late).toHaveBeenCalledTimes(1)
   second.stop()
+})
+
+it('asks the session to check the account when the server announces a change to it or a sign-out', async () => {
+  const { fetcher, send } = server()
+  const { stop, recheck, invalidated } = watch(fetcher)
+  await jest.advanceTimersByTimeAsync(0)
+  send(hello)
+  send('event: account\ndata: {}\n\nevent: signed-out\ndata: {}\n\n')
+  await jest.advanceTimersByTimeAsync(300)
+  expect(recheck).toHaveBeenCalledTimes(2)
+  expect(invalidated(['movies', 'list'])).toBe(false)
+  stop()
+})
+
+describe('recheckOnRefusal', () => {
+  const refused = async (error: unknown) => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+    const recheck = jest.fn()
+    const stop = recheckOnRefusal(queries, recheck)
+    await queries.fetchQuery({ queryKey: ['downloads', 'queue'], queryFn: () => Promise.reject(error) }).catch(() => undefined)
+    stop()
+    return recheck
+  }
+
+  it('rechecks the account after a 401 or a 403, so a lost permission hides its section', async () => {
+    expect(await refused(new ApiError('unauthorized', 'x', 401))).toHaveBeenCalledTimes(1)
+    expect(await refused(new ApiError('forbidden', 'x', 403))).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the account alone after other failures', async () => {
+    expect(await refused(new ApiError('server', 'x', 502))).not.toHaveBeenCalled()
+  })
 })

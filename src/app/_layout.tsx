@@ -12,7 +12,7 @@ import { colors } from '@/theme/tokens'
 SplashScreen.preventAutoHideAsync()
 
 // One retry for failures that may pass; an answer about credentials, permissions, or a missing item will not change.
-const final = new Set(['unauthorized', 'forbidden', 'notFound', 'invalid'])
+const final = new Set(['unauthorized', 'forbidden', 'notFound', 'invalid', 'redirected'])
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: (failures, error) => failures < 1 && !(error instanceof ApiError && final.has(error.kind)) } },
 })
