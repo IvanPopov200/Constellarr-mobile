@@ -5,6 +5,7 @@ import { StyleSheet, View } from 'react-native'
 import { grabTvRelease, monitorEpisodes, searchTvReleases, type Episode, type Series } from '@/api/tv'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
+import { confirm } from '@/ui/confirm'
 import { EmptyState } from '@/ui/empty-state'
 import { formatDate } from '@/ui/format'
 import { List, ListRow } from '@/ui/list'
@@ -14,7 +15,7 @@ import { Screen } from '@/ui/screen'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 
-import { bestFile, episodeState, episodeStatus, seasonLabel } from './library-model'
+import { bestFile, episodeState, episodeStatus, episodesMonitorWarning, seasonLabel } from './library-model'
 import { patchEpisodes, useSeries } from './queries'
 import { ReleaseSearch } from './release-search'
 import { Failure, PlayIcon, Section, SwitchRow } from './title-parts'
@@ -47,6 +48,12 @@ function SeasonDetail({ series, season }: { series: Series; season: number }) {
     onSettled: () => queries.invalidateQueries({ queryKey: ['tv'] }),
   })
 
+  const setMonitored = (value: boolean) => {
+    const warning = episodesMonitorWarning(`${series.metadata.title} ${seasonLabel(season)}`, series.monitored, value)
+    if (!warning) return monitor.mutate(value)
+    confirm({ title: `Monitor ${seasonLabel(season).toLowerCase()}?`, message: warning, confirmLabel: 'Monitor', destructive: false, action: async () => monitor.mutate(value) })
+  }
+
   if (episodes.length === 0) return <EmptyState title="No episodes in this season" note="The series may have been refreshed since this page opened." />
 
   return (
@@ -56,7 +63,7 @@ function SeasonDetail({ series, season }: { series: Series; season: number }) {
       </Text>
       {write && (
         <List>
-          <SwitchRow title="Monitor this season" subtitle={series.monitored ? undefined : 'The series itself is not monitored'} value={monitored} onChange={(value) => monitor.mutate(value)} />
+          <SwitchRow title="Monitor this season" subtitle={series.monitored ? undefined : 'The series itself is not monitored'} value={monitored} onChange={setMonitored} />
         </List>
       )}
       <Failure title="Monitoring was not changed" error={monitor.error} />

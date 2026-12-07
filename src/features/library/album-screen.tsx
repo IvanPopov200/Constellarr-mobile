@@ -3,12 +3,15 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Alert, Pressable, StyleSheet, Switch, View } from 'react-native'
 
 import { album as loadAlbum, coverPath, grabRelease, monitorAlbum, refreshAlbum, searchAlbum, type Album, type MusicRelease } from '@/api/music'
-import { albumStatus, bestRelease, isActive, plural, releaseDetail, trackRows, typeLabel } from '@/features/library/music'
+import { indexerWarning } from '@/features/library/library-model'
+import { albumStatus, bestRelease, plural, releaseDetail, trackRows, typeLabel } from '@/features/library/music'
 import { useMusicWrite } from '@/features/library/music-write'
+import { libraryPoll } from '@/features/library/queries'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
+import { Callout } from '@/ui/callout'
 import { confirm } from '@/ui/confirm'
 import { EmptyState } from '@/ui/empty-state'
 import { formatBytes, formatDuration } from '@/ui/format'
@@ -63,7 +66,7 @@ function Tracks({ album }: { album: Album }) {
 function Actions({ album }: { album: Album }) {
   const client = useApi()
   const { settle, fail } = useMusicWrite()
-  const monitor = useMutation({ mutationFn: async (monitored: boolean) => (await monitorAlbum(client, album, monitored), await settle()) })
+  const monitor = useMutation({ mutationFn: async (monitored: boolean) => (await monitorAlbum(client, album.id, monitored), await settle()) })
   const refresh = useMutation({ mutationFn: async () => (await refreshAlbum(client, album.id), await settle()), onError: fail })
   const automatic = useMutation({ mutationFn: () => searchAlbum(client, album.id), onError: fail })
   const choose = useMutation({ mutationFn: () => searchAlbum(client, album.id) })
@@ -82,15 +85,14 @@ function Actions({ album }: { album: Album }) {
 
   const searchAutomatically = () =>
     automatic.mutate(undefined, {
-      onSuccess: (releases) => {
+      onSuccess: ({ releases, failures }) => {
         const best = bestRelease(releases)
         if (best) return void download(best)
-        Alert.alert(
-          'No release fits',
+        const found =
           releases.length === 0
             ? 'The indexers found nothing for this album.'
-            : `None of the ${plural(releases.length, 'release')} found fits the quality profile. Choose a release to see why, or take one anyway.`,
-        )
+            : `None of the ${plural(releases.length, 'release')} found fits the quality profile. Choose a release to see why, or take one anyway.`
+        Alert.alert('No release fits', [found, indexerWarning(failures)].filter(Boolean).join('\n\n'))
       },
     })
 
@@ -108,7 +110,8 @@ function Actions({ album }: { album: Album }) {
     })
   }
 
-  const releases = choose.data
+  const releases = choose.data?.releases
+  const warning = choose.data && indexerWarning(choose.data.failures)
   return (
     <>
       <View style={styles.block}>
@@ -126,6 +129,7 @@ function Actions({ album }: { album: Album }) {
       {releases && (
         <View style={styles.block}>
           <SectionHeader title="Releases" />
+          {warning && <Callout tone="warning">{warning}</Callout>}
           {releases.length === 0 ? (
             <EmptyState title="No releases found" note="The indexers found nothing for this album." />
           ) : (
@@ -210,12 +214,7 @@ function AlbumView({ album }: { album: Album }) {
 export function AlbumScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const client = useApi()
-  const poll = usePollInterval(10_000)
-  const query = useQuery({
-    queryKey: ['music', 'album', id],
-    queryFn: ({ signal }) => loadAlbum(client, id, signal),
-    refetchInterval: ({ state }) => (state.data && isActive(state.data) ? poll : false),
-  })
+  const query = useQuery({ queryKey: ['music', 'album', id], queryFn: ({ signal }) => loadAlbum(client, id, signal), refetchInterval: usePollInterval(libraryPoll) })
   return (
     <Screen onRefresh={query.refetch}>
       <Stack.Screen options={{ title: query.data?.title ?? '', headerLargeTitle: false }} />

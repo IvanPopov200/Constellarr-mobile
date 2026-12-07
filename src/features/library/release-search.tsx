@@ -1,24 +1,27 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { View } from 'react-native'
 
-import type { Release } from '@/api/movies'
+import type { Release, SearchResults } from '@/api/movies'
 import { space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
+import { Callout } from '@/ui/callout'
 import { confirm } from '@/ui/confirm'
 import { EmptyState } from '@/ui/empty-state'
 import { List, ListRow } from '@/ui/list'
 import { ErrorState } from '@/ui/query-view'
 import { Text } from '@/ui/text'
 
-import { canGrab, grabMessage, releaseFacts } from './library-model'
+import { canGrab, grabMessage, indexerWarning, releaseFacts } from './library-model'
 
-type Props = { label: string; root: 'movies' | 'tv'; search: () => Promise<Release[]>; grab: (release: Release) => Promise<unknown> }
+type Props = { label: string; root: 'movies' | 'tv'; search: () => Promise<SearchResults<Release>>; grab: (release: Release) => Promise<unknown> }
 
 // Searches indexers when asked, never in the background, and downloads the release the person picks after confirming it.
 // One-tap automatic search waits on the server (Constellarr-backlog#33).
 export function ReleaseSearch({ label, root, search, grab }: Props) {
   const queries = useQueryClient()
   const results = useMutation({ mutationFn: search })
+  const releases = results.data?.releases
+  const warning = results.data && indexerWarning(results.data.failures)
 
   const choose = (release: Release) =>
     confirm({
@@ -37,10 +40,11 @@ export function ReleaseSearch({ label, root, search, grab }: Props) {
     <View style={{ gap: space.md }}>
       <Button label={results.data ? 'Search again' : label} variant="outline" busy={results.isPending} onPress={() => results.mutate()} />
       {results.error && <ErrorState error={results.error} onRetry={() => results.mutate()} />}
-      {results.data?.length === 0 && <EmptyState title="No releases found" note="The indexers had nothing for this search." />}
-      {results.data && results.data.length > 0 && (
+      {warning && <Callout tone="warning">{warning}</Callout>}
+      {releases?.length === 0 && <EmptyState title="No releases found" note={warning ? 'The indexers that answered had nothing for this search.' : 'The indexers had nothing for this search.'} />}
+      {releases && releases.length > 0 && (
         <List>
-          {results.data.slice(0, 40).map((release) => (
+          {releases.slice(0, 40).map((release) => (
             <ListRow
               key={release.id}
               wrap

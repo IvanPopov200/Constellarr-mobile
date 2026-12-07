@@ -3,7 +3,31 @@ import type { Stream } from '@/api/subtitles'
 import type { Episode, Series } from '@/api/tv'
 import { statuses } from '@/ui/status'
 
-import { arrange, bestFile, canGrab, grabMessage, releaseFacts, removalMessage, streamSummary, subtitleLabel, episodeState, movieCard, movieState, movieStatus, releaseDay, seasonState, seasons, seriesCard, seriesState, upcomingDay, withTransfer } from './library-model'
+import {
+  arrange,
+  bestFile,
+  canGrab,
+  episodeState,
+  episodesMonitorWarning,
+  grabMessage,
+  indexerWarning,
+  liveProgress,
+  movieCard,
+  movieMonitorWarning,
+  movieState,
+  movieStatus,
+  releaseDay,
+  releaseFacts,
+  removalMessage,
+  seasonState,
+  seasons,
+  seriesCard,
+  seriesState,
+  streamSummary,
+  subtitleLabel,
+  upcomingDay,
+  withTransfer,
+} from './library-model'
 
 // The status primitive animates with Reanimated, which has no native side under Jest.
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
@@ -53,6 +77,13 @@ describe('release days', () => {
     ['2026-12-08T00:00:00Z', '2026-12-08'],
     ['08 Dec 2026', '2026-12-08'],
     ['8 dec 2026', '2026-12-08'],
+    ['Jan 2, 2027', '2027-01-02'],
+    ['2027/01/02', '2027-01-02'],
+    ['2027-01', '2027-01'],
+    ['2027', '2027'],
+    ['2027-13', null],
+    ['31 Feb 2027', null],
+    ['Foo 2, 2027', null],
     ['N/A', null],
     ['', null],
   ])('reads %s as %s', (value, day) => {
@@ -73,12 +104,21 @@ describe('series and episodes', () => {
     [{ status: 'downloading' }, 'downloading'],
     [{ status: 'failed' }, 'failed'],
     [{ monitored: false }, 'unmonitored'],
-    [{ wanted: 2 }, 'missing'],
+    [{ wanted: 2, downloaded: 1 }, 'missing'],
+    // Every episode has a file, so what it wants are upgrades.
+    [{ wanted: 2 }, 'upgrade'],
+    [{ wanted: 2, downloaded: 1, missing: 0 }, 'upgrade'],
+    [{ wanted: 2, downloaded: 1, missing: 1 }, 'missing'],
     [{ status: 'cutoff-unmet' }, 'upgrade'],
     [{}, 'downloaded'],
     [{ downloaded: 0, status: 'missing' }, 'soon'],
   ] as const)('reads series %j as %s', (extra, state) => {
     expect(seriesState(series(extra))).toBe(state)
+  })
+
+  it('tells missing episodes from upgrades by the episodes when the detail has them', () => {
+    expect(seriesState(series({ wanted: 1, downloaded: 1, total: 2, episodes: [episode(), episode({ status: 'cutoff-unmet' }), episode({ status: 'missing' })] }))).toBe('upgrade')
+    expect(seriesState(series({ wanted: 1, episodes: [episode(), episode({ status: 'wanted' })] }))).toBe('missing')
   })
 
   it.each([
@@ -135,18 +175,35 @@ describe('library grid', () => {
     expect(ids(arrange(cards, { query: 'nothing', filter: 'all', sort: 'title' }))).toEqual([])
   })
 
+  it('sorts year-only and month-only release dates instead of dropping them', () => {
+    const dated = [movieCard(movie({ id: 'y', metadata: { ...metadata, released: '2027' } })), movieCard(movie({ id: 'm', metadata: { ...metadata, released: '2027-03' } })), movieCard(movie({ id: 'n', metadata: { ...metadata, released: 'Jan 2, 2027' } }))]
+    expect(ids(arrange(dated, { query: '', filter: 'all', sort: 'released' }))).toEqual(['m', 'n', 'y'])
+  })
+
   it('dates a series without a release day by its year', () => {
     expect(seriesCard(series({ metadata: { ...metadata, released: '', year: 2008 } as Series['metadata'] })).released).toBe('2008-01-01')
   })
 })
 
 describe('transfers', () => {
-  it('moves only the downloading movie the transfer belongs to and keeps the list otherwise', () => {
+  it('records a percentage only for a downloading movie and only when its whole number moves', () => {
     const list = [movie({ id: 'a', jobId: 'j1', status: 'downloading', progress: 10 }), movie({ id: 'b', jobId: 'j2', status: 'importing' })]
     const transfer = { topic: 'downloads', id: 'j1', state: 'downloading', percent: 55.9, bytesPerSecond: 1, remainingSeconds: 1 } as const
-    expect(withTransfer(list, transfer).map((item) => item.progress)).toEqual([55, undefined])
-    expect(withTransfer(list, { ...transfer, id: 'other' })).toBe(list)
-    expect(withTransfer(list, { ...transfer, id: 'j2' })[1].progress).toBeUndefined()
+    const none = {}
+    const moved = withTransfer(none, list, transfer)
+    expect(moved).toEqual({ j1: 55 })
+    // The same object back means React keeps the state and nothing re-renders.
+    expect(withTransfer(moved, list, { ...transfer, percent: 55.2 })).toBe(moved)
+    expect(withTransfer(none, list, { ...transfer, id: 'other' })).toBe(none)
+    expect(withTransfer(none, list, { ...transfer, id: 'j2' })).toBe(none)
+  })
+
+  it('shows the live percentage only on the movie downloading through that job', () => {
+    expect(liveProgress(movie({ jobId: 'j1', status: 'downloading', progress: 10 }), { j1: 55 })).toBe(55)
+    expect(liveProgress(movie({ jobId: 'j1', status: 'downloading', progress: 10 }), {})).toBe(10)
+    expect(liveProgress(movie({ jobId: 'j1', status: 'importing' }), { j1: 99 })).toBeUndefined()
+    expect(movieCard(movie({ jobId: 'j1', status: 'downloading' })).job).toBe('j1')
+    expect(movieCard(movie({ jobId: 'j1', status: 'importing' })).job).toBeUndefined()
   })
 
   it('picks the highest-scoring copy on disk', () => {
@@ -158,8 +215,31 @@ describe('transfers', () => {
 describe('confirmations', () => {
   it('says whether files stay and how much is deleted', () => {
     expect(removalMessage('Heat', [file(1)], false)).toBe('Heat leaves the library and is no longer searched for. Running downloads are left alone. Its files stay on disk.')
-    expect(removalMessage('Heat', [file(1024), file(1024)], true)).toMatch(/Its 2 files \(2\.0 MB\) and their subtitles move to the \.recycle folder/)
+    expect(removalMessage('Heat', [file(1024), file(1024, { path: '/m/extended.mkv' })], true)).toMatch(/Its 2 files \(2\.0 MB\) and their subtitles move to the \.recycle folder/)
     expect(removalMessage('Heat', [file(1024)], true)).toMatch(/Its file \(.* KB\) and their subtitles/)
+  })
+
+  it('counts a file shared by several episodes once and names what moves with it', () => {
+    const shared = file(1024, { path: '/tv/S01E01-E02.mkv' })
+    expect(removalMessage('Show', [shared, shared, file(1024, { rootId: 'other', path: '/tv/S01E01-E02.mkv' })], true, 'their subtitles and .nfo metadata files')).toMatch(
+      /Its 2 files \(2\.0 MB\) and their subtitles and \.nfo metadata files move/,
+    )
+  })
+
+  it('asks before monitoring that can queue downloads, and only then', () => {
+    expect(movieMonitorWarning(movie({ autoDownload: true }), true)).toMatch(/^Heat will be searched for .* may then queue a download automatically/)
+    expect(movieMonitorWarning(movie({ autoDownload: false }), true)).toBeNull()
+    expect(movieMonitorWarning(movie({ autoDownload: true }), false)).toBeNull()
+    expect(episodesMonitorWarning('Show Season 2', true, true)).toMatch(/^Show Season 2: aired episodes without a file, or below the quality cutoff, will be searched for/)
+    // Episodes of an unmonitored series are never searched for.
+    expect(episodesMonitorWarning('Show Season 2', false, true)).toBeNull()
+    expect(episodesMonitorWarning('Show Season 2', true, false)).toBeNull()
+  })
+
+  it('warns when indexers failed, so partial results are not taken for all there is', () => {
+    expect(indexerWarning([])).toBeNull()
+    expect(indexerWarning([{ indexer: 'NZBGeek', error: 'timed out' }])).toBe('Not every indexer answered, so results may be missing. NZBGeek: timed out.')
+    expect(indexerWarning([{ indexer: 'Drunken', error: 'rate limited', until: new Date(Date.now() + 3 * 3_600_000).toISOString() }])).toMatch(/Drunken: rate limited, tried again in 3h\.$/)
   })
 
   const release = (allowed: boolean, extra: Partial<Release> = {}) =>

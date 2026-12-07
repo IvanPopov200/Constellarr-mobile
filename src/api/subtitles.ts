@@ -10,7 +10,13 @@ export type Sidecar = { path: string; language: string; format: string; forced: 
 // status is wanted, satisfied, cutoff, or ignored.
 export type Wanted = { language: string; forced: boolean; hi: boolean; status: string; attempts: number; lastAttemptAt: string | null; nextAttemptAt: string | null; error: string }
 
-export type SubtitleDetail = { sidecars: Sidecar[]; wanted: Wanted[]; profileId: string; monitored: boolean }
+// video is the file the server probes and writes subtitles beside: the largest copy, not necessarily the one that plays.
+export type SubtitleDetail = { video: { rootId: string; path: string }; sidecars: Sidecar[]; wanted: Wanted[]; profileId: string; monitored: boolean }
+
+// status is queued, running, done, failed, or cancelled; error says why a provider download failed.
+export type SubtitleJob = { id: string; status: string; error: string }
+
+export const finished = (job: Pick<SubtitleJob, 'status'>) => ['done', 'failed', 'cancelled'].includes(job.status)
 
 export type SubtitleResult = {
   providerId: string
@@ -44,5 +50,8 @@ export async function searchSubtitles(client: ApiClient, kind: VideoKind, id: st
   return { results: list(outcome.results), warnings: list(outcome.warnings) }
 }
 
+// Queues the download; the job says later whether the provider delivered.
 export const downloadSubtitle = (client: ApiClient, kind: VideoKind, id: string, result: SubtitleResult) =>
-  client.post<unknown>(path(kind, id, '/download'), { providerId: result.providerId, fileId: result.fileId, language: result.language, forced: result.forced, hi: result.hi, fileName: result.fileName })
+  client.post<SubtitleJob>(path(kind, id, '/download'), { providerId: result.providerId, fileId: result.fileId, language: result.language, forced: result.forced, hi: result.hi, fileName: result.fileName })
+
+export const subtitleJob = (client: ApiClient, id: string, signal?: AbortSignal) => client.get<SubtitleJob>(`/subtitles/jobs/${encodeURIComponent(id)}`, { signal })

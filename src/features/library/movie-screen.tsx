@@ -10,25 +10,25 @@ import { QueryView } from '@/ui/query-view'
 import { Screen } from '@/ui/screen'
 import { Text } from '@/ui/text'
 
-import { bestFile, movieStatus, removalMessage, usableFiles } from './library-model'
-import { useMovie, useMovieHistory, useMovieProgress } from './queries'
+import { bestFile, liveProgress, movieMonitorWarning, movieStatus, removalMessage, usableFiles } from './library-model'
+import { useLiveProgress, useMovie, useMovieHistory } from './queries'
 import { ReleaseSearch } from './release-search'
 import { SubtitlesSection } from './subtitles-section'
 import { ActionRow, Failure, FileSection, HistorySection, PlayButton, Section, SwitchRow, TitleHero } from './title-parts'
 
 export function MovieScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
-  useMovieProgress()
   const movie = useMovie(id)
+  const percents = useLiveProgress(movie.data ? [movie.data] : undefined)
   return (
     <Screen onRefresh={movie.refetch}>
       <Stack.Screen options={{ title: movie.data?.metadata.title ?? '', headerLargeTitle: false }} />
-      <QueryView query={movie}>{(data) => <MovieDetail movie={data} />}</QueryView>
+      <QueryView query={movie}>{(data) => <MovieDetail movie={data} progress={liveProgress(data, percents)} />}</QueryView>
     </Screen>
   )
 }
 
-function MovieDetail({ movie }: { movie: Movie }) {
+function MovieDetail({ movie, progress }: { movie: Movie; progress?: number }) {
   const api = useApi()
   const { can } = useSession()
   const queries = useQueryClient()
@@ -39,7 +39,7 @@ function MovieDetail({ movie }: { movie: Movie }) {
 
   // Monitoring is one flag, so the switch moves at once and moves back if the server refuses.
   const monitor = useMutation({
-    mutationFn: (monitored: boolean) => setMovieMonitored(api, movie, monitored),
+    mutationFn: (monitored: boolean) => setMovieMonitored(api, movie.id, monitored),
     onMutate: (monitored) => queries.setQueryData<Movie>(key, (current) => current && { ...current, monitored }),
     onError: () => queries.setQueryData(key, movie),
     onSettled: changed,
@@ -52,6 +52,12 @@ function MovieDetail({ movie }: { movie: Movie }) {
   const best = bestFile(files)
   const write = can('library.write')
   const { year, runtime, certification, rating } = movie.metadata
+
+  const setMonitored = (monitored: boolean) => {
+    const warning = movieMonitorWarning(movie, monitored)
+    if (!warning) return monitor.mutate(monitored)
+    confirm({ title: `Monitor ${title}?`, message: warning, confirmLabel: 'Monitor', destructive: false, action: async () => monitor.mutate(monitored) })
+  }
 
   const remove = (deleteFiles: boolean) =>
     confirm({
@@ -73,14 +79,14 @@ function MovieDetail({ movie }: { movie: Movie }) {
         kind="movie"
         title={title}
         facts={[year > 0 && String(year), runtime > 0 && formatDuration(runtime * 60), certification !== 'N/A' && certification, (rating ?? 0) > 0 && `IMDb ${rating?.toFixed(1)}`]}
-        status={movieStatus(movie)}
-        progress={movie.status === 'downloading' ? movie.progress : undefined}
+        status={movieStatus({ ...movie, progress })}
+        progress={movie.status === 'downloading' ? progress : undefined}
       />
       {best && <PlayButton target={{ kind: 'movie', id: movie.id }} title={title} />}
       {movie.metadata.plot ? <Text>{movie.metadata.plot}</Text> : null}
       {write && (
         <List>
-          <SwitchRow title="Monitored" subtitle={movie.monitored ? 'Constellarr looks for it and its upgrades' : 'Constellarr leaves it alone'} value={movie.monitored} onChange={(value) => monitor.mutate(value)} />
+          <SwitchRow title="Monitored" subtitle={movie.monitored ? 'Constellarr looks for it and its upgrades' : 'Constellarr leaves it alone'} value={movie.monitored} onChange={setMonitored} />
           <ActionRow title="Refresh metadata" busy={refresh.isPending} onPress={() => refresh.mutate()} />
         </List>
       )}
@@ -91,7 +97,7 @@ function MovieDetail({ movie }: { movie: Movie }) {
           <ReleaseSearch label="Search for releases" root="movies" search={() => searchMovieReleases(api, movie.id)} grab={(release) => grabMovieRelease(api, movie.id, release)} />
         </Section>
       )}
-      {files.length > 0 && <FileSection kind="movie" id={movie.id} files={files} best={best} />}
+      {files.length > 0 && <FileSection kind="movie" id={movie.id} files={files} />}
       {best && <SubtitlesSection kind="movie" id={movie.id} />}
       <HistorySection query={history} />
       {write && (

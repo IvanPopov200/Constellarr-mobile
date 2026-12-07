@@ -190,3 +190,14 @@ export async function reportPlayback(playback: Playback, event: PlaybackEvent, {
   }
   await jellyfin(playback.session, fetcher).request('POST', reportPaths[event], undefined, event === 'stopped' ? { ...body, Failed: !!failed } : body, signal)
 }
+
+// False when this Constellarr server has no playback routes (404), so Play can say so before opening the player.
+// Any other answer means the route exists and the player explains it; the session itself is dropped, never kept.
+export const playbackSupported = (client: ApiClient, signal?: AbortSignal) =>
+  client.get<unknown>('/playback/session', { signal }).then(
+    () => true,
+    (error: unknown) => {
+      if (!(error instanceof ApiError) || error.kind === 'network') throw error
+      return error.kind !== 'notFound'
+    },
+  )

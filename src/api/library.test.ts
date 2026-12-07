@@ -1,7 +1,7 @@
 import { createClient } from '@/api/client'
-import { deleteMovie, getMovie, grabMovieRelease, listMovies, movieHistory, refreshMovie, searchMovieReleases, setMovieMonitored, type Movie, type Release } from '@/api/movies'
-import { downloadSubtitle, searchSubtitles, subtitleDetail, videoStreams, type SubtitleResult } from '@/api/subtitles'
-import { deleteSeries, getSeries, grabTvRelease, listSeries, monitorEpisodes, searchTvReleases, setSeriesMonitored, type Series } from '@/api/tv'
+import { deleteMovie, getMovie, grabMovieRelease, indexerFailures, listMovies, movieHistory, refreshMovie, searchMovieReleases, setMovieMonitored, type Movie, type Release } from '@/api/movies'
+import { downloadSubtitle, finished, searchSubtitles, subtitleDetail, subtitleJob, videoStreams, type SubtitleResult } from '@/api/subtitles'
+import { deleteSeries, getSeries, grabTvRelease, listSeries, monitorEpisodes, searchTvReleases, setSeriesMonitored } from '@/api/tv'
 
 // One stub server: each call answers the next queued body, and every request is recorded.
 function server(...answers: unknown[]) {
@@ -21,7 +21,7 @@ describe('movies', () => {
   it('reads null lists as empty', async () => {
     const { client, calls } = server(null, null, null)
     await expect(listMovies(client)).resolves.toEqual([])
-    await expect(searchMovieReleases(client, 'm 1')).resolves.toEqual([])
+    await expect(searchMovieReleases(client, 'm 1')).resolves.toEqual({ releases: [], failures: [] })
     await expect(movieHistory(client, 'm 1')).resolves.toEqual([])
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
       'GET http://nas:8080/api/v1/movies',
@@ -31,10 +31,27 @@ describe('movies', () => {
     expect(calls[1].body).toEqual({})
   })
 
-  it('sends the whole movie back to change monitoring', async () => {
-    const { client, calls } = server({ ...movie, monitored: false })
-    await setMovieMonitored(client, movie, false)
-    expect(calls[0]).toEqual({ method: 'PUT', url: 'http://nas:8080/api/v1/movies/m%201', body: { ...movie, monitored: false } })
+  it('changes only monitoring, so another client’s profile, tags, and collection survive', async () => {
+    const { client, calls } = server([{ ...movie, monitored: false }])
+    await expect(setMovieMonitored(client, 'm 1', false)).resolves.toMatchObject({ id: 'm 1', monitored: false })
+    expect(calls[0]).toEqual({ method: 'POST', url: 'http://nas:8080/api/v1/movies/bulk', body: { ids: ['m 1'], monitored: false } })
+  })
+
+  it('keeps the indexers a search could not ask, so a timeout is not taken for an empty search', async () => {
+    const failures = [{ indexer: 'NZBGeek', error: 'timed out' }, { indexer: 'Drunken', error: 'rate limited', until: '2026-12-08T10:00:00Z' }]
+    const fetcher = jest.fn(async () => new Response('[]', { status: 200, headers: { 'X-Indexer-Failures': encodeURIComponent(JSON.stringify(failures)) } })) as unknown as typeof fetch
+    const client = createClient({ serverURL: 'http://nas:8080', token: 't' }, fetcher)
+    await expect(searchMovieReleases(client, 'm1')).resolves.toEqual({ releases: [], failures })
+    await expect(searchTvReleases(client, 's1', { season: 1, episode: 0 })).resolves.toEqual({ releases: [], failures })
+  })
+
+  it.each([
+    [null, []],
+    ['%5B%5D', []],
+    ['not json', []],
+    ['%7B%7D', []],
+  ])('reads the failures header %p as %j', (header, failures) => {
+    expect(indexerFailures(header)).toEqual(failures)
   })
 
   it('says whether files go with a deleted movie', async () => {
@@ -62,19 +79,16 @@ describe('movies', () => {
 })
 
 describe('tv', () => {
-  const series = { id: 's1', monitored: true, episodes: [{ id: 'e1' }] } as unknown as Series
-
   it('lists series and gives a detail its episodes even when the server sends none', async () => {
     const { client } = server(null, { id: 's1', episodes: null })
     await expect(listSeries(client)).resolves.toEqual([])
     await expect(getSeries(client, 's1')).resolves.toEqual({ id: 's1', episodes: [] })
   })
 
-  it('changes series monitoring without sending episodes', async () => {
-    const { client, calls } = server({})
-    await setSeriesMonitored(client, series, false)
-    expect(calls[0]).toMatchObject({ method: 'PUT', url: 'http://nas:8080/api/v1/tv/s1', body: { id: 's1', monitored: false } })
-    expect(calls[0].body).not.toHaveProperty('episodes')
+  it('changes only series monitoring, so another client’s profile and tags survive', async () => {
+    const { client, calls } = server([{ id: 's1', monitored: false }])
+    await expect(setSeriesMonitored(client, 's1', false)).resolves.toEqual({ id: 's1', monitored: false })
+    expect(calls[0]).toEqual({ method: 'POST', url: 'http://nas:8080/api/v1/tv/bulk', body: { ids: ['s1'], monitored: false } })
   })
 
   it('monitors a season or chosen episodes', async () => {
@@ -89,7 +103,7 @@ describe('tv', () => {
 
   it('searches and grabs for a target', async () => {
     const { client, calls } = server(null, {}, { ok: true })
-    await expect(searchTvReleases(client, 's1', { season: 1, episode: 0 })).resolves.toEqual([])
+    await expect(searchTvReleases(client, 's1', { season: 1, episode: 0 })).resolves.toEqual({ releases: [], failures: [] })
     await grabTvRelease(client, 's1', { season: 1, episode: 3 }, release)
     await deleteSeries(client, 's1', true)
     expect(calls.map((call) => [call.method, call.url, call.body])).toEqual([
@@ -102,8 +116,9 @@ describe('tv', () => {
 
 describe('subtitles', () => {
   it('reads detail, streams, and search results with null lists as empty', async () => {
-    const { client, calls } = server({ sidecars: null, wanted: null, profileId: 'p', monitored: true }, null, { results: null, warnings: ['OpenSubtitles is rate limited'] })
-    await expect(subtitleDetail(client, 'episode', 'e/1')).resolves.toEqual({ sidecars: [], wanted: [], profileId: 'p', monitored: true })
+    const video = { rootId: 'tv', path: 'Show/S01E01.mkv' }
+    const { client, calls } = server({ video, sidecars: null, wanted: null, profileId: 'p', monitored: true }, null, { results: null, warnings: ['OpenSubtitles is rate limited'] })
+    await expect(subtitleDetail(client, 'episode', 'e/1')).resolves.toEqual({ video, sidecars: [], wanted: [], profileId: 'p', monitored: true })
     await expect(videoStreams(client, 'episode', 'e/1')).resolves.toEqual([])
     await expect(searchSubtitles(client, 'movie', 'm1')).resolves.toEqual({ results: [], warnings: ['OpenSubtitles is rate limited'] })
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
@@ -115,10 +130,22 @@ describe('subtitles', () => {
     expect(calls[2].body).toEqual({})
   })
 
-  it('downloads exactly the chosen result', async () => {
+  it('downloads exactly the chosen result and follows the queued job', async () => {
     const result = { providerId: 'os', providerName: 'OpenSubtitles', fileId: 'f1', language: 'en', format: 'srt', forced: false, hi: true, downloads: 9, release: 'Heat.1995', fileName: 'heat.srt', score: 90 } satisfies SubtitleResult
-    const { client, calls } = server({})
-    await downloadSubtitle(client, 'movie', 'm1', result)
+    const { client, calls } = server({ id: 'j/1', status: 'queued', error: '' }, { id: 'j/1', status: 'failed', error: 'OpenSubtitles quota reached' })
+    const job = await downloadSubtitle(client, 'movie', 'm1', result)
+    await expect(subtitleJob(client, job.id)).resolves.toMatchObject({ status: 'failed', error: 'OpenSubtitles quota reached' })
     expect(calls[0]).toEqual({ method: 'POST', url: 'http://nas:8080/api/v1/subtitles/movie/m1/download', body: { providerId: 'os', fileId: 'f1', language: 'en', forced: false, hi: true, fileName: 'heat.srt' } })
+    expect(calls[1]).toMatchObject({ method: 'GET', url: 'http://nas:8080/api/v1/subtitles/jobs/j%2F1' })
+  })
+
+  it.each([
+    ['queued', false],
+    ['running', false],
+    ['done', true],
+    ['failed', true],
+    ['cancelled', true],
+  ])('treats a %s job as finished: %s', (status, done) => {
+    expect(finished({ status })).toBe(done)
   })
 })

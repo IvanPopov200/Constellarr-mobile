@@ -3,13 +3,14 @@ import { Stack, useLocalSearchParams } from 'expo-router'
 
 import { grabTvRelease, monitorEpisodes, searchTvReleases, type Episode, type Series } from '@/api/tv'
 import { useApi, useSession } from '@/session/session'
+import { confirm } from '@/ui/confirm'
 import { EmptyState } from '@/ui/empty-state'
 import { formatDate } from '@/ui/format'
 import { List } from '@/ui/list'
 import { QueryView } from '@/ui/query-view'
 import { Screen } from '@/ui/screen'
 
-import { bestFile, episodeCode, episodeStatus } from './library-model'
+import { bestFile, episodeCode, episodeStatus, episodesMonitorWarning } from './library-model'
 import { patchEpisodes, useSeries, useSeriesHistory } from './queries'
 import { ReleaseSearch } from './release-search'
 import { SubtitlesSection } from './subtitles-section'
@@ -47,6 +48,12 @@ function EpisodeDetail({ series, episode }: { series: Series; episode: Episode }
     onSettled: () => queries.invalidateQueries({ queryKey: ['tv'] }),
   })
 
+  const setMonitored = (value: boolean) => {
+    const warning = episodesMonitorWarning(`${series.metadata.title} ${episodeCode(episode)}`, series.monitored, value)
+    if (!warning) return monitor.mutate(value)
+    confirm({ title: `Monitor ${episodeCode(episode)}?`, message: warning, confirmLabel: 'Monitor', destructive: false, action: async () => monitor.mutate(value) })
+  }
+
   return (
     <>
       <TitleHero
@@ -59,7 +66,7 @@ function EpisodeDetail({ series, episode }: { series: Series; episode: Episode }
       {best && <PlayButton target={{ kind: 'episode', seriesId: series.id, episodeId: episode.id }} title={title} />}
       {write && (
         <List>
-          <SwitchRow title="Monitored" subtitle={series.monitored ? undefined : 'The series itself is not monitored'} value={episode.monitored} onChange={(value) => monitor.mutate(value)} />
+          <SwitchRow title="Monitored" subtitle={series.monitored ? undefined : 'The series itself is not monitored'} value={episode.monitored} onChange={setMonitored} />
         </List>
       )}
       <Failure title="Monitoring was not changed" error={monitor.error} />
@@ -68,7 +75,7 @@ function EpisodeDetail({ series, episode }: { series: Series; episode: Episode }
           <ReleaseSearch label="Search for releases" root="tv" search={() => searchTvReleases(api, series.id, target)} grab={(release) => grabTvRelease(api, series.id, target, release)} />
         </Section>
       )}
-      {files.length > 0 && <FileSection kind="episode" id={episode.id} files={files} best={best} />}
+      {files.length > 0 && <FileSection kind="episode" id={episode.id} files={files} />}
       {best && <SubtitlesSection kind="episode" id={episode.id} />}
       <HistorySection query={history} only={(entry) => entry.episodeId === episode.id} />
     </>

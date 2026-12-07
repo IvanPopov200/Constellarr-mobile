@@ -24,7 +24,7 @@ import { StatusLabel, type Status } from '@/ui/status'
 import { Text } from '@/ui/text'
 
 import { fileName, sentence, streamSummary } from './library-model'
-import { useStreams } from './queries'
+import { usePlaybackSupported, useStreams, useSubtitles } from './queries'
 
 // The poster over a blurred copy of itself, with the title, its facts, and its library state.
 export function TitleHero({ poster, kind, title, facts, status, progress }: { poster: string; kind: 'movie' | 'tv'; title: string; facts: (string | false | null | undefined)[]; status: Status; progress?: number }) {
@@ -51,12 +51,23 @@ export function TitleHero({ poster, kind, title, facts, status, progress }: { po
 
 export function PlayButton({ target, title }: { target: Parameters<typeof playerHref>[0]; title: string }) {
   const router = useRouter()
-  return <Button label="Play" accessibilityLabel={`Play ${title}`} onPress={() => router.push(playerHref(target))} />
+  const supported = usePlaybackSupported()
+  return (
+    <View style={styles.play}>
+      <Button label="Play" accessibilityLabel={`Play ${title}`} disabled={!supported} onPress={() => router.push(playerHref(target))} />
+      {!supported && (
+        <Text variant="label" tone="mutedForeground">
+          This Constellarr server can’t stream to the app yet.
+        </Text>
+      )}
+    </View>
+  )
 }
 
-// A small play control for a row, beside its own link.
+// A small play control for a row, beside its own link; left out where the server cannot stream.
 export function PlayIcon({ target, title }: { target: Parameters<typeof playerHref>[0]; title: string }) {
   const router = useRouter()
+  if (!usePlaybackSupported()) return null
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Play ${title}`} hitSlop={10} onPress={() => router.push(playerHref(target))} style={({ pressed }) => pressed && styles.pressed}>
       <Icon ios="play.circle.fill" android="play_circle" size={26} />
@@ -90,11 +101,14 @@ export function Section({ title, children }: { title: string; children: ReactNod
   )
 }
 
-// Each copy on disk, with the audio and subtitle streams of the one that plays when the account can read them.
-export function FileSection({ kind, id, files, best }: { kind: VideoKind; id: string; files: MediaFile[]; best: MediaFile | null }) {
-  const streams = useStreams(kind, id, best?.path).data ?? []
+// Each copy on disk, with the audio and subtitle streams of the copy the server probes when the account can read them.
+export function FileSection({ kind, id, files }: { kind: VideoKind; id: string; files: MediaFile[] }) {
+  const video = useSubtitles(kind, id).data?.video
+  const streams = useStreams(kind, id, video && `${video.rootId}:${video.path}`).data ?? []
   const audio = streamSummary(streams, 'audio')
   const embedded = streamSummary(streams, 'subtitle')
+  // With several copies, say which one the streams belong to.
+  const of = files.length > 1 && video ? ` in ${fileName(video.path)}` : ''
   return (
     <Section title={files.length > 1 ? 'Files' : 'File'}>
       <List>
@@ -106,8 +120,8 @@ export function FileSection({ kind, id, files, best }: { kind: VideoKind; id: st
             subtitle={[file.quality || 'Unknown quality', formatBytes(file.size), `added ${formatDate(file.importedAt)}`, file.missing && 'not found on disk'].filter(Boolean).join(' · ')}
           />
         ))}
-        {audio ? <ListRow wrap title="Audio" subtitle={audio} /> : null}
-        {embedded ? <ListRow wrap title="Subtitles in the file" subtitle={embedded} /> : null}
+        {audio ? <ListRow wrap title={`Audio${of}`} subtitle={audio} /> : null}
+        {embedded ? <ListRow wrap title={`Subtitles${of || ' in the file'}`} subtitle={embedded} /> : null}
       </List>
     </Section>
   )
@@ -156,5 +170,6 @@ const styles = StyleSheet.create({
   scrim: { backgroundColor: colors.background, opacity: 0.6 },
   heroText: { flex: 1, minWidth: 0, gap: space.xs },
   section: { gap: space.sm },
+  play: { gap: space.xs },
   pressed: { opacity: 0.6 },
 })

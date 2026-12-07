@@ -1,7 +1,8 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import { Stack, useRouter } from 'expo-router'
-import { useState, type ReactElement } from 'react'
+import { useRef, useState, type ReactElement } from 'react'
 import { FlatList, Pressable, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native'
+import type { SearchBarCommands } from 'react-native-screens'
 
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
@@ -15,12 +16,12 @@ import { QueryView } from '@/ui/query-view'
 import { routes } from '@/ui/routes'
 import { Segmented } from '@/ui/segmented'
 import { SkeletonPosters } from '@/ui/skeleton'
-import { StatusLabel } from '@/ui/status'
+import { StatusLabel, statuses } from '@/ui/status'
 import { Text } from '@/ui/text'
 
 import { arrange, filters, movieCard, seriesCard, sorts, type Card, type Filter, type Sort } from './library-model'
 import { MusicLibrary } from './music-library'
-import { useMovieProgress, useMovies, useSeriesList } from './queries'
+import { useLiveProgress, useMovies, useSeriesList } from './queries'
 
 type Kind = 'movies' | 'tv' | 'music'
 
@@ -33,8 +34,10 @@ const kinds: { value: Kind; label: string }[] = [
 export function LibraryScreen() {
   const [kind, setKind] = useState<Kind>('movies')
   const [query, setQuery] = useState('')
-  // Each segment starts unfiltered, as its native search field does.
+  const search = useRef<SearchBarCommands>(null)
+  // Each segment starts unfiltered, with its native search field empty.
   const choose = (next: Kind) => {
+    search.current?.clearText()
     setKind(next)
     setQuery('')
   }
@@ -43,6 +46,7 @@ export function LibraryScreen() {
     <>
       {kind !== 'music' && (
         <Stack.SearchBar
+          ref={search}
           placeholder={kind === 'movies' ? 'Search movies' : 'Search TV'}
           hideWhenScrolling={false}
           onChangeText={(event) => setQuery(event.nativeEvent.text)}
@@ -57,9 +61,9 @@ export function LibraryScreen() {
 }
 
 function MovieGrid({ header, query }: { header: ReactElement; query: string }) {
-  useMovieProgress()
   const movies = useMovies()
-  return <Grid kind="movie" header={header} query={query} source={movies} cards={movies.data?.map(movieCard)} />
+  const percents = useLiveProgress(movies.data)
+  return <Grid kind="movie" header={header} query={query} source={movies} cards={movies.data?.map(movieCard)} percents={percents} />
 }
 
 function SeriesGrid({ header, query }: { header: ReactElement; query: string }) {
@@ -73,10 +77,12 @@ type GridProps = {
   query: string
   source: UseQueryResult<unknown[]>
   cards: Card[] | undefined
+  // Live transfer percentages by job, applied as each poster renders so a moving download never re-sorts the grid.
+  percents?: Record<string, number>
 }
 
 // One poster grid for movies or series: sort and filter sit under the segments and scroll with the posters.
-function Grid({ kind, header, query, source, cards }: GridProps) {
+function Grid({ kind, header, query, source, cards, percents }: GridProps) {
   const [sort, setSort] = useState<Sort>('added')
   const [filter, setFilter] = useState<Filter>('all')
   const [options, setOptions] = useState(false)
@@ -140,7 +146,8 @@ function Grid({ kind, header, query, source, cards }: GridProps) {
       columnWrapperStyle={{ gap }}
       ItemSeparatorComponent={RowGap}
       keyExtractor={(card) => card.id}
-      renderItem={({ item }) => <PosterCard card={item} kind={kind} width={width} />}
+      extraData={percents}
+      renderItem={({ item }) => <PosterCard card={item} kind={kind} width={width} percent={item.job ? percents?.[item.job] : undefined} />}
       ListHeaderComponent={
         <View style={styles.header}>
           {header}
@@ -178,13 +185,14 @@ function Grid({ kind, header, query, source, cards }: GridProps) {
 const RowGap = () => <View style={styles.rowGap} />
 
 // Downloaded titles show their year; everything else shows its state, which is what a person scans the grid for.
-function PosterCard({ card, kind, width }: { card: Card; kind: 'movie' | 'tv'; width: number }) {
+function PosterCard({ card, kind, width, percent }: { card: Card; kind: 'movie' | 'tv'; width: number; percent?: number }) {
   // Not Link asChild, which drops the Pressable's style function.
   const router = useRouter()
+  const status = percent === undefined ? card.status : statuses.downloading(percent)
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${card.title}, ${card.status.label}`}
+      accessibilityLabel={`${card.title}, ${status.label}`}
       onPress={() => router.push(kind === 'movie' ? routes.movie(card.id) : routes.series(card.id))}
       style={({ pressed }) => [styles.card, { width }, pressed && styles.pressed]}>
       <Poster src={card.poster} title={card.title} kind={kind} width={width} />
@@ -196,7 +204,7 @@ function PosterCard({ card, kind, width }: { card: Card; kind: 'movie' | 'tv'; w
           {card.year > 0 ? String(card.year) : ' '}
         </Text>
       ) : (
-        <StatusLabel status={card.status} />
+        <StatusLabel status={status} />
       )}
     </Pressable>
   )

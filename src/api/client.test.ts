@@ -23,6 +23,15 @@ describe('createClient', () => {
     expect(fetcher).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body: '{}', headers: expect.objectContaining({ 'Content-Type': 'application/json' }) }))
   })
 
+  it('hands the headers of a successful answer to whoever asks for them', async () => {
+    const fetcher = jest.fn(async () => new Response('[]', { status: 200, headers: { 'X-Indexer-Failures': '%5B%5D' } })) as unknown as typeof fetch
+    const onHeaders = jest.fn()
+    await createClient(connection, fetcher).post('/movies/m1/search', undefined, { onHeaders })
+    expect(onHeaders.mock.calls[0][0].get('X-Indexer-Failures')).toBe('%5B%5D')
+    await createClient(connection, answering(500, '{}')).get('/movies', { onHeaders }).catch(() => undefined)
+    expect(onHeaders).toHaveBeenCalledTimes(1)
+  })
+
   it.each([
     [401, 'unauthorized'],
     [403, 'forbidden'],

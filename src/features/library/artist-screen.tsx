@@ -1,11 +1,12 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams } from 'expo-router'
-import { StyleSheet, View, useWindowDimensions } from 'react-native'
+import { Alert, StyleSheet, View, useWindowDimensions } from 'react-native'
 
 import { artist as loadArtist, monitorArtist, refreshArtist, type Artist, type MonitorOption } from '@/api/music'
 import { AlbumTile } from '@/features/library/album-tile'
-import { albumCount, albumGroups, artistStatus, isActive, monitorOption, monitorOptions, monitoringSentence, plural } from '@/features/library/music'
+import { albumCount, albumGroups, artistStatus, monitorOption, monitorOptions, monitorWarning, monitoringSentence, plural, refreshWarning } from '@/features/library/music'
 import { useMusicWrite } from '@/features/library/music-write'
+import { libraryPoll } from '@/features/library/queries'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
@@ -13,6 +14,7 @@ import { Avatar } from '@/ui/avatar'
 import { Button } from '@/ui/button'
 import { confirm } from '@/ui/confirm'
 import { EmptyState } from '@/ui/empty-state'
+import { describeError } from '@/ui/errors'
 import { posterGrid } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
 import { Screen } from '@/ui/screen'
@@ -22,25 +24,37 @@ import { SkeletonPosters } from '@/ui/skeleton'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 
-// Monitoring that sends automation after albums already in the library asks first, since it starts downloads.
-const downloadsOnMonitor: Partial<Record<MonitorOption, (name: string) => string>> = {
-  all: (name) => `Every album by ${name} will be monitored, and the ones without files will be searched for and downloaded.`,
-  missing: (name) => `Albums by ${name} without files will be monitored, searched for, and downloaded.`,
-}
-
 function Monitoring({ artist }: { artist: Artist }) {
   const client = useApi()
   const { settle, fail } = useMusicWrite()
-  const monitor = useMutation({ mutationFn: async (option: MonitorOption) => (await monitorArtist(client, artist.id, option), await settle()) })
+  // The server saves the mode before refreshing from MusicBrainz, so a failed refresh can still leave the new mode in place.
+  const monitor = useMutation({
+    mutationFn: async (option: MonitorOption) => {
+      try {
+        await monitorArtist(client, artist.id, option)
+      } catch (error) {
+        const saved = await loadArtist(client, artist.id).then((fresh) => monitorOption(fresh) === option, () => false)
+        if (!saved) throw error
+        Alert.alert('The discography was not refreshed', `Monitoring changed, but refreshing ${artist.name} from MusicBrainz failed. ${describeError(error).note}`)
+      }
+    },
+    onSettled: settle,
+  })
   const refresh = useMutation({ mutationFn: async () => (await refreshArtist(client, artist.id), await settle()), onError: fail })
   const current = monitorOption(artist)
   const ownMonitored = (artist.albums ?? []).filter((album) => album.monitored).length
 
   const change = (option: MonitorOption) => {
     if (option === current || monitor.isPending) return
-    const consequence = downloadsOnMonitor[option]
-    if (!consequence) return monitor.mutate(option, { onError: fail })
-    confirm({ title: `Monitor ${artist.name}?`, message: consequence(artist.name), confirmLabel: 'Monitor', destructive: false, action: () => monitor.mutateAsync(option) })
+    const warning = monitorWarning(option, artist.name)
+    if (!warning) return monitor.mutate(option, { onError: fail })
+    confirm({ title: `Monitor ${artist.name}?`, message: warning, confirmLabel: 'Monitor', destructive: false, action: () => monitor.mutateAsync(option) })
+  }
+
+  const refreshMetadata = () => {
+    const warning = refreshWarning(artist)
+    if (!warning) return refresh.mutate()
+    confirm({ title: `Refresh ${artist.name}?`, message: warning, confirmLabel: 'Refresh', destructive: false, action: async () => refresh.mutate() })
   }
 
   return (
@@ -52,7 +66,7 @@ function Monitoring({ artist }: { artist: Artist }) {
           New releases aren’t added. {plural(ownMonitored, 'album')} {ownMonitored === 1 ? 'is' : 'are'} still monitored on {ownMonitored === 1 ? 'its' : 'their'} own.
         </Text>
       )}
-      {artist.musicBrainzId !== '' && <Button label="Refresh metadata" variant="outline" busy={refresh.isPending} onPress={() => refresh.mutate()} />}
+      {artist.musicBrainzId !== '' && <Button label="Refresh metadata" variant="outline" busy={refresh.isPending} onPress={refreshMetadata} />}
     </View>
   )
 }
@@ -104,12 +118,7 @@ function ArtistView({ artist }: { artist: Artist }) {
 export function ArtistScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const client = useApi()
-  const poll = usePollInterval(10_000)
-  const query = useQuery({
-    queryKey: ['music', 'artist', id],
-    queryFn: ({ signal }) => loadArtist(client, id, signal),
-    refetchInterval: ({ state }) => (state.data?.albums?.some(isActive) ? poll : false),
-  })
+  const query = useQuery({ queryKey: ['music', 'artist', id], queryFn: ({ signal }) => loadArtist(client, id, signal), refetchInterval: usePollInterval(libraryPoll) })
   return (
     <Screen onRefresh={query.refetch}>
       <Stack.Screen options={{ title: query.data?.name ?? '', headerLargeTitle: false }} />

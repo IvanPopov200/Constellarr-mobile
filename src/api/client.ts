@@ -15,7 +15,8 @@ export class ApiError extends Error {
 }
 
 type Query = Record<string, string | number | boolean | undefined>
-type RequestOptions = { query?: Query; body?: unknown; signal?: AbortSignal }
+// onHeaders hears the response headers of a successful answer, such as a search's X-Indexer-Failures.
+type RequestOptions = { query?: Query; body?: unknown; signal?: AbortSignal; onHeaders?: (headers: Headers) => void }
 
 export type ApiClient = {
   get: <T>(path: string, options?: Omit<RequestOptions, 'body'>) => Promise<T>
@@ -45,7 +46,7 @@ export function apiURL(serverURL: string, path: string, query?: Query) {
 export function createClient(connection: Connection, fetcher: typeof fetch = fetch): ApiClient {
   const headers = { Authorization: `Bearer ${connection.token}` }
 
-  async function request<T>(method: string, path: string, { query, body, signal }: RequestOptions = {}): Promise<T> {
+  async function request<T>(method: string, path: string, { query, body, signal, onHeaders }: RequestOptions = {}): Promise<T> {
     let response: Response
     try {
       response = await fetcher(apiURL(connection.serverURL, path, query), {
@@ -70,6 +71,7 @@ export function createClient(connection: Connection, fetcher: typeof fetch = fet
       const message = (payload as { error?: unknown } | undefined)?.error
       throw new ApiError(kindFor(response.status), typeof message === 'string' ? message : `The server answered ${response.status}.`, response.status, payload)
     }
+    onHeaders?.(response.headers)
     return payload as T
   }
 
