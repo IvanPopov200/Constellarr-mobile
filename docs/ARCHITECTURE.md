@@ -15,6 +15,7 @@ than building a local version.
 | Grouped rows with hairlines | `List`, `ListRow` (`ui/list`): one-line truncation, `wrap` for failures, `href` or `onPress` plus `chevron` |
 | A heading over a list or rail | `SectionHeader` (`ui/section-header`) |
 | Artwork | `Poster` (`ui/poster`) with its rendered `width`; `posterGrid(width)` for grid columns |
+| People and artists without artwork | `Avatar` (`ui/avatar`): initials in a circle |
 | Movie, series, episode, album state | `StatusLabel` with `statuses.*` (`ui/status`); never write the words by hand |
 | Transfer progress | `ProgressBar` (`ui/progress`), percent 0–100, `active` for orange |
 | Loading placeholders | `SkeletonRows`, `SkeletonPosters` (`ui/skeleton`) |
