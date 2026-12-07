@@ -6,11 +6,15 @@ import type { EngineProps, PlayerTrack } from '@/player/engine'
 // The default cache is tuned for local files and stutters over a network.
 const options = ['--network-caching=1500']
 
-const track = ({ id, name, language }: { id: number; name: string; language: string }): PlayerTrack => ({
+const track = ({ id, name, language, selected }: { id: number; name: string; language: string; selected: boolean }): PlayerTrack => ({
   id,
   label: name.trim() || `Track ${id}`,
   language,
+  selected,
 })
+
+// libVLC names the address it failed to open, and stream addresses carry the access token.
+export const redact = (message: string) => message.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi, 'the stream')
 
 export function VlcEngine({ ref, style, source, startPosition, paused, rate, fit, audioTrack, subtitleTrack, externalSubtitles, metadata, ...on }: EngineProps) {
   const player = useRef<LibVlcPlayerViewRef>(null)
@@ -52,6 +56,7 @@ export function VlcEngine({ ref, style, source, startPosition, paused, rate, fit
       }}
       onESAdded={tracks}
       onESDeleted={tracks}
+      onESSelected={tracks}
       onTimeChanged={({ value }) => {
         time.current = value
         on.onProgress?.(value / 1000)
@@ -67,12 +72,12 @@ export function VlcEngine({ ref, style, source, startPosition, paused, rate, fit
       }}
       onPaused={() => on.onPlayingChange?.(false)}
       onStopped={() => on.onEnded?.()}
-      onEncounteredError={({ message }) => on.onError?.(message)}
+      onEncounteredError={({ message }) => on.onError?.(redact(message))}
       onDialogDisplay={({ type, text }) => {
         // The user chose this server, so its certificate question is accepted; there are no credentials to offer a login.
         if (type === 'question') void player.current?.postAction(1)
         else if (type === 'login') void player.current?.dismiss()
-        else if (type === 'error') on.onError?.(text)
+        else if (type === 'error') on.onError?.(redact(text))
       }}
     />
   )
