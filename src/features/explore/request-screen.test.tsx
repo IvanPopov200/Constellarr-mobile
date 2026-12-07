@@ -107,3 +107,35 @@ it('checks the account again when a comment is refused, and keeps the reason on 
   expect(await screen.findByText('Ask an administrator to add the permission to your role.')).toBeTruthy()
   done()
 })
+
+it('holds Approve while the reload after a failed approval also fails, until the request loads again', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined)
+  let reachable = true
+  serve(() => undefined, {
+    '/requests/r1/approve': () => {
+      reachable = false
+      return new Response('{"error":"Radarr could not be reached."}', { status: 502 })
+    },
+  })
+  const fetchRequest = mockFetch.getMockImplementation()!
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (!reachable && url.endsWith('/requests/r1') && init?.method !== 'POST') throw new TypeError('Network request failed')
+    return fetchRequest(url, init)
+  })
+  const { settled, done } = await open()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled())
+  void fireEvent.press(screen.getByText('Approve'))
+  await waitFor(() => expect(alert).toHaveBeenCalledTimes(1))
+  await press('Approve')
+  await settled()
+  expect(screen.getByText('Approve and Decline wait until the request loads again.')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Decline' })).toBeDisabled()
+  reachable = true
+  await fireEvent.press(screen.getByText('Reload'))
+  await settled()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled())
+  expect(screen.queryByText('Approve and Decline wait until the request loads again.')).toBeNull()
+  done()
+  alert.mockRestore()
+})

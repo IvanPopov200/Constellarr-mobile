@@ -24,6 +24,7 @@ import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
+import { Callout } from '@/ui/callout'
 import { confirm, notify } from '@/ui/confirm'
 import { describeError } from '@/ui/errors'
 import { formatRelative } from '@/ui/format'
@@ -86,12 +87,15 @@ function TitleApproval({ request, busy, disabled, onApprove }: { request: TitleR
 }
 
 // Approve, with the title page's choices for movies and series, or decline a pending request with a reason the requester will read.
-function Decision({ request }: { request: MediaRequest }) {
+// reload is set while the request's last load failed: what it shows may be out of date, such as after a failed approval that
+// saved its choices, so nothing is decided from it until it loads again.
+function Decision({ request, reload }: { request: MediaRequest; reload?: { retry: () => void; retrying: boolean } }) {
   const client = useApi()
   const queries = useQueryClient()
   const [declining, setDeclining] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  const held = busy || !!reload
   // Writes go through the mutation cache, so a 401 or 403 makes the session check the account again.
   const write = useMutation({ mutationFn: (act: () => Promise<unknown>) => act() }).mutateAsync
   const decide = async (title: string, message: string, label: string, destructive: boolean, act: () => Promise<unknown>) => {
@@ -110,10 +114,15 @@ function Decision({ request }: { request: MediaRequest }) {
     )
   return (
     <View style={styles.block}>
+      {reload ? (
+        <Callout tone="warning" action={<Button label="Reload" variant="outline" busy={reload.retrying} onPress={reload.retry} />}>
+          Approve and Decline wait until the request loads again.
+        </Callout>
+      ) : null}
       {request.mediaType === 'music' ? (
-        <Button label="Approve" busy={busy && !declining} disabled={busy} onPress={() => approve(`${request.title} will be added to the music library, and Constellarr will look for it.`, {})} />
+        <Button label="Approve" busy={busy && !declining} disabled={held} onPress={() => approve(`${request.title} will be added to the music library, and Constellarr will look for it.`, {})} />
       ) : (
-        <TitleApproval request={request as TitleRequest} busy={busy && !declining} disabled={busy} onApprove={approve} />
+        <TitleApproval request={request as TitleRequest} busy={busy && !declining} disabled={held} onApprove={approve} />
       )}
       {decisions(request.status).decline &&
         (declining ? (
@@ -123,7 +132,7 @@ function Decision({ request }: { request: MediaRequest }) {
               label="Decline request"
               variant="outline"
               busy={busy && declining}
-              disabled={!reason.trim() || busy}
+              disabled={!reason.trim() || held}
               onPress={() =>
                 decide(`Decline ${request.title}?`, `${requesterName(request)} will see it was declined: “${reason.trim()}”`, 'Decline', true, async () => {
                   await write(() => declineRequest(client, request.id, reason))
@@ -133,7 +142,7 @@ function Decision({ request }: { request: MediaRequest }) {
             />
           </>
         ) : (
-          <Button label="Decline" variant="outline" disabled={busy} onPress={() => setDeclining(true)} />
+          <Button label="Decline" variant="outline" disabled={held} onPress={() => setDeclining(true)} />
         ))}
     </View>
   )
@@ -212,7 +221,7 @@ export function RequestScreen() {
                 ) : null}
               </List>
               {library ? <Button label="Open in library" variant="outline" onPress={() => router.push(library)} /> : null}
-              {canApprove && decisions(request.status).approve ? <Decision key={request.status} request={request} /> : null}
+              {canApprove && decisions(request.status).approve ? <Decision key={request.status} request={request} reload={detail.isError ? { retry: () => void detail.refetch(), retrying: detail.isFetching } : undefined} /> : null}
               <Comments request={request} comments={comments} />
             </>
           )
