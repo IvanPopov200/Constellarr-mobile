@@ -1,4 +1,4 @@
-import { Link, type Href } from 'expo-router'
+import { useRouter, type Href } from 'expo-router'
 import { Children, type ReactNode } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 
@@ -35,10 +35,12 @@ type RowProps = {
 
 // One row: optional leading media, a title over a secondary line, and trailing detail; href or onPress make it pressable.
 export function ListRow({ title, subtitle, leading, trailing, wrap = false, chevron = false, href, onPress, disabled }: RowProps) {
+  const router = useRouter()
   const lines = wrap ? undefined : 1
-  const row = (
+  // Not Link asChild: it drops the Pressable's style function, which collapses the row.
+  return (
     <Pressable
-      onPress={onPress}
+      onPress={href ? () => router.push(href) : onPress}
       disabled={disabled || (!href && !onPress)}
       accessibilityRole={href || onPress ? 'button' : undefined}
       style={({ pressed }) => [styles.row, pressed && styles.pressed, disabled && styles.disabled]}>
@@ -58,13 +60,6 @@ export function ListRow({ title, subtitle, leading, trailing, wrap = false, chev
       {trailing}
       {chevron && <Icon ios="chevron.right" android="chevron_right" size={14} tone="faintForeground" />}
     </Pressable>
-  )
-  return href ? (
-    <Link href={href} asChild>
-      {row}
-    </Link>
-  ) : (
-    row
   )
 }
 

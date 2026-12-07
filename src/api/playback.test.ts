@@ -7,7 +7,7 @@ const source = { Id: 'src1', MediaStreams: [{ Type: 'Subtitle', Index: 3, IsExte
 
 type Route = (url: string, init: RequestInit) => unknown
 
-// One stub serves Constellarr and Jellyfin; each route answers JSON or a status number.
+// One stub serves Constellarr and Jellyfin; each route answers JSON, a status number, or a whole Response.
 function server(routes: Record<string, Route | unknown>) {
   const calls: { url: string; init: RequestInit }[] = []
   const fetcher = jest.fn(async (url: string, init: RequestInit) => {
@@ -15,6 +15,7 @@ function server(routes: Record<string, Route | unknown>) {
     const key = Object.keys(routes).find((path) => url.split('?')[0].endsWith(path))
     const route = key === undefined ? 404 : routes[key]
     const answer = typeof route === 'function' ? (route as Route)(url, init) : route
+    if (answer instanceof Response) return answer
     return typeof answer === 'number' ? new Response('{"error":"refused"}', { status: answer }) : new Response(JSON.stringify(answer), { status: 200 })
   }) as unknown as typeof fetch
   return { fetcher, calls, client: createClient({ serverURL: 'http://nas:8080', token: 'ctlr' }, fetcher) }
@@ -37,8 +38,8 @@ describe('loadPlayback', () => {
       mediaSourceId: 'src1',
       playSessionId: 'ps1',
       method: 'DirectPlay',
-      source: 'https://jf.example/Videos/it1/stream?static=true&mediaSourceId=src1&PlaySessionId=ps1&api_key=jf_secret',
-      externalSubtitles: [{ uri: 'https://jf.example/Videos/it1/src1/Subtitles/3/Stream.srt?api_key=jf_secret', label: 'English' }],
+      source: 'https://jf.example/Videos/it1/stream?static=true&mediaSourceId=src1&PlaySessionId=ps1&ApiKey=jf_secret',
+      externalSubtitles: [{ uri: 'https://jf.example/Videos/it1/src1/Subtitles/3/Stream.srt?ApiKey=jf_secret', label: 'English' }],
       title: 'Pilot',
       subtitle: 'The Show · S01E02',
       artworkURL: 'https://jf.example/Items/it1/Images/Primary?maxWidth=600',
@@ -47,7 +48,7 @@ describe('loadPlayback', () => {
     })
     const info = calls.find(({ url }) => url.includes('/PlaybackInfo'))!
     expect(info.url).toBe('https://jf.example/Items/it1/PlaybackInfo?userId=u1')
-    expect(info.init.body).toBe('{}')
+    expect(JSON.parse(info.init.body as string)).toMatchObject({ UserId: 'u1', EnableDirectPlay: true, EnableDirectStream: true, EnableTranscoding: false, SubtitleStreamIndex: -1, DeviceProfile: { TranscodingProfiles: [] } })
     expect((info.init.headers as Record<string, string>).Authorization).toContain('Token="jf_secret"')
     expect((info.init.headers as Record<string, string>).Authorization).not.toContain('DeviceId')
   })
@@ -61,9 +62,21 @@ describe('loadPlayback', () => {
     expect(body).toMatchObject({ UserId: 'u1', MaxStreamingBitrate: 8_000_000, EnableDirectPlay: false, EnableDirectStream: false, DeviceProfile: { MaxStreamingBitrate: 8_000_000 } })
   })
 
-  it('adds the token to a converted stream that came without one', async () => {
-    const { fetcher, client } = server(standard({ MediaSources: [{ Id: 'src1', TranscodingUrl: '/videos/it1/master.m3u8?a=1' }], PlaySessionId: 'ps2' }))
-    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, 8_000_000, fetcher)).resolves.toMatchObject({ source: 'https://jf.example/videos/it1/master.m3u8?a=1&api_key=jf_secret' })
+  it.each([
+    ['/videos/it1/master.m3u8?a=1', 'https://jf.example/videos/it1/master.m3u8?a=1&ApiKey=jf_secret'],
+    ['/videos/it1/master.m3u8', 'https://jf.example/videos/it1/master.m3u8?ApiKey=jf_secret'],
+    ['/videos/it1/master.m3u8?api_key=jf_secret&a=1', 'https://jf.example/videos/it1/master.m3u8?ApiKey=jf_secret&a=1'],
+  ])('gives the converted stream %s the token as ApiKey, which Jellyfin 12 requires', async (TranscodingUrl, expected) => {
+    const { fetcher, client } = server(standard({ MediaSources: [{ Id: 'src1', TranscodingUrl }], PlaySessionId: 'ps2' }))
+    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, 8_000_000, fetcher)).resolves.toMatchObject({ source: expected })
+  })
+
+  it('plays the original file even when Jellyfin offers a converted stream for it', async () => {
+    const { fetcher, client } = server(standard({ MediaSources: [{ ...source, TranscodingUrl: '/videos/it1/master.m3u8?ApiKey=jf_secret' }], PlaySessionId: 'ps1' }))
+    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher)).resolves.toMatchObject({
+      method: 'DirectPlay',
+      source: 'https://jf.example/Videos/it1/stream?static=true&mediaSourceId=src1&PlaySessionId=ps1&ApiKey=jf_secret',
+    })
   })
 
   it('says Jellyfin lacks the title when Constellarr cannot find it there', async () => {
@@ -71,9 +84,16 @@ describe('loadPlayback', () => {
     await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher)).rejects.toMatchObject({ kind: 'notFound', message: 'Jellyfin does not have this title yet.' })
   })
 
-  it('passes on the reason Constellarr gives for having no Jellyfin sign-in', async () => {
-    const { fetcher, client } = server({ '/api/v1/playback/session': 409 })
-    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher)).rejects.toMatchObject({ message: 'refused', status: 409 })
+  it.each([
+    ['/api/v1/playback/session', 409, 'Your account is not linked to a Jellyfin user, or Jellyfin is not connected. Ask an administrator to check the Jellyfin connection in Constellarr.'],
+    ['/api/v1/playback/session', 404, 'This Constellarr server cannot hand playback to a phone yet. Update Constellarr.'],
+    ['/api/v1/movies/m1/playback', 403, 'Your account is not allowed to play from the library.'],
+    ['/api/v1/movies/m1/playback', 500, 'Constellarr answered 500 while getting the stream ready.'],
+  ])('shows its own sentence, never Constellarr\'s, when %s answers %i', async (path, status, message) => {
+    const leaky = new Response(JSON.stringify({ error: 'could not open https://jf.example/Videos/1/stream?ApiKey=jf_secret' }), { status })
+    const { fetcher, client } = server({ ...standard(), [path]: () => leaky })
+    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ message, status })
   })
 
   it.each([

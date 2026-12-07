@@ -6,3 +6,5 @@ import type { EngineProps } from '@/player/engine'
 export function VlcEngine({ style }: EngineProps) {
   return <View style={style} />
 }
+
+VlcEngine.supportsPictureInPicture = () => false

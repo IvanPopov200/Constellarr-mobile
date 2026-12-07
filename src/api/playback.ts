@@ -51,6 +51,17 @@ const deviceProfile = (maxBitrate: number) => ({
   SubtitleProfiles: [],
 })
 
+// The original file as it is: libVLC opens any container and codec, so the profile allows them all and conversion is off.
+// No subtitle is chosen, so Jellyfin never decides one has to be burnt in.
+const original = (userId: string) => ({
+  UserId: userId,
+  EnableDirectPlay: true,
+  EnableDirectStream: true,
+  EnableTranscoding: false,
+  SubtitleStreamIndex: -1,
+  DeviceProfile: { Name: 'Constellarr', MaxStaticBitrate: 1_000_000_000, MaxStreamingBitrate: 1_000_000_000, DirectPlayProfiles: [{ Type: 'Video' }], TranscodingProfiles: [], ContainerProfiles: [], CodecProfiles: [], SubtitleProfiles: [] },
+})
+
 function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof fetch) {
   const base = serverURL.replace(/\/+$/, '')
   // No DeviceId, so Jellyfin keeps the device the server registered this token under.
@@ -80,30 +91,45 @@ function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof f
 
 const itemPath = (target: PlaybackTarget) => (target.kind === 'movie' ? `/movies/${encodeURIComponent(target.id)}/playback` : `/tv/${encodeURIComponent(target.seriesId)}/episodes/${encodeURIComponent(target.episodeId)}/playback`)
 
+// Constellarr's own sentences are written for its web pages and may quote an address, so the player says only what it knows.
+const setupFailed = (step: 'session' | 'item') => (error: unknown): never => {
+  if (!(error instanceof ApiError) || error.kind === 'network') throw error
+  const { kind, status } = error
+  if (step === 'session' && status === 409) throw new ApiError('invalid', 'Your account is not linked to a Jellyfin user, or Jellyfin is not connected. Ask an administrator to check the Jellyfin connection in Constellarr.', 409)
+  if (kind === 'notFound') throw new ApiError('notFound', step === 'item' ? 'Jellyfin does not have this title yet.' : 'This Constellarr server cannot hand playback to a phone yet. Update Constellarr.', 404)
+  if (kind === 'unauthorized') throw new ApiError(kind, 'Constellarr no longer accepts this phone. Connect again with a new device token.', status)
+  if (kind === 'forbidden') throw new ApiError(kind, 'Your account is not allowed to play from the library.', status)
+  throw new ApiError(kind, `Constellarr answered ${status} while getting the stream ready.`, status)
+}
+
+// Jellyfin 12 accepts the token in a media address only as ApiKey; the legacy api_key is refused.
+const withKey = (address: string, token: string) =>
+  /[?&]api_?key=/i.test(address) ? address.replace(/([?&])api_?key=/i, '$1ApiKey=') : `${address}${address.includes('?') ? '&' : '?'}${new URLSearchParams({ ApiKey: token })}`
+
 const episodeCode = (season?: number, episode?: number) => (season === undefined || episode === undefined ? '' : `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`)
 
 // maxBitrate is in bits per second; leaving it out plays the original file.
 export async function loadPlayback(client: ApiClient, target: PlaybackTarget, maxBitrate?: number, fetcher: typeof fetch = fetch): Promise<Playback> {
-  const session = await client.get<JellyfinSession>('/playback/session')
-  const { itemId } = await client.get<{ itemId: string }>(itemPath(target)).catch((error: unknown) => {
-    throw error instanceof ApiError && error.kind === 'notFound' ? new ApiError('notFound', 'Jellyfin does not have this title yet.', 404) : error
-  })
+  const session = await client.get<JellyfinSession>('/playback/session').catch(setupFailed('session'))
+  const { itemId } = await client.get<{ itemId: string }>(itemPath(target)).catch(setupFailed('item'))
   const { base, url, request } = jellyfin(session, fetcher)
   const id = encodeURIComponent(itemId)
   const userId = { userId: session.userId }
-  const transcode = maxBitrate === undefined ? {} : { UserId: session.userId, MaxStreamingBitrate: maxBitrate, EnableDirectPlay: false, EnableDirectStream: false, EnableTranscoding: true, DeviceProfile: deviceProfile(maxBitrate) }
+  const converted = maxBitrate !== undefined
+  const body = !converted ? original(session.userId) : { UserId: session.userId, MaxStreamingBitrate: maxBitrate, EnableDirectPlay: false, EnableDirectStream: false, EnableTranscoding: true, DeviceProfile: deviceProfile(maxBitrate) }
   const [item, info] = await Promise.all([
     request<JellyfinItem>('GET', `/Items/${id}`, userId),
-    request<{ MediaSources?: JellyfinSource[]; PlaySessionId?: string; ErrorCode?: string }>('POST', `/Items/${id}/PlaybackInfo`, userId, transcode),
+    request<{ MediaSources?: JellyfinSource[]; PlaySessionId?: string; ErrorCode?: string }>('POST', `/Items/${id}/PlaybackInfo`, userId, body),
   ])
 
   const source = info.MediaSources?.[0]
   if (info.ErrorCode || !source || !info.PlaySessionId) throw new ApiError('server', 'Jellyfin has no playable file for this title.')
-  if (maxBitrate !== undefined && !source.TranscodingUrl) throw new ApiError('server', 'Jellyfin did not offer a converted stream for this title.')
-  const token = { api_key: session.accessToken }
+  if (converted && !source.TranscodingUrl) throw new ApiError('server', 'Jellyfin did not offer a converted stream for this title.')
+  const token = { ApiKey: session.accessToken }
   const sourceId = encodeURIComponent(source.Id)
-  const stream = source.TranscodingUrl
-    ? `${base}${source.TranscodingUrl}${/[?&](api_key|apikey)=/i.test(source.TranscodingUrl) ? '' : `&${new URLSearchParams(token)}`}`
+  // A converted stream is used only when the person chose one; Original never falls back to it silently.
+  const stream = converted
+    ? withKey(`${base}${source.TranscodingUrl}`, session.accessToken)
     : url(`/Videos/${id}/stream`, { static: 'true', mediaSourceId: source.Id, PlaySessionId: info.PlaySessionId, ...token })
   const episode = episodeCode(item.ParentIndexNumber, item.IndexNumber)
 
@@ -112,7 +138,7 @@ export async function loadPlayback(client: ApiClient, target: PlaybackTarget, ma
     itemId,
     mediaSourceId: source.Id,
     playSessionId: info.PlaySessionId,
-    method: source.TranscodingUrl ? 'Transcode' : 'DirectPlay',
+    method: converted ? 'Transcode' : 'DirectPlay',
     source: stream,
     // Files beside the video, such as the ones Constellarr's subtitle search writes, are not inside the stream.
     externalSubtitles: (source.MediaStreams ?? [])

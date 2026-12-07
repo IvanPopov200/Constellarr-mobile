@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { reportPlayback, type Playback } from '@/api/playback'
 import { Notice } from '@/features/player/notice'
-import { createReporter } from '@/features/player/reporter'
+import { createReporter, enqueueReport } from '@/features/player/reporter'
 import { SeekBar } from '@/features/player/seek-bar'
 import { Engine, type EngineHandle, type PlayerTracks } from '@/player'
 import { colors, radius, space } from '@/theme/tokens'
@@ -32,7 +32,7 @@ type Panel = 'audio' | 'subtitles' | 'quality'
 export function PlaybackView({ playback, start, quality, onQuality, onRetry, onClose }: Props) {
   const engine = useRef<EngineHandle>(null)
   const insets = useSafeAreaInsets()
-  const [reporter] = useState(() => createReporter((event, state) => void reportPlayback(playback, event, state).catch(() => {}), start))
+  const [reporter] = useState(() => createReporter((event, state) => void enqueueReport(() => reportPlayback(playback, event, state)), start))
   const [paused, setPaused] = useState(false)
   const [position, setPosition] = useState(start)
   const [duration, setDuration] = useState(playback.duration)
@@ -46,6 +46,7 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
   const [scrubbing, setScrubbing] = useState(false)
   const [controls, setControls] = useState(true)
   const [touched, setTouched] = useState(0)
+  const [pictureInPicture, setPictureInPicture] = useState(Engine.supportsPictureInPicture)
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => state === 'background' && reporter.flush())
@@ -81,7 +82,6 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
 
   const ended = () => {
     // A stream that drops mid-film also ends; only the real end closes the player.
-    if (failed) return
     if (!started || (duration > 0 && position < duration - 30)) return setFailed(true)
     reporter.tick(Math.max(position, duration))
     onClose()
@@ -115,9 +115,9 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
         onDuration={(seconds) => setDuration((known) => (known > 0 ? known : seconds))}
         onTracks={setTracks}
         onProgress={(seconds) => {
+          if (!reporter.tick(seconds)) return
           setPosition(seconds)
           setWaiting(false)
-          reporter.tick(seconds)
         }}
         onPlayingChange={(playing) => {
           // Lock-screen and Picture in Picture controls pause the engine directly, so the screen follows it.
@@ -155,7 +155,9 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
             {tracks.audio.length > 1 ? <Control label="Audio" onPress={() => act(() => setPanel('audio'))} /> : null}
             {tracks.subtitles.length > 0 ? <Control label="Subtitles" onPress={() => act(() => setPanel('subtitles'))} /> : null}
             <Control label={quality === undefined ? 'Original' : 'Converted'} onPress={() => act(() => setPanel('quality'))} />
-            <Control label="Picture in Picture" glyph="PiP" onPress={() => engine.current?.enterPictureInPicture()} />
+            {pictureInPicture ? (
+              <Control label="Picture in Picture" glyph="PiP" onPress={() => void engine.current?.enterPictureInPicture().catch(() => setPictureInPicture(false))} />
+            ) : null}
           </View>
 
           <View style={styles.middle} pointerEvents="box-none">
