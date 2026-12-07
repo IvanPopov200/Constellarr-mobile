@@ -36,7 +36,7 @@ export type EngineProps = {
   onProgress?: (seconds: number) => void
   onPlayingChange?: (playing: boolean) => void
   onBuffering?: (buffering: boolean) => void
-  // The real end of the media only; after onError it never fires.
+  // A stop without an error: the end of the media, or a stream that dropped, which libVLC does not tell apart. After onError it never fires.
   onEnded?: () => void
   // The message names no address, so it is safe to show and log.
   onError?: (message: string) => void

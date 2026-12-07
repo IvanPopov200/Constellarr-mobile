@@ -53,7 +53,8 @@ The adapter owes these translations, each of which has been got wrong before:
   libVLC also lists a `Disable` entry as track `-1`; the adapter drops it, because
   the screen offers its own Off.
 - libVLC stops the player after an error, so a stop is the end of the film only
-  when no error came first.
+  when no error came first. A dropped stream stops it too, so the screen takes a
+  stop for the end only near the runtime and never while a seek is unconfirmed.
 - `Playing` also means buffering has ended.
 - A certificate question for the user's own server is accepted; a login dialog is
   dismissed, because there are no credentials to give it.

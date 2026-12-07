@@ -103,10 +103,11 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
     },
     // Where the engine last confirmed it was, which a quality switch or retry resumes from.
     position: () => clock.position,
-    // The engine stopped by itself. Only a confirmed clock near the runtime makes that the end, which the clock may not quite show;
-    // a stream that drops mid-film, or ends before a seek is confirmed, returns false and must not mark the title watched.
+    // The engine stopped without an error, which is how libVLC both ends a film and drops a stream. Only a confirmed clock near
+    // the runtime makes that the end, which the clock may not quite show; a stop mid-film, or while a seek since loading is still
+    // unconfirmed, whatever the runtime, returns false and must not mark the title watched.
     ended(duration: number) {
-      if (duration > 0 && clock.position < duration - endSlack) return false
+      if ((requested !== undefined && requested !== clock) || (duration > 0 && clock.position < duration - endSlack)) return false
       clock = { position: Math.max(clock.position, duration), at: Date.now() }
       requested = undefined
       return true
