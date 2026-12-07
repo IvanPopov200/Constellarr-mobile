@@ -89,9 +89,7 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
   }
 
   const ended = () => {
-    // A stream that drops mid-film also ends; only the real end closes the player.
-    if (!started || (duration > 0 && position < duration - 30)) return fail()
-    reporter.ended(Math.max(position, duration))
+    if (!started || !reporter.ended(duration)) return fail()
     onClose()
   }
 
@@ -102,7 +100,7 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
       { key: 'off', label: 'Off', selected: subtitlesOff, choose: () => setSubtitleTrack('off') },
       ...tracks.subtitles.map((track) => ({ key: track.id, label: track.label, selected: track.selected, choose: () => setSubtitleTrack(track.id) })),
     ],
-    quality: qualities.map(({ label, value }) => ({ key: label, label, selected: value === quality, choose: () => value !== quality && onQuality(value, position) })),
+    quality: qualities.map(({ label, value }) => ({ key: label, label, selected: value === quality, choose: () => value !== quality && onQuality(value, reporter.position()) })),
   }
   const titles = { audio: 'Audio', subtitles: 'Subtitles', quality: 'Quality' }
   const edges = { paddingLeft: insets.left + space.lg, paddingRight: insets.right + space.lg }
@@ -219,8 +217,8 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
               : 'Check that this phone can reach your Jellyfin server, then try again.'
           }
           actions={[
-            ...(quality === undefined ? [{ label: 'Play a converted stream', onPress: () => onQuality(converted, position) }] : []),
-            { label: 'Try again', onPress: () => onRetry(position) },
+            ...(quality === undefined ? [{ label: 'Play a converted stream', onPress: () => onQuality(converted, reporter.position()) }] : []),
+            { label: 'Try again', onPress: () => onRetry(reporter.position()) },
             { label: 'Close', onPress: onClose },
           ]}
         />

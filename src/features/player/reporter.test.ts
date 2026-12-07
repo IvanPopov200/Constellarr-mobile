@@ -157,12 +157,31 @@ describe('createReporter', () => {
     expect(reporter.tick(36.25)).toBe(true)
   })
 
-  it('stops at the end of the film when it ends, whatever the clock last said', () => {
+  it('stops at the end of the film when it ends near the confirmed clock, whatever the clock last said', () => {
     const { send, reporter } = setup(5370)
     reporter.start()
-    reporter.ended(5400)
+    expect(reporter.ended(5400)).toBe(true)
     reporter.stop()
     expect(events(send).at(-1)).toEqual(['stopped', 5400, false])
+  })
+
+  it('does not take an end right after an unconfirmed seek for the end of the film, and resumes from the confirmed clock', () => {
+    const { send, reporter } = setup(100)
+    reporter.start()
+    jest.advanceTimersByTime(1000)
+    reporter.tick(101)
+    reporter.seeked(7199)
+    expect(reporter.ended(7200)).toBe(false)
+    expect(reporter.position()).toBe(101)
+    reporter.failed()
+    reporter.stop()
+    expect(send).toHaveBeenLastCalledWith('stopped', { position: 101, paused: false, failed: true })
+  })
+
+  it('takes an end for the end of the film when the runtime is unknown', () => {
+    const { reporter } = setup(100)
+    reporter.start()
+    expect(reporter.ended(0)).toBe(true)
   })
 
   it('after an error sends nothing more but a stop that says playback failed', () => {

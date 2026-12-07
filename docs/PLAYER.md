@@ -67,7 +67,7 @@ confirms where it landed. Reports go one
 at a time, so a late progress never lands after a stop, and each has a ten-second
 deadline, so one hung request cannot hold back the stop or the next start. Only the
 engine's confirmed clock is reported, so a seek that never lands cannot move the
-resume point or mark the title watched. A seek is kept apart from that clock: for five seconds after it, only
+resume point or mark the title watched, and a quality switch or retry resumes from it. A seek is kept apart from that clock: for five seconds after it, only
 samples near the seek or where it landed are believed; later, a sample that
 breaks from the clock is believed once the next one follows on from it, which
 admits a lock-screen seek but never a lone stale sample. After a playback error
