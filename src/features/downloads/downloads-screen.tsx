@@ -5,6 +5,7 @@ import type { DownloadStorage } from '@/api/downloads'
 import { useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
 import { Callout } from '@/ui/callout'
+import { confirm } from '@/ui/confirm'
 import { EmptyState } from '@/ui/empty-state'
 import { describeError } from '@/ui/errors'
 import { formatBytes, formatSpeed } from '@/ui/format'
@@ -16,7 +17,8 @@ import { SectionHeader } from '@/ui/section-header'
 import { Segmented } from '@/ui/segmented'
 import { SkeletonRows } from '@/ui/skeleton'
 import { Text } from '@/ui/text'
-import { useQueue, useQueuePause, useStorage } from '@/features/downloads/queries'
+import { queuePauseConfirmation } from '@/features/downloads/actions'
+import { refetchEnabled, useQueue, useQueuePause, useStorage } from '@/features/downloads/queries'
 import { TransferRow } from '@/features/downloads/transfer-row'
 import { buildQueue, shownHistory, type Transfer } from '@/features/downloads/transfers'
 
@@ -55,7 +57,7 @@ function Queue() {
   const [view, setView] = useState<'queue' | 'finished'>('queue')
   const effective = policy.data?.effective
   const queue = buildQueue(usenet.data, torrents.data, effective?.paused)
-  const refresh = () => Promise.all([usenet.refetch(), torrents.refetch(), policy.refetch(), storage.refetch()])
+  const refresh = () => refetchEnabled(usenet, torrents, policy, storage)
 
   return (
     <Screen onRefresh={refresh}>
@@ -125,7 +127,9 @@ function Queue() {
 // The queue-wide pause; it holds Usenet and torrents alike and the server keeps it until someone resumes.
 function QueueSwitch({ paused, speed }: { paused: boolean; speed: number }) {
   const toggle = useQueuePause()
-  const press = () => toggle.mutate(!paused, { onError: (error) => Alert.alert(paused ? 'Resume failed' : 'Pause failed', describeError(error).note) })
+  const ask = queuePauseConfirmation(!paused)
+  const press = () =>
+    ask ? confirm({ ...ask, action: () => toggle.mutateAsync(false) }) : toggle.mutate(true, { onError: (error) => Alert.alert('Pause failed', describeError(error).note) })
   return (
     <List>
       <ListRow
