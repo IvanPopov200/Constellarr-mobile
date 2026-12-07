@@ -1,4 +1,4 @@
-import type { ApiClient } from '@/api/client'
+import { ApiError, type ApiClient } from '@/api/client'
 
 export type AuthUser = {
   id: string
@@ -29,4 +29,30 @@ export type Permission =
   | 'backups.manage'
   | 'monitoring.read'
 
+// What a signed-out phone learns about a server before choosing how to sign in.
+export type AuthStatus = { setupRequired: boolean; jellyfin: boolean }
+
+export type SignInMethod = 'local' | 'jellyfin'
+
+// A device token issued to this phone; the user it carries has no permissions filled in, so read /auth/me afterwards.
+export type DeviceAccess = { user: AuthUser; token: string; id: string }
+
 export const me = (client: ApiClient, signal?: AbortSignal) => client.get<AuthUser>('/auth/me', { signal })
+
+// Public, so it doubles as the check that an address is a reachable Constellarr server.
+export async function status(client: ApiClient, signal?: AbortSignal): Promise<AuthStatus> {
+  const answer = await client.get<Partial<AuthStatus> | undefined>('/auth/status', { signal }).catch((error: unknown) => {
+    throw error instanceof ApiError && (error.kind === 'notFound' || error.kind === 'unauthorized') ? notConstellarr() : error
+  })
+  if (typeof answer?.setupRequired !== 'boolean') throw notConstellarr()
+  return { setupRequired: answer.setupRequired, jellyfin: answer.jellyfin === true }
+}
+
+const notConstellarr = () => new ApiError('notFound', 'This address answers, but not as a Constellarr server.', 404)
+
+export const signIn = (client: ApiClient, input: { name: string; password: string; method: SignInMethod; device: string }) =>
+  client.post<DeviceAccess>('/auth/devices', input)
+
+export const pair = (client: ApiClient, input: { code: string; device: string }) => client.post<DeviceAccess>('/auth/devices/pair', input)
+
+export const revokeDevice = (client: ApiClient, signal?: AbortSignal) => client.delete<void>('/auth/devices/current', { signal })

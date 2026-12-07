@@ -15,6 +15,7 @@ than building a local version.
 | Grouped rows with hairlines | `List`, `ListRow` (`ui/list`): one-line truncation, `wrap` for failures, `href` or `onPress` plus `chevron` |
 | A heading over a list or rail | `SectionHeader` (`ui/section-header`) |
 | Artwork | `Poster` (`ui/poster`) with its rendered `width`; `posterGrid(width)` for grid columns |
+| People and artists without artwork | `Avatar` (`ui/avatar`): initials in a circle |
 | Movie, series, episode, album state | `StatusLabel` with `statuses.*` (`ui/status`); never write the words by hand |
 | Transfer progress | `ProgressBar` (`ui/progress`), percent 0–100, `active` for orange |
 | Loading placeholders | `SkeletonRows`, `SkeletonPosters` (`ui/skeleton`) |
@@ -74,6 +75,7 @@ shared screens only through `routes` in `src/ui/routes.ts`.
 | `/music/artists/[id]` | `routes.artist(id)` | Library |
 | `/music/albums/[id]` | `routes.album(id)` | Library |
 | `/downloads` | Downloads tab | Downloads |
+| `/downloads/[protocol]/[id]` | one Usenet job or torrent, `usenet` or `torrent` | Downloads |
 | `/calendar` | Calendar tab | Calendar |
 | `/more` | More tab, links to Explore and Requests | shared |
 | `/explore` | `routes.explore` | Requests and Explore |
@@ -81,6 +83,7 @@ shared screens only through `routes` in `src/ui/routes.ts`.
 | `/requests` | `routes.requests` | Requests and Explore |
 | `/requests/[id]` | `routes.request(id)` | Requests and Explore |
 | `/player` | full-screen player, outside the tabs | Player |
+| `/connect` | sign-in while signed out; `constellarr://connect?server=…&code=…` from the web app's Connect a phone opens it filled in | Onboarding |
 
 Explore and Requests sit under More, as in the web app's phone navigation.
 Requesting happens on Explore and title pages; Requests is the administrator's

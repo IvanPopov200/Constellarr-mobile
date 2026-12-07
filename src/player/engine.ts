@@ -10,7 +10,8 @@ export type PlayerTracks = { audio: PlayerTrack[]; subtitles: PlayerTrack[] }
 
 export type EngineHandle = {
   seek: (seconds: number) => void
-  enterPictureInPicture: () => void
+  // Rejects when the system refuses, even on a device that supports it.
+  enterPictureInPicture: () => Promise<void>
 }
 
 export type EngineProps = {
@@ -35,9 +36,11 @@ export type EngineProps = {
   onProgress?: (seconds: number) => void
   onPlayingChange?: (playing: boolean) => void
   onBuffering?: (buffering: boolean) => void
+  // The real end of the media only; after onError it never fires.
   onEnded?: () => void
   // The message names no address, so it is safe to show and log.
   onError?: (message: string) => void
 }
 
-export type PlaybackEngine = ComponentType<EngineProps>
+// The screen hides Picture in Picture where the device has none.
+export type PlaybackEngine = ComponentType<EngineProps> & { supportsPictureInPicture: () => boolean }
