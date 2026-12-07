@@ -43,6 +43,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => controller.abort()
   }, [client])
 
+  // Any query answered 401 means the token was revoked or the password changed, so the gate shows Connect again.
+  useEffect(
+    () =>
+      queries.getQueryCache().subscribe((event) => {
+        if (event.type === 'updated' && event.action.type === 'error' && event.action.error instanceof ApiError && event.action.error.kind === 'unauthorized') {
+          saveConnection(null).then(() => setConnection(null))
+        }
+      }),
+    [queries],
+  )
+
   const session = useMemo<Session>(
     () => ({
       ready,
