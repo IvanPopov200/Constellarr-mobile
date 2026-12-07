@@ -10,6 +10,9 @@ import { Engine, type EngineHandle, type PlayerTracks } from '@/player'
 import { colors, radius, space } from '@/theme/tokens'
 import { Text } from '@/ui/text'
 
+// Offered when the original cannot play, in bits per second.
+export const converted = 8_000_000
+
 // Bits per second; undefined is the original file, which is always the default.
 export const qualities = [
   { label: 'Original file', value: undefined },
@@ -216,7 +219,7 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
               : 'Check that this phone can reach your Jellyfin server, then try again.'
           }
           actions={[
-            ...(quality === undefined ? [{ label: 'Play a converted stream', onPress: () => onQuality(8_000_000, position) }] : []),
+            ...(quality === undefined ? [{ label: 'Play a converted stream', onPress: () => onQuality(converted, position) }] : []),
             { label: 'Try again', onPress: () => onRetry(position) },
             { label: 'Close', onPress: onClose },
           ]}

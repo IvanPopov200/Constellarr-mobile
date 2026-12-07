@@ -8,7 +8,7 @@ import { ApiError } from '@/api/client'
 import { loadPlayback, needs } from '@/api/playback'
 import { JellyfinPassword } from '@/features/player/jellyfin-password'
 import { Notice } from '@/features/player/notice'
-import { PlaybackView } from '@/features/player/playback-view'
+import { converted, PlaybackView } from '@/features/player/playback-view'
 import { formatTime, resumePoint } from '@/features/player/time'
 import { targetFromParams } from '@/player/route'
 import { useApi } from '@/session/session'
@@ -44,7 +44,10 @@ export function PlayerScreen() {
       <Notice
         title="This title cannot play right now"
         note={playback.error instanceof ApiError ? playback.error.message : 'Something went wrong while getting the stream ready.'}
-        actions={[{ label: 'Try again', onPress: () => void playback.refetch() }, closeAction]}
+        actions={[
+          needs(playback.error, 'conversionRequired') ? { label: 'Play a converted stream', onPress: () => setQuality(converted) } : { label: 'Try again', onPress: () => void playback.refetch() },
+          closeAction,
+        ]}
       />
     )
   else if (!data) content = null

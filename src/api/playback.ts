@@ -35,7 +35,7 @@ export type PlaybackEvent = 'start' | 'progress' | 'stopped'
 const ticksPerSecond = 10_000_000
 
 type JellyfinStream = { Type?: string; Index: number; IsExternal?: boolean; Codec?: string; DisplayTitle?: string }
-type JellyfinSource = { Id: string; TranscodingUrl?: string; MediaStreams?: JellyfinStream[] }
+type JellyfinSource = { Id: string; VideoType?: string; TranscodingUrl?: string; MediaStreams?: JellyfinStream[] }
 type JellyfinItem = { Name?: string; SeriesName?: string; ParentIndexNumber?: number; IndexNumber?: number; RunTimeTicks?: number; UserData?: { PlaybackPositionTicks?: number } }
 
 // The one re-encode the app asks for: HLS with H.264 and stereo AAC, which every phone plays.
@@ -53,9 +53,10 @@ const deviceProfile = (maxBitrate: number) => ({
 })
 
 // The original file as it is: libVLC opens any container and codec, so the profile allows them all and conversion is off.
-// No subtitle is chosen, so Jellyfin never decides one has to be burnt in.
-const original = (userId: string) => ({
+// No subtitle is chosen, so Jellyfin never decides one has to be burnt in; it reads the choice only beside a matching MediaSourceId.
+const original = (userId: string, mediaSourceId: string) => ({
   UserId: userId,
+  MediaSourceId: mediaSourceId,
   EnableDirectPlay: true,
   EnableDirectStream: true,
   EnableTranscoding: false,
@@ -94,7 +95,7 @@ function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof f
 const itemPath = (target: PlaybackTarget) => (target.kind === 'movie' ? `/movies/${encodeURIComponent(target.id)}/playback` : `/tv/${encodeURIComponent(target.seriesId)}/episodes/${encodeURIComponent(target.episodeId)}/playback`)
 
 // The structured reasons a title cannot play yet, which the player answers with a step of its own instead of a retry.
-export const needs = (error: unknown, flag: 'passwordRequired'): error is ApiError =>
+export const needs = (error: unknown, flag: 'passwordRequired' | 'conversionRequired'): error is ApiError =>
   error instanceof ApiError && (error.body as Record<string, unknown> | undefined)?.[flag] === true
 
 // Constellarr's own sentences are written for its web pages and may quote an address, so the player says only what it knows.
@@ -134,7 +135,8 @@ export async function loadPlayback(client: ApiClient, target: PlaybackTarget, ma
   const id = encodeURIComponent(itemId)
   const userId = { userId: session.userId }
   const converted = maxBitrate !== undefined
-  const body = !converted ? original(session.userId) : { UserId: session.userId, MaxStreamingBitrate: maxBitrate, EnableDirectPlay: false, EnableDirectStream: false, EnableTranscoding: true, DeviceProfile: deviceProfile(maxBitrate) }
+  // Jellyfin names an item's own version after the item.
+  const body = !converted ? original(session.userId, itemId) : { UserId: session.userId, MaxStreamingBitrate: maxBitrate, EnableDirectPlay: false, EnableDirectStream: false, EnableTranscoding: true, DeviceProfile: deviceProfile(maxBitrate) }
   const [item, info] = await Promise.all([
     request<JellyfinItem>('GET', `/Items/${id}`, userId),
     request<{ MediaSources?: JellyfinSource[]; PlaySessionId?: string; ErrorCode?: string }>('POST', `/Items/${id}/PlaybackInfo`, userId, body),
@@ -143,6 +145,9 @@ export async function loadPlayback(client: ApiClient, target: PlaybackTarget, ma
   const source = info.MediaSources?.[0]
   if (info.ErrorCode || !source || !info.PlaySessionId) throw new ApiError('server', 'Jellyfin has no playable file for this title.')
   if (converted && !source.TranscodingUrl) throw new ApiError('server', 'Jellyfin did not offer a converted stream for this title.')
+  // Jellyfin cannot hand over a disc folder as one file and runs FFmpeg instead, so Original would quietly be a conversion.
+  if (!converted && (source.VideoType === 'Dvd' || source.VideoType === 'BluRay'))
+    throw new ApiError('invalid', 'This title is a DVD or Blu-ray folder, which Jellyfin cannot send as one file. It can convert it to a stream every phone plays.', 0, { conversionRequired: true })
   const token = { ApiKey: session.accessToken }
   const sourceId = encodeURIComponent(source.Id)
   // A converted stream is used only when the person chose one; Original never falls back to it silently.

@@ -48,7 +48,7 @@ describe('loadPlayback', () => {
     })
     const info = calls.find(({ url }) => url.includes('/PlaybackInfo'))!
     expect(info.url).toBe('https://jf.example/Items/it1/PlaybackInfo?userId=u1')
-    expect(JSON.parse(info.init.body as string)).toMatchObject({ UserId: 'u1', EnableDirectPlay: true, EnableDirectStream: true, EnableTranscoding: false, SubtitleStreamIndex: -1, DeviceProfile: { TranscodingProfiles: [] } })
+    expect(JSON.parse(info.init.body as string)).toMatchObject({ UserId: 'u1', EnableDirectPlay: true, EnableDirectStream: true, EnableTranscoding: false, MediaSourceId: 'it1', SubtitleStreamIndex: -1, DeviceProfile: { TranscodingProfiles: [] } })
     expect((info.init.headers as Record<string, string>).Authorization).toContain('Token="jf_secret"')
     expect((info.init.headers as Record<string, string>).Authorization).not.toContain('DeviceId')
   })
@@ -77,6 +77,14 @@ describe('loadPlayback', () => {
       method: 'DirectPlay',
       source: 'https://jf.example/Videos/it1/stream?static=true&mediaSourceId=src1&PlaySessionId=ps1&ApiKey=jf_secret',
     })
+  })
+
+  it.each(['Dvd', 'BluRay'])('keeps a %s source out of Original, which Jellyfin would convert, and offers conversion', async (VideoType) => {
+    const { fetcher, client } = server(standard({ MediaSources: [{ ...source, VideoType }], PlaySessionId: 'ps1' }))
+    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher).catch((error: unknown) => error)
+    expect(needs(failure, 'conversionRequired')).toBe(true)
+    const converted = { MediaSources: [{ Id: 'src1', VideoType, TranscodingUrl: '/videos/it1/master.m3u8' }], PlaySessionId: 'ps2' }
+    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, 8_000_000, server(standard(converted)).fetcher)).resolves.toMatchObject({ method: 'Transcode' })
   })
 
   it('asks for the Jellyfin password, in its own words, when Constellarr says Quick Connect is off', async () => {

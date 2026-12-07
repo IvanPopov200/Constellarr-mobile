@@ -63,8 +63,14 @@ The screen, not the engine, owns the controls and their auto-hide, orientation
 (through its route's screen options, so the navigator restores the previous one),
 resume and start over, the quality choice, and reporting progress to Jellyfin on
 a timer and immediately on pause, seek, backgrounding, and close. Reports go one
-at a time, so a late progress never lands after a stop, and clock ticks from
-before a seek are ignored until the engine lands near it.
+at a time, so a late progress never lands after a stop, and each has a ten-second
+deadline, so one hung request cannot hold back the stop or the next start. A seek
+is kept apart from the engine's confirmed clock: for five seconds after it, only
+samples near the seek or where it landed are believed; later, a sample that
+breaks from the clock is believed once the next one follows on from it, which
+admits a lock-screen seek but never a lone stale sample. After a playback error
+nothing more is reported but a stop marked `Failed`, so Jellyfin neither moves the
+resume point nor marks the title watched.
 
 ## Opening the player
 
@@ -81,9 +87,15 @@ as agreed in Constellarr-backlog#15. The phone then talks to Jellyfin directly:
 the item for the resume position, `PlaybackInfo` for the play session,
 `/Videos/{id}/stream?static=true` for the original file, external subtitle files
 as extra tracks, and `/Sessions/Playing*` for progress. Media addresses carry the
-token as `ApiKey`, because Jellyfin 12 refuses the legacy `api_key`. The Original
-request allows every container and codec and forbids conversion, so Jellyfin
-never swaps in a converted stream unasked. A converted stream is the same request
+token as `ApiKey`, because Jellyfin 12 refuses the legacy `api_key`. When Jellyfin's Quick Connect is off,
+the session answers 409 with `passwordRequired`; the player then asks for the
+person's Jellyfin password and sends it once with `POST /api/v1/playback/session`,
+keeping it nowhere. The Original
+request allows every container and codec, forbids conversion, and names the
+item's own version as `MediaSourceId`, without which Jellyfin ignores the request
+for no subtitle, so Jellyfin never swaps in a converted stream unasked. DVD and
+Blu-ray folders are kept out of Original, because Jellyfin runs FFmpeg for them
+even for a static stream; the player offers conversion instead. A converted stream is the same request
 with a bitrate cap and a transcoding profile, offered when the original fails and
 from the quality menu. Constellarr's error sentences are not shown in the player,
 since they could quote an address; the player maps each failure to its own. `src/api/playback.ts` holds all of it.
