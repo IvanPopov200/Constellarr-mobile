@@ -1,10 +1,12 @@
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { renderHook, waitFor } from '@testing-library/react-native'
+import { act, renderHook, waitFor } from '@testing-library/react-native'
 import type { ReactNode } from 'react'
 
 import { createClient } from '@/api/client'
+import type { ServerEvent } from '@/api/events'
+import type { Movie } from '@/api/movies'
 
-import { libraryPoll, useMovies, usePlaybackSupported, useSeriesList } from './queries'
+import { libraryPoll, useLiveProgress, useMovies, usePlaybackSupported, useSeriesList } from './queries'
 
 let mockLive = false
 const mockFetch = jest.fn(async () => new Response('[]', { status: 200 }))
@@ -12,7 +14,8 @@ const mockClient = createClient({ serverURL: 'http://nas:8080', token: 't' }, mo
 
 // The status words reach this module through the model; their pulse needs the native animation runtime.
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
-jest.mock('@/session/live', () => ({ usePollInterval: (ms: number) => (mockLive ? false : ms), useServerEvents: () => undefined }))
+let mockListener: ((event: ServerEvent) => void) | undefined
+jest.mock('@/session/live', () => ({ useLive: () => mockLive, usePollInterval: (ms: number) => (mockLive ? false : ms), useServerEvents: (listener: (event: ServerEvent) => void) => (mockListener = listener) }))
 jest.mock('@/session/session', () => ({ useApi: () => mockClient, useSession: () => ({ can: () => true }) }))
 
 // The interval TanStack polls this query with, as the mounted hook configured it.
@@ -72,5 +75,28 @@ describe('usePlaybackSupported', () => {
     const hook = await mounted(queries)
     await waitFor(() => expect(hook.result.current).toBe(true))
     queries.clear()
+  })
+})
+
+describe('useLiveProgress', () => {
+  const movies = [{ id: 'm1', jobId: 'j1', status: 'downloading', progress: 10 }] as Movie[]
+  const progress = (percent: number) => act(() => mockListener?.({ topic: 'progress', transfer: { topic: 'downloads', id: 'j1', state: 'downloading', percent, bytesPerSecond: 1, remainingSeconds: 1 } } as ServerEvent))
+
+  it('lets a newer catalog answer supersede a live percentage, and drops it when the stream goes down', async () => {
+    mockLive = true
+    const hook = await renderHook(({ updatedAt }: { updatedAt: number }) => useLiveProgress(movies, updatedAt), { initialProps: { updatedAt: 1 } })
+    await progress(10)
+    expect(hook.result.current).toEqual({ j1: 10 })
+    await hook.rerender({ updatedAt: 2 })
+    expect(hook.result.current).toEqual({})
+    await progress(85)
+    expect(hook.result.current).toEqual({ j1: 85 })
+    mockLive = false
+    await hook.rerender({ updatedAt: 2 })
+    expect(hook.result.current).toEqual({})
+    mockLive = true
+    await hook.rerender({ updatedAt: 2 })
+    expect(hook.result.current).toEqual({})
+    await hook.unmount()
   })
 })
