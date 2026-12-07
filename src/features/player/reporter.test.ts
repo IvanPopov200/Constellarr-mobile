@@ -179,6 +179,45 @@ describe('createReporter', () => {
     expect(reporter.tick(36.25)).toBe(true)
   })
 
+  it.each([
+    ['back near the credits', 5360],
+    ['forward', 5380],
+  ])('keeps a seek %s pending while the clock it left plays on, so it cannot mark the title watched, until a seek lands', (_, target) => {
+    const { send, reporter } = setup(5370)
+    reporter.start()
+    reporter.tick(5370)
+    reporter.seeked(target)
+    for (let step = 1; step <= 120; step++) {
+      jest.advanceTimersByTime(250)
+      expect(reporter.tick(5370 + step / 4)).toBe(false)
+    }
+    expect(reporter.ended(5400)).toBe(false)
+    reporter.seeked(target)
+    expect(reporter.tick(target + 0.25)).toBe(true)
+    reporter.stop()
+    expect(send).toHaveBeenLastCalledWith('stopped', { position: target + 0.25, paused: false, failed: false })
+  })
+
+  it('lands a seek too small to tell apart from the clock it left', () => {
+    const { reporter } = setup(100)
+    reporter.start()
+    reporter.tick(100)
+    reporter.seeked(103)
+    jest.advanceTimersByTime(1000)
+    expect(reporter.tick(101)).toBe(true)
+    expect(reporter.ended(101.5)).toBe(true)
+  })
+
+  it('lands a seek made while paused, however long the pause', () => {
+    const { reporter } = setup(100)
+    reporter.start()
+    reporter.tick(100)
+    reporter.paused(true)
+    jest.advanceTimersByTime(600_000)
+    reporter.seeked(400)
+    expect(reporter.tick(400)).toBe(true)
+  })
+
   it('stops at the end of the film when it ends near the confirmed clock, whatever the clock last said', () => {
     const { send, reporter } = setup(5370)
     reporter.start()

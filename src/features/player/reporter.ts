@@ -47,6 +47,8 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
   // A sample that broke from the clock; a second one that follows on from it shows the jump was real, such as a lock-screen seek.
   let jump: Sample | undefined
   let seekAt = clock.at
+  // The clock as it stood when the latest seek was asked for: a sample that merely continues it says libVLC ignored the seek.
+  let left: Sample | undefined
 
   // An unconfirmed seek is never reported: a seek that never lands must not move the resume point or mark the title watched.
   const state = (): PlaybackState => ({ position: clock.position, paused })
@@ -82,8 +84,10 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
       const now = Date.now()
       const follows = (from: Sample) => seconds >= from.position - seekSlack && seconds <= from.position + (now - from.at) / 1000 + seekSlack
       const settled = now - seekAt >= seekPatience
-      if (!follows(requested ?? clock) && !(settled && jump && follows(jump))) {
-        if (settled) jump = { position: seconds, at: now }
+      // A seek too small to tell apart from the clock it left may land on either.
+      const ignored = requested !== undefined && left !== undefined && Math.abs(requested.position - left.position) > 2 * seekSlack && follows(left)
+      if (ignored || (!follows(requested ?? clock) && !(settled && jump && follows(jump)))) {
+        if (settled && !ignored) jump = { position: seconds, at: now }
         return false
       }
       // The load position starts as both clock and request, so only a seek made since is reported as landing.
@@ -102,6 +106,7 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
     seeked(seconds: number) {
       seekAt = Date.now()
       requested = { position: seconds, at: seekAt }
+      left = { position: clock.position, at: seekAt }
       jump = undefined
     },
     // Where the engine last confirmed it was, which a quality switch or retry resumes from.

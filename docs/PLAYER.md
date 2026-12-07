@@ -98,7 +98,10 @@ as extra tracks, and `/Sessions/Playing*` for progress. Media addresses carry th
 token as `ApiKey`, because Jellyfin 12 refuses the legacy `api_key`. Requests the app
 sends to Jellyfin never follow a redirect: Android drops `Authorization` when one leaves
 the origin but keeps `X-Emby-Authorization`, so a proxy's sign-in page would receive the
-token. A redirect is a failure that names no address. libVLC fetches the stream and
+token. A redirect is a failure that names no address. Constellarr may be on https while
+the Jellyfin address it hands over is plain http across the internet, so each load asks
+before the token first goes to Jellyfin, with the same "Not encrypted" warning as a
+password (`maySendSecret`); declining stops playback and says why. libVLC fetches the stream and
 subtitle addresses itself and follows redirects, with no option to stop it; it sends no
 token header, but the token in the query reaches a redirect's target whenever the
 `Location` repeats the address, as a sign-in page's return link does. The app cannot
