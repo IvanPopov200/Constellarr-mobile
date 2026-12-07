@@ -16,6 +16,7 @@ import {
   movieMonitorWarning,
   movieState,
   movieStatus,
+  refreshWarning,
   releaseDay,
   releaseFacts,
   removalMessage,
@@ -234,6 +235,16 @@ describe('confirmations', () => {
     // Episodes of an unmonitored series are never searched for.
     expect(episodesMonitorWarning('Show Season 2', false, true)).toBeNull()
     expect(episodesMonitorWarning('Show Season 2', true, false)).toBeNull()
+  })
+
+  it('asks before a refresh that can search, including today’s episode of a series monitoring only future ones', () => {
+    const monitoring = (monitorMode: string, extra: object = {}) => ({ monitored: true, autoDownload: true, monitorMode, ...extra })
+    expect(refreshWarning(monitoring('all'))).toMatch(/^Episodes listed since the last refresh that have already aired will be monitored and searched for\. .*queue a download/)
+    expect(refreshWarning(monitoring('future'))).toMatch(/^Episodes listed since the last refresh that air today will be monitored/)
+    expect(refreshWarning(monitoring('none'))).toBeNull()
+    expect(refreshWarning(monitoring('existing'))).toBeNull()
+    expect(refreshWarning(monitoring('all', { monitored: false }))).toBeNull()
+    expect(refreshWarning(monitoring('all', { autoDownload: false }))).toBeNull()
   })
 
   it('warns when indexers failed, so partial results are not taken for all there is', () => {

@@ -162,6 +162,14 @@ export const movieMonitorWarning = (movie: Movie, monitored: boolean) =>
 export const episodesMonitorWarning = (what: string, seriesMonitored: boolean, monitored: boolean) =>
   monitored && seriesMonitored ? `${what}: aired episodes without a file, or below the quality cutoff, will be searched for. ${queued}` : null
 
+// A refresh can list episodes this series' monitoring would then search for. The server counts today (UTC) as both
+// upcoming and aired, so a series monitoring only future episodes can download today's.
+export function refreshWarning(series: Pick<Series, 'monitored' | 'autoDownload' | 'monitorMode'>) {
+  if (!series.monitored || series.autoDownload === false || ['none', 'existing'].includes(series.monitorMode)) return null
+  const listed = series.monitorMode === 'future' ? 'that air today' : 'that have already aired'
+  return `Episodes listed since the last refresh ${listed} will be monitored and searched for. ${queued}`
+}
+
 export function releaseFacts(release: Release) {
   const via = release.protocol === 'torrent' ? `${release.seeders ?? 0} seeders` : 'Usenet'
   return [release.decision.details.quality, formatBytes(release.size), release.pack && 'Season pack', via, release.source, parseInstant(release.published) && formatRelative(release.published)].filter(Boolean).join(' · ')

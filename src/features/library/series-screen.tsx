@@ -11,7 +11,7 @@ import { Screen } from '@/ui/screen'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 
-import { episodesMonitorWarning, removalMessage, seasonLabel, seasonState, seasons, seriesStatus, statusFor, usableFiles } from './library-model'
+import { episodesMonitorWarning, refreshWarning, removalMessage, seasonLabel, seasonState, seasons, seriesStatus, statusFor, usableFiles } from './library-model'
 import { useSeries, useSeriesHistory } from './queries'
 import { ReleaseSearch } from './release-search'
 import { ActionRow, Failure, HistorySection, Section, SwitchRow, TitleHero } from './title-parts'
@@ -58,18 +58,11 @@ function SeriesDetail({ series }: { series: Series }) {
     confirm({ title: `Monitor ${title}?`, message: warning, confirmLabel: 'Monitor', destructive: false, action: async () => monitor.mutate(monitored) })
   }
 
-  // A refresh can list episodes that aired since the last one, which this series' monitoring would then search for.
-  const refreshSearches = series.monitored && series.autoDownload !== false && !['none', 'existing', 'future'].includes(series.monitorMode)
-  const startRefresh = () =>
-    refreshSearches
-      ? confirm({
-          title: `Refresh ${title}?`,
-          message: `Episodes listed since the last refresh that have already aired will be monitored and searched for. Constellarr may then queue a download automatically, without asking again.`,
-          confirmLabel: 'Refresh',
-          destructive: false,
-          action: async () => refresh.mutate(),
-        })
-      : refresh.mutate()
+  const startRefresh = () => {
+    const warning = refreshWarning(series)
+    if (!warning) return refresh.mutate()
+    confirm({ title: `Refresh ${title}?`, message: warning, confirmLabel: 'Refresh', destructive: false, action: async () => refresh.mutate() })
+  }
 
   const remove = (deleteFiles: boolean) =>
     confirm({
