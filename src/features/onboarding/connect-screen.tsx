@@ -9,13 +9,13 @@ import { createClient } from '@/api/client'
 import { createJob } from '@/features/onboarding/job'
 import { addressProblem, signInProblem, type Way } from '@/features/onboarding/problems'
 import { signInWays } from '@/features/onboarding/ways'
+import { maySendSecret } from '@/session/consent'
 import { useSession } from '@/session/session'
-import { deviceName, normalizeCode, normalizeServerURL, parseLink, parseToken, sendsInTheClear } from '@/session/setup'
+import { deviceName, normalizeCode, normalizeServerURL, parseLink, parseToken } from '@/session/setup'
 import type { Saved } from '@/session/storage'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
-import { confirm } from '@/ui/confirm'
 import { List, ListRow } from '@/ui/list'
 import { Segmented } from '@/ui/segmented'
 import { Text } from '@/ui/text'
@@ -111,7 +111,7 @@ function Connect({ link, linkError }: { link: Link | null; linkError?: string })
         const pasted = method === 'token' ? parseToken(token, serverURL) : null
         if (pasted && 'error' in pasted) return setError(pasted.error)
         setError(undefined)
-        if (sendsInTheClear(serverURL) && !(await unencrypted(serverURL, method))) return
+        if (!(await maySendSecret(serverURL, method === 'code' ? 'pairing code' : method === 'token' ? 'token' : 'password'))) return
         const next: Saved = pasted ? { ...pasted.value, minted: false } : { serverURL, token: (await mint(serverURL, signal)).token, minted: true }
         await connect(next, signal)
       },
@@ -211,15 +211,6 @@ function Connect({ link, linkError }: { link: Link | null; linkError?: string })
     </SafeAreaView>
   )
 }
-
-// Asks before a password, code, or token crosses the internet unencrypted; resolves true when the person accepts.
-const unencrypted = (serverURL: string, way: Way) =>
-  confirm({
-    title: 'Not encrypted',
-    message: `${serverURL} uses http:// and is not on your home network or tailnet, so your ${way === 'code' ? 'pairing code' : way === 'token' ? 'token' : 'password'} and everything after it would cross the internet unencrypted, where others could read or change it. Use an https:// address if the server has one.`,
-    confirmLabel: 'Send anyway',
-    action: async () => undefined,
-  })
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
