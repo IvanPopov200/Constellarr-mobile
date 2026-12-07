@@ -90,7 +90,9 @@ every 20 s), is dropped and retried, so polling takes over.
 - Requests that carry the token or a secret never follow a redirect, which would
   resend them wherever it points without that warning: the client and the event
   stream fetch with `redirect: 'manual'`, and a 3xx answer is an `ApiError` of
-  kind `redirected` naming the address to connect with instead.
+  kind `redirected` (`redirection` in `src/api/client.ts`). It names an address to
+  connect with instead only when the same API path moved to another base; a proxy
+  that adds a slash, or a login page, gets no suggestion.
 - Signing out drops the connection, its queries, and the event stream at once,
   then revokes the token in the background. Only tokens this app minted, by
   signing in or pairing, are revoked; a pasted token may be shared with scripts

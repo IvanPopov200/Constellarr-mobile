@@ -1,6 +1,6 @@
 import { fetch as streamingFetch } from 'expo/fetch'
 
-import { ApiError, type ApiClient } from '@/api/client'
+import { ApiError, redirection, type ApiClient } from '@/api/client'
 
 // Topics of GET /api/v1/events (backend/internal/events); the server sends only those the account may read.
 export type ChangeTopic = 'downloads' | 'torrents' | 'movies' | 'tv' | 'music' | 'subtitles' | 'requests' | 'alerts'
@@ -66,6 +66,8 @@ export async function streamEvents(client: ApiClient, onOpen: () => void, onEven
       throw new ApiError('network', 'The server could not be reached.')
     }
     if (signal.aborted) return
+    const redirected = redirection(uri, response)
+    if (redirected) throw redirected
     if (!response.ok || !response.body) throw new ApiError(response.status === 401 ? 'unauthorized' : 'server', `The event stream answered ${response.status}.`, response.status)
     if (!response.headers.get('content-type')?.startsWith('text/event-stream')) throw new ApiError('server', 'The event stream answered with something other than events.')
     reader = response.body.getReader()

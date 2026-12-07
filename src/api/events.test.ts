@@ -88,6 +88,14 @@ describe('streamEvents', () => {
     expect(onOpen).not.toHaveBeenCalled()
   })
 
+  it('never follows a redirect, and says it was one', async () => {
+    const onOpen = jest.fn()
+    const moved = jest.fn(async () => new Response(null, { status: 308, headers: { Location: 'https://nas/api/v1/events' } }))
+    await expect(streamEvents(client, onOpen, jest.fn(), new AbortController().signal, moved as never)).rejects.toMatchObject({ kind: 'redirected', message: expect.stringContaining('forwards to https://nas,') })
+    expect(moved).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ redirect: 'manual' }))
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
   it('reports an unreachable server without leaking the token', async () => {
     const failing = jest.fn(async () => {
       throw new TypeError('failed for ctlr_secret')
