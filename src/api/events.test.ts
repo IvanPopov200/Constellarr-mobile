@@ -133,6 +133,22 @@ describe('streamEvents', () => {
     expect(stream.cancelled).toHaveBeenCalled()
   })
 
+  it('opens only once the first frame arrives, since a proxy may forward headers and hold the body', async () => {
+    const stream = open()
+    const onOpen = jest.fn()
+    const controller = new AbortController()
+    const result = streamEvents(client, onOpen, jest.fn(), controller.signal, stream.fetcher as never)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onOpen).not.toHaveBeenCalled()
+    stream.push(': connected\n\n')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    stream.push(': keep-alive\n\n')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    controller.abort()
+    await result
+  })
+
   it('delivers no event read after the app closed it', async () => {
     const stream = open()
     const controller = new AbortController()

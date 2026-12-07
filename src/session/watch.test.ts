@@ -89,6 +89,17 @@ it('falls back to polling and reconnects when the stream goes quiet', async () =
   stop()
 })
 
+it('keeps polling while a proxy forwards the headers but holds the body', async () => {
+  const { fetcher, send } = server()
+  const { stop, connected } = watch(fetcher)
+  await jest.advanceTimersByTimeAsync(10_000)
+  expect(connected).not.toHaveBeenCalledWith(true)
+  send(hello)
+  await jest.advanceTimersByTimeAsync(0)
+  expect(connected).toHaveBeenLastCalledWith(true)
+  stop()
+})
+
 it('delivers nothing and refreshes nothing once stopped, even a change already received', async () => {
   const { fetcher, send } = server()
   const { stop, onEvent, invalidated } = watch(fetcher)

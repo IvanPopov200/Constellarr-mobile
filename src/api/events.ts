@@ -41,8 +41,8 @@ export function parseEvents(text: string): { events: ServerEvent[]; rest: string
   return { events, rest }
 }
 
-// Holds the stream open until it ends, fails, goes quiet for idleMs, or signal aborts; onOpen fires once the server accepted it.
-// Nothing is delivered once signal aborts.
+// Holds the stream open until it ends, fails, goes quiet for idleMs, or signal aborts; onOpen fires at the first bytes of the
+// body, since a buffering proxy forwards the headers and holds the rest. Nothing is delivered once signal aborts.
 // The server comments every 20 s (backend/internal/api/events.go), so silence means a proxy stopped forwarding.
 export async function streamEvents(client: ApiClient, onOpen: () => void, onEvent: (event: ServerEvent) => void, signal: AbortSignal, fetcher = streamingFetch, idleMs = 50_000) {
   const { uri, headers } = client.authorized('/events')
@@ -66,14 +66,14 @@ export async function streamEvents(client: ApiClient, onOpen: () => void, onEven
     if (signal.aborted) return
     if (!response.ok || !response.body) throw new ApiError(response.status === 401 ? 'unauthorized' : 'server', `The event stream answered ${response.status}.`, response.status)
     if (!response.headers.get('content-type')?.startsWith('text/event-stream')) throw new ApiError('server', 'The event stream answered with something other than events.')
-    onOpen()
     reader = response.body.getReader()
     const decoder = new TextDecoder()
-    let rest = ''
+    let rest: string | undefined
     for (;;) {
       const { done, value } = await quiet(reader.read())
       if (done || signal.aborted) return
-      const parsed = parseEvents(rest + decoder.decode(value, { stream: true }))
+      if (rest === undefined) onOpen()
+      const parsed = parseEvents((rest ?? '') + decoder.decode(value, { stream: true }))
       rest = parsed.rest
       for (const event of parsed.events) if (!signal.aborted) onEvent(event)
     }
