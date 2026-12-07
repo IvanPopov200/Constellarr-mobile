@@ -69,6 +69,9 @@ export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' |
   }
 }
 
+// People by name, the signed-in account as You; the server names deleted and unknown accounts itself.
+export const requesterName = (person: { userId: string; userName: string }, me?: string) => (person.userId === me ? 'You' : person.userName || 'Unknown user')
+
 // The groups of the administrator's Requests list.
 export const requestGroups = ['review', 'approved', 'available', 'declined'] as const
 export type RequestGroup = (typeof requestGroups)[number]
