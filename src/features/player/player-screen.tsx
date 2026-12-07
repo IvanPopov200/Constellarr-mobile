@@ -5,7 +5,8 @@ import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
-import { loadPlayback } from '@/api/playback'
+import { loadPlayback, needs } from '@/api/playback'
+import { JellyfinPassword } from '@/features/player/jellyfin-password'
 import { Notice } from '@/features/player/notice'
 import { PlaybackView } from '@/features/player/playback-view'
 import { formatTime, resumePoint } from '@/features/player/time'
@@ -37,6 +38,7 @@ export function PlayerScreen() {
   let content
   if (!target) content = <Notice title="There is nothing to play" note="The link that opened the player did not name a movie or an episode." actions={[closeAction]} />
   else if (playback.isFetching) content = <Notice busy title="Getting the stream ready" actions={[closeAction]} />
+  else if (needs(playback.error, 'passwordRequired')) content = <JellyfinPassword note={playback.error.message} onConnected={() => void playback.refetch()} onClose={close} />
   else if (playback.isError)
     content = (
       <Notice

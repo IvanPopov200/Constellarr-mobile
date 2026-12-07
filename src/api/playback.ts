@@ -77,7 +77,8 @@ function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof f
     } catch {
       throw new ApiError('network', 'Jellyfin could not be reached. Check that this phone can reach your Jellyfin server.')
     }
-    if (response.status === 401) throw new ApiError('unauthorized', 'Jellyfin did not accept the sign-in Constellarr holds for your account. Ask an administrator to check the Jellyfin link.', 401)
+    // Constellarr checks and replaces the sign-in each time the player asks for it, so trying again is the fix.
+    if (response.status === 401) throw new ApiError('unauthorized', 'Jellyfin no longer accepts the sign-in Constellarr gave this phone. Try again to get a new one.', 401)
     if (!response.ok) throw new ApiError(response.status === 404 ? 'notFound' : 'server', `Jellyfin answered ${response.status}.`, response.status)
     const text = await response.text()
     try {
@@ -92,15 +93,31 @@ function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof f
 
 const itemPath = (target: PlaybackTarget) => (target.kind === 'movie' ? `/movies/${encodeURIComponent(target.id)}/playback` : `/tv/${encodeURIComponent(target.seriesId)}/episodes/${encodeURIComponent(target.episodeId)}/playback`)
 
+// The structured reasons a title cannot play yet, which the player answers with a step of its own instead of a retry.
+export const needs = (error: unknown, flag: 'passwordRequired'): error is ApiError =>
+  error instanceof ApiError && (error.body as Record<string, unknown> | undefined)?.[flag] === true
+
 // Constellarr's own sentences are written for its web pages and may quote an address, so the player says only what it knows.
 const setupFailed = (step: 'session' | 'item') => (error: unknown): never => {
   if (!(error instanceof ApiError) || error.kind === 'network') throw error
   const { kind, status } = error
+  if (step === 'session' && needs(error, 'passwordRequired'))
+    throw new ApiError('invalid', 'Quick Connect is off on your Jellyfin server, so Constellarr needs your Jellyfin password once to start playback for your account. Constellarr does not keep it.', 409, { passwordRequired: true })
   if (step === 'session' && status === 409) throw new ApiError('invalid', 'Your account is not linked to a Jellyfin user, or Jellyfin is not connected. Ask an administrator to check the Jellyfin connection in Constellarr.', 409)
   if (kind === 'notFound') throw new ApiError('notFound', step === 'item' ? 'Jellyfin does not have this title yet.' : 'This Constellarr server cannot hand playback to a phone yet. Update Constellarr.', 404)
   if (kind === 'unauthorized') throw new ApiError(kind, 'Constellarr no longer accepts this phone. Connect again with a new device token.', status)
   if (kind === 'forbidden') throw new ApiError(kind, 'Your account is not allowed to play from the library.', status)
+  if (step === 'session' && status === 502) throw new ApiError(kind, 'Constellarr could not reach Jellyfin. Try again later.', status)
   throw new ApiError(kind, `Constellarr answered ${status} while getting the stream ready.`, status)
+}
+
+// Quick Connect is off: the person's Jellyfin password goes to Constellarr once, which signs in and keeps only the Jellyfin token.
+export async function connectPlayback(client: ApiClient, password: string) {
+  await client.post('/playback/session', { password }).catch((error: unknown) => {
+    if (error instanceof ApiError && error.status === 400) throw new ApiError('invalid', 'Jellyfin did not accept that password.', 400)
+    if (error instanceof ApiError && error.kind === 'rateLimited') throw new ApiError('rateLimited', 'Too many wrong passwords. Wait a few minutes, then try again.', 429)
+    return setupFailed('session')(error)
+  })
 }
 
 // Jellyfin 12 accepts the token in a media address only as ApiKey; the legacy api_key is refused.
