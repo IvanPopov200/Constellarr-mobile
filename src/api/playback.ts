@@ -28,13 +28,14 @@ export type Playback = {
   resume: number
 }
 
-export type PlaybackState = { position: number; paused: boolean }
+// failed is for the stop only: Jellyfin then keeps the resume point and watched state from before the error.
+export type PlaybackState = { position: number; paused: boolean; failed?: boolean }
 export type PlaybackEvent = 'start' | 'progress' | 'stopped'
 
 const ticksPerSecond = 10_000_000
 
 type JellyfinStream = { Type?: string; Index: number; IsExternal?: boolean; Codec?: string; DisplayTitle?: string }
-type JellyfinSource = { Id: string; TranscodingUrl?: string; MediaStreams?: JellyfinStream[] }
+type JellyfinSource = { Id: string; VideoType?: string; TranscodingUrl?: string; MediaStreams?: JellyfinStream[] }
 type JellyfinItem = { Name?: string; SeriesName?: string; ParentIndexNumber?: number; IndexNumber?: number; RunTimeTicks?: number; UserData?: { PlaybackPositionTicks?: number } }
 
 // The one re-encode the app asks for: HLS with H.264 and stereo AAC, which every phone plays.
@@ -52,9 +53,10 @@ const deviceProfile = (maxBitrate: number) => ({
 })
 
 // The original file as it is: libVLC opens any container and codec, so the profile allows them all and conversion is off.
-// No subtitle is chosen, so Jellyfin never decides one has to be burnt in.
-const original = (userId: string) => ({
+// No subtitle is chosen, so Jellyfin never decides one has to be burnt in; it reads the choice only beside a matching MediaSourceId.
+const original = (userId: string, mediaSourceId: string) => ({
   UserId: userId,
+  MediaSourceId: mediaSourceId,
   EnableDirectPlay: true,
   EnableDirectStream: true,
   EnableTranscoding: false,
@@ -69,14 +71,15 @@ function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof f
   const headers = { Authorization: authorization, 'X-Emby-Authorization': authorization, Accept: 'application/json', 'Content-Type': 'application/json' }
   const url = (path: string, query: Record<string, string> = {}) => `${base}${path}${Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''}`
 
-  async function request<T>(method: 'GET' | 'POST', path: string, query?: Record<string, string>, body?: unknown): Promise<T> {
+  async function request<T>(method: 'GET' | 'POST', path: string, query?: Record<string, string>, body?: unknown, signal?: AbortSignal): Promise<T> {
     let response: Response
     try {
-      response = await fetcher(url(path, query), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+      response = await fetcher(url(path, query), { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) })
     } catch {
       throw new ApiError('network', 'Jellyfin could not be reached. Check that this phone can reach your Jellyfin server.')
     }
-    if (response.status === 401) throw new ApiError('unauthorized', 'Jellyfin did not accept the sign-in Constellarr holds for your account. Ask an administrator to check the Jellyfin link.', 401)
+    // Constellarr checks and replaces the sign-in each time the player asks for it, so trying again is the fix.
+    if (response.status === 401) throw new ApiError('unauthorized', 'Jellyfin no longer accepts the sign-in Constellarr gave this phone. Try again to get a new one.', 401)
     if (!response.ok) throw new ApiError(response.status === 404 ? 'notFound' : 'server', `Jellyfin answered ${response.status}.`, response.status)
     const text = await response.text()
     try {
@@ -91,15 +94,31 @@ function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof f
 
 const itemPath = (target: PlaybackTarget) => (target.kind === 'movie' ? `/movies/${encodeURIComponent(target.id)}/playback` : `/tv/${encodeURIComponent(target.seriesId)}/episodes/${encodeURIComponent(target.episodeId)}/playback`)
 
+// The structured reasons a title cannot play yet, which the player answers with a step of its own instead of a retry.
+export const needs = (error: unknown, flag: 'passwordRequired' | 'conversionRequired'): error is ApiError =>
+  error instanceof ApiError && (error.body as Record<string, unknown> | undefined)?.[flag] === true
+
 // Constellarr's own sentences are written for its web pages and may quote an address, so the player says only what it knows.
 const setupFailed = (step: 'session' | 'item') => (error: unknown): never => {
   if (!(error instanceof ApiError) || error.kind === 'network') throw error
   const { kind, status } = error
+  if (step === 'session' && needs(error, 'passwordRequired'))
+    throw new ApiError('invalid', 'Quick Connect is off on your Jellyfin server, so Constellarr needs your Jellyfin password once to start playback for your account. Constellarr does not keep it.', 409, { passwordRequired: true })
   if (step === 'session' && status === 409) throw new ApiError('invalid', 'Your account is not linked to a Jellyfin user, or Jellyfin is not connected. Ask an administrator to check the Jellyfin connection in Constellarr.', 409)
   if (kind === 'notFound') throw new ApiError('notFound', step === 'item' ? 'Jellyfin does not have this title yet.' : 'This Constellarr server cannot hand playback to a phone yet. Update Constellarr.', 404)
   if (kind === 'unauthorized') throw new ApiError(kind, 'Constellarr no longer accepts this phone. Connect again with a new device token.', status)
   if (kind === 'forbidden') throw new ApiError(kind, 'Your account is not allowed to play from the library.', status)
+  if (step === 'session' && status === 502) throw new ApiError(kind, 'Constellarr could not reach Jellyfin. Try again later.', status)
   throw new ApiError(kind, `Constellarr answered ${status} while getting the stream ready.`, status)
+}
+
+// Quick Connect is off: the person's Jellyfin password goes to Constellarr once, which signs in and keeps only the Jellyfin token.
+export async function connectPlayback(client: ApiClient, password: string) {
+  await client.post('/playback/session', { password }).catch((error: unknown) => {
+    if (error instanceof ApiError && error.status === 400) throw new ApiError('invalid', 'Jellyfin did not accept that password.', 400)
+    if (error instanceof ApiError && error.kind === 'rateLimited') throw new ApiError('rateLimited', 'Too many wrong passwords. Wait a few minutes, then try again.', 429)
+    return setupFailed('session')(error)
+  })
 }
 
 // Jellyfin 12 accepts the token in a media address only as ApiKey; the legacy api_key is refused.
@@ -116,7 +135,8 @@ export async function loadPlayback(client: ApiClient, target: PlaybackTarget, ma
   const id = encodeURIComponent(itemId)
   const userId = { userId: session.userId }
   const converted = maxBitrate !== undefined
-  const body = !converted ? original(session.userId) : { UserId: session.userId, MaxStreamingBitrate: maxBitrate, EnableDirectPlay: false, EnableDirectStream: false, EnableTranscoding: true, DeviceProfile: deviceProfile(maxBitrate) }
+  // Jellyfin names an item's own version after the item.
+  const body = !converted ? original(session.userId, itemId) : { UserId: session.userId, MaxStreamingBitrate: maxBitrate, EnableDirectPlay: false, EnableDirectStream: false, EnableTranscoding: true, DeviceProfile: deviceProfile(maxBitrate) }
   const [item, info] = await Promise.all([
     request<JellyfinItem>('GET', `/Items/${id}`, userId),
     request<{ MediaSources?: JellyfinSource[]; PlaySessionId?: string; ErrorCode?: string }>('POST', `/Items/${id}/PlaybackInfo`, userId, body),
@@ -125,6 +145,9 @@ export async function loadPlayback(client: ApiClient, target: PlaybackTarget, ma
   const source = info.MediaSources?.[0]
   if (info.ErrorCode || !source || !info.PlaySessionId) throw new ApiError('server', 'Jellyfin has no playable file for this title.')
   if (converted && !source.TranscodingUrl) throw new ApiError('server', 'Jellyfin did not offer a converted stream for this title.')
+  // Jellyfin cannot hand over a disc folder as one file and runs FFmpeg instead, so Original would quietly be a conversion.
+  if (!converted && (source.VideoType === 'Dvd' || source.VideoType === 'BluRay'))
+    throw new ApiError('invalid', 'This title is a DVD or Blu-ray folder, which Jellyfin cannot send as one file. It can convert it to a stream every phone plays.', 0, { conversionRequired: true })
   const token = { ApiKey: session.accessToken }
   const sourceId = encodeURIComponent(source.Id)
   // A converted stream is used only when the person chose one; Original never falls back to it silently.
@@ -155,8 +178,8 @@ export async function loadPlayback(client: ApiClient, target: PlaybackTarget, ma
 const reportPaths: Record<PlaybackEvent, string> = { start: '/Sessions/Playing', progress: '/Sessions/Playing/Progress', stopped: '/Sessions/Playing/Stopped' }
 
 // Lands on the signed-in person's Jellyfin account: resume position, watched state, and the session other clients see.
-export async function reportPlayback(playback: Playback, event: PlaybackEvent, { position, paused }: PlaybackState, fetcher: typeof fetch = fetch) {
-  await jellyfin(playback.session, fetcher).request('POST', reportPaths[event], undefined, {
+export async function reportPlayback(playback: Playback, event: PlaybackEvent, { position, paused, failed }: PlaybackState, signal?: AbortSignal, fetcher: typeof fetch = fetch) {
+  const body = {
     ItemId: playback.itemId,
     MediaSourceId: playback.mediaSourceId,
     PlaySessionId: playback.playSessionId,
@@ -164,5 +187,6 @@ export async function reportPlayback(playback: Playback, event: PlaybackEvent, {
     IsPaused: paused,
     CanSeek: true,
     PlayMethod: playback.method,
-  })
+  }
+  await jellyfin(playback.session, fetcher).request('POST', reportPaths[event], undefined, event === 'stopped' ? { ...body, Failed: !!failed } : body, signal)
 }

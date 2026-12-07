@@ -1,5 +1,5 @@
 import { ApiError, createClient } from '@/api/client'
-import { loadPlayback, reportPlayback, type Playback } from '@/api/playback'
+import { connectPlayback, loadPlayback, needs, reportPlayback, type Playback } from '@/api/playback'
 
 const session = { serverURL: 'https://jf.example/', userId: 'u1', accessToken: 'jf_secret' }
 const item = { Name: 'Pilot', SeriesName: 'The Show', ParentIndexNumber: 1, IndexNumber: 2, RunTimeTicks: 36_000_000_000, UserData: { PlaybackPositionTicks: 6_000_000_000 } }
@@ -48,7 +48,7 @@ describe('loadPlayback', () => {
     })
     const info = calls.find(({ url }) => url.includes('/PlaybackInfo'))!
     expect(info.url).toBe('https://jf.example/Items/it1/PlaybackInfo?userId=u1')
-    expect(JSON.parse(info.init.body as string)).toMatchObject({ UserId: 'u1', EnableDirectPlay: true, EnableDirectStream: true, EnableTranscoding: false, SubtitleStreamIndex: -1, DeviceProfile: { TranscodingProfiles: [] } })
+    expect(JSON.parse(info.init.body as string)).toMatchObject({ UserId: 'u1', EnableDirectPlay: true, EnableDirectStream: true, EnableTranscoding: false, MediaSourceId: 'it1', SubtitleStreamIndex: -1, DeviceProfile: { TranscodingProfiles: [] } })
     expect((info.init.headers as Record<string, string>).Authorization).toContain('Token="jf_secret"')
     expect((info.init.headers as Record<string, string>).Authorization).not.toContain('DeviceId')
   })
@@ -79,6 +79,23 @@ describe('loadPlayback', () => {
     })
   })
 
+  it.each(['Dvd', 'BluRay'])('keeps a %s source out of Original, which Jellyfin would convert, and offers conversion', async (VideoType) => {
+    const { fetcher, client } = server(standard({ MediaSources: [{ ...source, VideoType }], PlaySessionId: 'ps1' }))
+    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher).catch((error: unknown) => error)
+    expect(needs(failure, 'conversionRequired')).toBe(true)
+    const converted = { MediaSources: [{ Id: 'src1', VideoType, TranscodingUrl: '/videos/it1/master.m3u8' }], PlaySessionId: 'ps2' }
+    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, 8_000_000, server(standard(converted)).fetcher)).resolves.toMatchObject({ method: 'Transcode' })
+  })
+
+  it('asks for the Jellyfin password, in its own words, when Constellarr says Quick Connect is off', async () => {
+    const refused = new Response(JSON.stringify({ error: 'Jellyfin Quick Connect is off at https://jf.example', passwordRequired: true }), { status: 409 })
+    const { fetcher, client } = server({ ...standard(), '/api/v1/playback/session': () => refused })
+    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher).catch((error: unknown) => error)
+    expect(needs(failure, 'passwordRequired')).toBe(true)
+    expect(failure).toMatchObject({ status: 409, message: expect.stringContaining('needs your Jellyfin password once') })
+    expect((failure as Error).message).not.toContain('jf.example')
+  })
+
   it('says Jellyfin lacks the title when Constellarr cannot find it there', async () => {
     const { fetcher, client } = server({ ...standard(), '/api/v1/movies/m1/playback': 404 })
     await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher)).rejects.toMatchObject({ kind: 'notFound', message: 'Jellyfin does not have this title yet.' })
@@ -87,6 +104,7 @@ describe('loadPlayback', () => {
   it.each([
     ['/api/v1/playback/session', 409, 'Your account is not linked to a Jellyfin user, or Jellyfin is not connected. Ask an administrator to check the Jellyfin connection in Constellarr.'],
     ['/api/v1/playback/session', 404, 'This Constellarr server cannot hand playback to a phone yet. Update Constellarr.'],
+    ['/api/v1/playback/session', 502, 'Constellarr could not reach Jellyfin. Try again later.'],
     ['/api/v1/movies/m1/playback', 403, 'Your account is not allowed to play from the library.'],
     ['/api/v1/movies/m1/playback', 500, 'Constellarr answered 500 while getting the stream ready.'],
   ])('shows its own sentence, never Constellarr\'s, when %s answers %i', async (path, status, message) => {
@@ -94,6 +112,7 @@ describe('loadPlayback', () => {
     const { fetcher, client } = server({ ...standard(), [path]: () => leaky })
     const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher).catch((error: unknown) => error)
     expect(failure).toMatchObject({ message, status })
+    expect(needs(failure, 'passwordRequired')).toBe(false)
   })
 
   it.each([
@@ -123,6 +142,27 @@ describe('loadPlayback', () => {
   })
 })
 
+describe('connectPlayback', () => {
+  it('sends the password once to Constellarr and keeps nothing it answers', async () => {
+    const { client, calls } = server({ '/api/v1/playback/session': (_: string, init: RequestInit) => (init.method === 'POST' ? session : 409) })
+    await expect(connectPlayback(client, 'hunter2')).resolves.toBeUndefined()
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ url: 'http://nas:8080/api/v1/playback/session', init: { method: 'POST', body: '{"password":"hunter2"}' } })
+  })
+
+  it.each([
+    [400, 'Jellyfin did not accept that password.'],
+    [429, 'Too many wrong passwords. Wait a few minutes, then try again.'],
+    [409, 'Your account is not linked to a Jellyfin user, or Jellyfin is not connected. Ask an administrator to check the Jellyfin connection in Constellarr.'],
+    [502, 'Constellarr could not reach Jellyfin. Try again later.'],
+  ])('answers %i in its own words and never repeats the password', async (status, message) => {
+    const echo = new Response(JSON.stringify({ error: 'the Jellyfin password hunter2 is incorrect' }), { status })
+    const { client } = server({ '/api/v1/playback/session': () => echo })
+    const failure = await connectPlayback(client, 'hunter2').catch((error: unknown) => error)
+    expect(failure).toMatchObject({ message, status })
+  })
+})
+
 describe('reportPlayback', () => {
   const playback = { session, itemId: 'it1', mediaSourceId: 'src1', playSessionId: 'ps1', method: 'DirectPlay' } as Playback
 
@@ -132,8 +172,25 @@ describe('reportPlayback', () => {
     ['stopped', '/Sessions/Playing/Stopped'],
   ] as const)('reports %s in ticks on the play session', async (event, path) => {
     const { fetcher, calls } = server({ [path]: {} })
-    await reportPlayback(playback, event, { position: 61.5, paused: true }, fetcher)
+    const { signal } = new AbortController()
+    await reportPlayback(playback, event, { position: 61.5, paused: true }, signal, fetcher)
     expect(calls[0].url).toBe(`https://jf.example${path}`)
-    expect(JSON.parse(calls[0].init.body as string)).toEqual({ ItemId: 'it1', MediaSourceId: 'src1', PlaySessionId: 'ps1', PositionTicks: 615_000_000, IsPaused: true, CanSeek: true, PlayMethod: 'DirectPlay' })
+    expect(calls[0].init.signal).toBe(signal)
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({
+      ItemId: 'it1',
+      MediaSourceId: 'src1',
+      PlaySessionId: 'ps1',
+      PositionTicks: 615_000_000,
+      IsPaused: true,
+      CanSeek: true,
+      PlayMethod: 'DirectPlay',
+      ...(event === 'stopped' && { Failed: false }),
+    })
+  })
+
+  it('ends a failed session as failed, so Jellyfin neither moves the resume point nor marks the title watched', async () => {
+    const { fetcher, calls } = server({ '/Sessions/Playing/Stopped': {} })
+    await reportPlayback(playback, 'stopped', { position: 5000, paused: false, failed: true }, undefined, fetcher)
+    expect(JSON.parse(calls[0].init.body as string)).toMatchObject({ PositionTicks: 50_000_000_000, Failed: true })
   })
 })

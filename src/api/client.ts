@@ -2,12 +2,13 @@ export type Connection = { serverURL: string; token: string }
 
 export type ApiErrorKind = 'network' | 'unauthorized' | 'forbidden' | 'notFound' | 'rateLimited' | 'invalid' | 'server'
 
-// Callers branch on kind; message is the server's own sentence and is safe to show.
+// Callers branch on kind; message is the server's own sentence and is safe to show. body is the decoded answer, for its structured flags.
 export class ApiError extends Error {
   constructor(
     readonly kind: ApiErrorKind,
     message: string,
     readonly status = 0,
+    readonly body?: unknown,
   ) {
     super(message)
   }
@@ -67,7 +68,7 @@ export function createClient(connection: Connection, fetcher: typeof fetch = fet
     }
     if (!response.ok) {
       const message = (payload as { error?: unknown } | undefined)?.error
-      throw new ApiError(kindFor(response.status), typeof message === 'string' ? message : `The server answered ${response.status}.`, response.status)
+      throw new ApiError(kindFor(response.status), typeof message === 'string' ? message : `The server answered ${response.status}.`, response.status, payload)
     }
     return payload as T
   }
