@@ -35,8 +35,11 @@ the acceptance list in `docs/PLAYER.md`.
 - Player: `expo-libvlc-player` (libVLC 4 on both platforms) behind the
   `PlaybackEngine` seam in `src/player`. See `docs/PLAYER.md` for why, what the
   seam promises, and what would make us replace the engine.
-- Server state: TanStack Query. The server has no push channel, so live screens
-  poll. Local state stays in React; add a store only when a screen needs one.
+- Server state: TanStack Query, keyed by server area. The server's change event
+  stream (`GET /api/v1/events`) marks affected queries stale; live screens poll
+  only while that stream is down, and nothing polls in the background. Local
+  state stays in React; add a store only when a screen needs one. See
+  `docs/ARCHITECTURE.md`.
 - Credentials: the server address and device token live in the platform
   keystore through `expo-secure-store`, and nowhere else.
 - Styling: `StyleSheet` with the tokens in `src/theme/tokens.ts`, which mirror
@@ -73,8 +76,10 @@ docs/               lasting documentation
   `@/player` and speak seconds.
 - Types in `src/api` mirror the Go structs and the web client in
   `Constellarr/frontend/src/lib/*-api.ts`. Read the handler before adding one.
-- Each tab is a folder under `src/app/(tabs)` with its own stack. A screen
-  reachable from several tabs uses Expo Router shared routes.
+- The tabs share one stack, `src/app/(tabs)/(home,library,downloads,calendar,more)`,
+  so a detail screen opens inside whichever tab pushed it. Link to shared screens
+  with `routes` from `src/ui/routes.ts`. `docs/ARCHITECTURE.md` maps every route,
+  primitive, and query key to its owner.
 - Tests sit beside the code as `*.test.ts(x)`.
 
 ## Server changes

@@ -1,0 +1,106 @@
+# Architecture
+
+How the pieces every feature shares fit together. `AGENTS.md` has the rules;
+this is the map.
+
+## Primitives
+
+Everything in `src/ui` follows `Constellarr/docs/DESIGN.md`. Use these rather
+than building a local version.
+
+| Need | Use |
+| --- | --- |
+| A scrolling page, with pull to refresh | `Screen` (`ui/screen`), `onRefresh={query.refetch}` |
+| Loading, empty, offline, forbidden, failed | `QueryView` (`ui/query-view`); `ErrorState` for a failure outside a query |
+| Grouped rows with hairlines | `List`, `ListRow` (`ui/list`): one-line truncation, `wrap` for failures, `href` or `onPress` plus `chevron` |
+| A heading over a list or rail | `SectionHeader` (`ui/section-header`) |
+| Artwork | `Poster` (`ui/poster`) with its rendered `width`; `posterGrid(width)` for grid columns |
+| Movie, series, episode, album state | `StatusLabel` with `statuses.*` (`ui/status`); never write the words by hand |
+| Transfer progress | `ProgressBar` (`ui/progress`), percent 0–100, `active` for orange |
+| Loading placeholders | `SkeletonRows`, `SkeletonPosters` (`ui/skeleton`) |
+| View modes and quick filters | `Segmented` (`ui/segmented`) |
+| A screen's search | the native header: `headerSearchBarOptions` in `<Stack.Screen options>` |
+| A search field inside content | `SearchInput` (`ui/search-input`) |
+| A note that must not be missed | `Callout` (`ui/callout`) |
+| Delete, start a download, anything consequential | `confirm()` (`ui/confirm`): says what will happen, keeps a failure on screen |
+| Icons | `Icon` (`ui/icon`): name the SF Symbol and the Material Symbol |
+| Sizes, speeds, durations, dates | `ui/format`: `formatBytes`, `formatSpeed`, `formatDuration`, `formatDate`, `formatTime`, `formatRelative` |
+| Buttons, text, fields, empty states | `Button`, `Text`, `TextField`, `EmptyState` |
+
+A screen names itself with `<Stack.Screen options={{ title }} />`. Long lists
+(a whole library) render in a `FlatList`, not inside `Screen`.
+
+## Server state
+
+Queries go through TanStack Query with the client from `useApi()`.
+
+**Query keys** start with the server area they read, typed as `QueryRoot` in
+`src/api/query-keys.ts`: `['movies', 'list']`, `['tv', 'detail', id]`,
+`['downloads', 'queue']`, `['calendar', from, to]`. A key with another first
+element does not type-check. Calendar, Explore, and Home keys start with
+`calendar`, `explore`, and `home` even though they read several areas.
+
+**Live updates.** `LiveProvider` (`src/session/live.tsx`) holds one
+`GET /api/v1/events` stream open while the app is signed in and in front. Each
+change event marks the roots in `staleAfter` stale, so whatever is on screen
+refetches; `resync` and every reconnection refetch everything. To add a root
+that should follow events, add it to `staleAfter`.
+
+- A screen that must stay current sets `refetchInterval: usePollInterval(ms)`:
+  no polling while the stream is open, polling every `ms` while it is not.
+- `useServerEvents(listener)` receives raw events. Downloads uses it to apply
+  `progress` (percent, speed, time left per transfer) to cached rows with
+  `queryClient.setQueryData` instead of refetching every second.
+- Polling and refetching stop in the background; returning to the app
+  refetches stale queries.
+- A 401 on any query signs the phone out. 401, 403, 404, and 400 are not retried.
+
+## Routes
+
+The five tabs share one stack definition,
+`src/app/(tabs)/(home,library,downloads,calendar,more)/`, each anchored at its
+own root. A detail route there opens inside whichever tab pushed it. Link to
+shared screens only through `routes` in `src/ui/routes.ts`.
+
+| URL | Screen | Owner |
+| --- | --- | --- |
+| `/` | Home tab | Home |
+| `/library` | Library tab | Library |
+| `/movies/[id]` | `routes.movie(id)` | Library |
+| `/tv/[id]` | `routes.series(id)` | Library |
+| `/tv/[id]/season/[season]` | `routes.season(seriesId, season)` | Library |
+| `/tv/[id]/episode/[episodeId]` | `routes.episode(seriesId, episodeId)` | Library |
+| `/music/artists/[id]` | `routes.artist(id)` | Library |
+| `/music/albums/[id]` | `routes.album(id)` | Library |
+| `/downloads` | Downloads tab | Downloads |
+| `/calendar` | Calendar tab | Calendar |
+| `/more` | More tab, links to Explore and Requests | shared |
+| `/explore` | `routes.explore` | Requests and Explore |
+| `/explore/[type]/[tmdbId]` | `routes.exploreTitle('movie' \| 'tv', tmdbId)` | Requests and Explore |
+| `/requests` | `routes.requests` | Requests and Explore |
+| `/requests/[id]` | `routes.request(id)` | Requests and Explore |
+| `/player` | full-screen player, outside the tabs | Player |
+
+Explore and Requests sit under More, as in the web app's phone navigation.
+Requesting happens on Explore and title pages; Requests is the administrator's
+view (backlog #25, #26). A cold deep link to a shared URL opens in the first tab
+alphabetically; prefix the group (`/(library)/movies/7`) to choose one.
+
+A feature adds its own routes inside its folder in the shared stack
+(`library/…`, `downloads/…`, `calendar/…`, `explore/…`, `requests/…`) and its
+own screens under `src/features/<area>`. Only the owner of a route edits it;
+`_layout.tsx` and `more/index.tsx` are shared.
+
+## Ownership
+
+| Area | Features | API files |
+| --- | --- | --- |
+| Library | `src/features/library` | `movies.ts`, `tv.ts`, `music.ts`, `subtitles.ts` |
+| Downloads | `src/features/downloads` | `downloads.ts` (Usenet and torrents) |
+| Calendar | `src/features/calendar` | `calendar.ts` |
+| Requests and Explore | `src/features/explore` | `requests.ts`, `discovery.ts` |
+| Home | `src/features/home` | whatever only Home reads, such as `alerts.ts` |
+| Player | `src/player`, `src/features/player` | `playback.ts` |
+
+Shared and changed only with care: `src/ui`, `src/theme`, `src/session`,
+`src/api/client.ts`, `events.ts`, and `query-keys.ts`.
