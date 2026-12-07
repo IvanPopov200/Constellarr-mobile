@@ -81,26 +81,18 @@ export function titleAction(card: Pick<ExploreCard, 'libraryId' | 'requestId'>, 
   return can('requests.write') ? 'request' : null
 }
 
-export type ChoiceField = 'monitor' | 'profileId' | 'rootId'
+// The choices one edit changed. The approval form keeps only these, so whatever the approver leaves alone follows the
+// latest saved approval, even one another approver saved after the form opened.
+export const changedChoices = (before: AddChoice, after: AddChoice): Partial<AddChoice> =>
+  Object.fromEntries(Object.entries(after).filter(([key, value]) => (before as Record<string, unknown>)[key] !== value))
 
-// The choices one edit changed, so a retry can send only what the approver touched.
-export function editedFields(before: AddChoice, after: AddChoice): ChoiceField[] {
-  const monitor = (choice: AddChoice) => (choice.mediaType === 'movie' ? choice.monitored : choice.monitor)
-  return [monitor(before) !== monitor(after) && 'monitor', before.profileId !== after.profileId && 'profileId', before.rootId !== after.rootId && 'rootId'].filter(
-    (field): field is ChoiceField => !!field,
-  )
-}
-
-// Approval reuses the title page's choices. A retry (edited given) sends only the fields the approver changed, so the
-// server keeps what it saved for the rest, even what another approver saved after this form opened.
-export function approvePayload(choice: AddChoice, edited?: readonly ChoiceField[]): ApproveInput {
-  const sends = (field: ChoiceField) => !edited || edited.includes(field)
-  const input: ApproveInput = {
-    profileId: (sends('profileId') && choice.profileId) || undefined,
-    rootId: (sends('rootId') && choice.rootId) || undefined,
-  }
-  if (!sends('monitor')) return input
-  return choice.mediaType === 'movie' ? { ...input, monitored: choice.monitored } : { ...input, monitored: choice.monitor !== 'none', monitorMode: choice.monitor }
+// Approval reuses the title page's choices but sends only those the approver set; the server keeps what it saved for the
+// rest, or applies its defaults (monitored, every episode, its first profile and folder) when nothing was saved.
+export function approvePayload(edits: Partial<AddChoice>): ApproveInput {
+  const input: ApproveInput = { profileId: edits.profileId || undefined, rootId: edits.rootId || undefined }
+  if ('monitored' in edits) return { ...input, monitored: edits.monitored }
+  if ('monitor' in edits && edits.monitor) return { ...input, monitored: edits.monitor !== 'none', monitorMode: edits.monitor }
+  return input
 }
 
 export const defaultChoice = (type: TitleType): AddChoice =>

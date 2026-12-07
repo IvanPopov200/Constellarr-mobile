@@ -3,7 +3,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 
-import { getTitle, type TitleType } from '@/api/discovery'
+import { getTitle, type AddChoice, type TitleType } from '@/api/discovery'
 import { getMovie } from '@/api/movies'
 import { approveRequest, commentOnRequest, declineRequest, getRequest, type ApproveInput, type MediaRequest } from '@/api/requests'
 import { getSeries } from '@/api/tv'
@@ -11,14 +11,13 @@ import { AddChoices, chosenPlaces, useAddOptions } from '@/features/explore/add-
 import {
   approvalChoice,
   approvePayload,
+  changedChoices,
   decisionLabel,
   decisions,
   describeApproval,
-  editedFields,
   requesterName,
   requestLibraryHref,
   requestState,
-  type ChoiceField,
   type LibraryEntry,
 } from '@/features/explore/state'
 import { usePollInterval } from '@/session/live'
@@ -65,16 +64,14 @@ function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: Lib
   return { loading: false, entry }
 }
 
-// Monitoring, quality, and folder for a movie or series, starting from what a retried approval saved.
+// Monitoring, quality, and folder for a movie or series: the approver's edits over the latest saved approval, so the
+// confirmation describes, and the approval sends, only what the approver chose and what the server will keep.
 function TitleApproval({ request, busy, disabled, onApprove }: { request: TitleRequest; busy: boolean; disabled: boolean; onApprove: (message: string, input: ApproveInput) => void }) {
   const options = useAddOptions(request.mediaType)
-  const [choice, setChoice] = useState(() => approvalChoice(request.mediaType, request.delivery.approval))
-  const [edited, setEdited] = useState<ChoiceField[]>([])
+  const [edits, setEdits] = useState<Partial<AddChoice>>({})
+  const choice = { ...approvalChoice(request.mediaType, request.delivery.approval), ...edits } as AddChoice
   const library = useLibraryEntry(request)
-  const change = (next: typeof choice) => {
-    setEdited([...new Set([...edited, ...editedFields(choice, next)])])
-    setChoice(next)
-  }
+  const change = (next: AddChoice) => setEdits({ ...edits, ...changedChoices(choice, next) })
   return (
     <>
       <AddChoices choice={choice} onChange={change} options={options} />
@@ -82,7 +79,7 @@ function TitleApproval({ request, busy, disabled, onApprove }: { request: TitleR
         label="Approve"
         busy={busy || library.loading}
         disabled={disabled || library.loading}
-        onPress={() => onApprove(describeApproval(request.title, choice, library.entry, chosenPlaces(choice, options, !library.entry)), approvePayload(choice, request.delivery.approval && edited))}
+        onPress={() => onApprove(describeApproval(request.title, choice, library.entry, chosenPlaces(choice, options, !library.entry)), approvePayload(edits))}
       />
     </>
   )
@@ -101,11 +98,9 @@ function Decision({ request }: { request: MediaRequest }) {
     setBusy(false)
   }
   const done = () => queries.invalidateQueries({ queryKey: ['requests'] })
+  // The message describes this render's saved approval; a refusal reloads the request too, so the form shows what changed.
   const approve = (message: string, input: ApproveInput) =>
-    decide(`Approve ${request.title}?`, message, 'Approve', false, async () => {
-      await approveRequest(client, request.id, input)
-      await done()
-    })
+    decide(`Approve ${request.title}?`, message, 'Approve', false, () => approveRequest(client, request.id, input, request.delivery.approval).finally(done))
   return (
     <View style={styles.block}>
       {request.mediaType === 'music' ? (

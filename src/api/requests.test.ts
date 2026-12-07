@@ -64,15 +64,26 @@ it('reads a request with its comments and history, empty when the server sends n
 })
 
 it('sends approval choices, a decline reason, and comments to their own endpoints', async () => {
-  const { client, calls } = server(request({}))
-  await approveRequest(client, 'r1', { monitored: true, monitorMode: 'future' })
+  const { client, calls } = server({ request: request({}) })
+  await approveRequest(client, 'r1', { monitored: true, monitorMode: 'future' }, undefined)
   await declineRequest(client, 'r1', '  Already on a streaming service ')
   await commentOnRequest(client, 'r1', ' Next week? ')
   expect(calls.map(({ url, method, body }) => [method, new URL(url).pathname, body])).toEqual([
+    ['GET', '/api/v1/requests/r1', undefined],
     ['POST', '/api/v1/requests/r1/approve', { monitored: true, monitorMode: 'future' }],
     ['POST', '/api/v1/requests/r1/reject', { reason: 'Already on a streaming service' }],
     ['POST', '/api/v1/requests/r1/comments', { body: 'Next week?' }],
   ])
+})
+
+it('refuses to approve once another approver has saved other choices than the confirmation described', async () => {
+  const saved = { monitored: false, monitorMode: 'none' }
+  const { client, calls } = server({ request: request({ delivery: { phase: 'failed', available: false, approval: saved } }) })
+  await expect(approveRequest(client, 'r1', {}, undefined)).rejects.toMatchObject({ kind: 'invalid', message: expect.stringMatching(/^Another approver changed the choices/) })
+  await expect(approveRequest(client, 'r1', {}, { monitored: true, monitorMode: 'all' })).rejects.toMatchObject({ kind: 'invalid' })
+  expect(calls.every(({ method }) => method === 'GET')).toBe(true)
+  await approveRequest(client, 'r1', { rootId: 'r2' }, { ...saved })
+  expect(calls.at(-1)).toMatchObject({ method: 'POST', body: { rootId: 'r2' } })
 })
 
 describe('latestRequestFor', () => {
