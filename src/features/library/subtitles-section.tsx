@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 
-import { downloadSubtitle, finished, searchSubtitles, type SubtitleResult, type VideoKind } from '@/api/subtitles'
+import { searchSubtitles, type SubtitleResult, type VideoKind } from '@/api/subtitles'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
@@ -16,7 +16,7 @@ import { SkeletonRows } from '@/ui/skeleton'
 import { StatusLabel, statuses } from '@/ui/status'
 
 import { subtitleLabel, subtitleReplacement } from './library-model'
-import { useSubtitleJob, useSubtitles } from './queries'
+import { useSubtitleDownload, useSubtitles } from './queries'
 import { Section } from './title-parts'
 
 // Subtitle files beside the video and the languages its profile still wants; searching and downloading need subtitles.write.
@@ -27,13 +27,12 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
   const detail = useSubtitles(kind, id)
   const search = useMutation({ mutationFn: () => searchSubtitles(api, kind, id) })
   // The server queues the download; the job says later whether the provider delivered.
-  const [jobId, setJobId] = useState<string>()
-  const job = useSubtitleJob(jobId).data
+  const { start, job, busy } = useSubtitleDownload(kind, id)
   const done = job?.status === 'done'
   // One download at a time, so a second cannot hide how the first ended or race it for the same file name: a choice locks
-  // the others from the tap, through the request, until its job has finished.
+  // the others from the tap, through the request, until its job has finished, even if the title is closed and opened again.
   const [choosing, setChoosing] = useState(false)
-  const downloading = choosing || (Boolean(jobId) && !(job && finished(job)))
+  const downloading = choosing || busy
   useEffect(() => {
     if (done) void queries.invalidateQueries({ queryKey: ['subtitles', 'detail', kind, id] })
   }, [done, queries, kind, id])
@@ -48,7 +47,7 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
       confirmLabel: 'Download',
       destructive: false,
       action: async () => {
-        setJobId((await downloadSubtitle(api, kind, id, result)).id)
+        await start(result)
         search.reset()
       },
     })

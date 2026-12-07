@@ -1,11 +1,11 @@
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery, useQueryClient, type MutationState, type QueryClient } from '@tanstack/react-query'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useState } from 'react'
 
 import type { ServerEvent } from '@/api/events'
 import { getMovie, listMovies, movieHistory, type Movie } from '@/api/movies'
 import { playbackSupported, type PlaybackSupport } from '@/api/playback'
-import { finished, subtitleDetail, subtitleJob, videoStreams, type VideoKind } from '@/api/subtitles'
+import { downloadSubtitle, finished, subtitleDetail, subtitleJob, videoStreams, type SubtitleJob, type SubtitleResult, type VideoKind } from '@/api/subtitles'
 import { getSeries, listSeries, seriesHistory, type Episode, type Series } from '@/api/tv'
 import { useLive, usePollInterval, useServerEvents } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
@@ -69,6 +69,17 @@ export function useSubtitleJob(id: string | undefined) {
     enabled: Boolean(id),
     refetchInterval: ({ state }) => (state.data && finished(state.data) ? false : poll),
   })
+}
+
+// The latest subtitle download for one video. It lives in the client's mutation cache, not the screen, so leaving the title
+// and opening it again keeps the job and the lock: busy from the request until the job has finished. Signing out clears it.
+export function useSubtitleDownload(kind: VideoKind, id: string) {
+  const api = useApi()
+  const mutationKey = ['subtitles', 'download', kind, id]
+  const { mutateAsync } = useMutation({ mutationKey, mutationFn: (result: SubtitleResult) => downloadSubtitle(api, kind, id, result), gcTime: Infinity })
+  const latest = useMutationState({ filters: { mutationKey, exact: true }, select: (mutation) => mutation.state as MutationState<SubtitleJob, Error, SubtitleResult> }).at(-1)
+  const job = useSubtitleJob(latest?.data?.id).data
+  return { start: mutateAsync, job, busy: latest?.status === 'pending' || (latest?.data !== undefined && !(job && finished(job))) }
 }
 
 // A server without playback routes, or one that refuses this sign-in, gets a disabled Play instead of a broken player;
