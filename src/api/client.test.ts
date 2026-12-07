@@ -1,0 +1,47 @@
+import { ApiError, apiURL, createClient } from '@/api/client'
+
+const connection = { serverURL: 'http://nas:8080/', token: 'ctlr_secret' }
+
+const answering = (status: number, body: string) => jest.fn(async () => new Response(body, { status })) as unknown as typeof fetch
+
+describe('apiURL', () => {
+  it('joins the server address, the API root, and only the query values that are set', () => {
+    expect(apiURL('http://nas:8080/base/', '/movies', { q: 'a b', page: 2, missing: undefined })).toBe('http://nas:8080/base/api/v1/movies?q=a%20b&page=2')
+  })
+})
+
+describe('createClient', () => {
+  it('sends the bearer token and returns the decoded body', async () => {
+    const fetcher = answering(200, '{"name":"ivan"}')
+    await expect(createClient(connection, fetcher).get('/auth/me')).resolves.toEqual({ name: 'ivan' })
+    expect(fetcher).toHaveBeenCalledWith('http://nas:8080/api/v1/auth/me', expect.objectContaining({ method: 'GET', headers: { Authorization: 'Bearer ctlr_secret' } }))
+  })
+
+  it('sends writes as JSON even when there is nothing to say', async () => {
+    const fetcher = answering(200, '')
+    await createClient(connection, fetcher).post('/downloads/7/pause')
+    expect(fetcher).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body: '{}', headers: expect.objectContaining({ 'Content-Type': 'application/json' }) }))
+  })
+
+  it.each([
+    [401, 'unauthorized'],
+    [403, 'forbidden'],
+    [404, 'notFound'],
+    [429, 'rateLimited'],
+    [400, 'invalid'],
+    [502, 'server'],
+  ])('turns HTTP %i into a %s error carrying the server message', async (status, kind) => {
+    const failure = await createClient(connection, answering(status, '{"error":"the reason"}')).get('/movies').catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(ApiError)
+    expect(failure).toMatchObject({ kind, status, message: 'the reason' })
+  })
+
+  it('reports an unreachable server without leaking the token', async () => {
+    const fetcher = jest.fn(async () => {
+      throw new TypeError('Network request failed for ctlr_secret')
+    }) as unknown as typeof fetch
+    const failure = await createClient(connection, fetcher).get('/movies').catch((error: unknown) => error)
+    expect(failure).toMatchObject({ kind: 'network' })
+    expect((failure as Error).message).not.toContain('ctlr_secret')
+  })
+})
