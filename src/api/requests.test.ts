@@ -1,5 +1,5 @@
 import { createClient } from '@/api/client'
-import { approveRequest, commentOnRequest, declineRequest, getRequest, latestRequestFor, listRequests, type MediaRequest } from '@/api/requests'
+import { approveRequest, commentOnRequest, declineRequest, getRequest, latestRequestFor, listRequests, listRequestsIn, type MediaRequest } from '@/api/requests'
 
 function server(answer: unknown) {
   const calls: { url: string; method: string; body?: unknown }[] = []
@@ -37,6 +37,24 @@ it('lists requests with only the filters given and treats a missing list as empt
   const { client, calls } = server({ requests: null, canApprove: false, permissions: {} })
   expect((await listRequests(client, { type: 'tv', q: 'tt0944947' })).requests).toEqual([])
   expect(calls[0].url).toBe('http://nas:8080/api/v1/requests?type=tv&q=tt0944947')
+})
+
+it('reads each state of a group from the server and merges them newest first', async () => {
+  const answers: Record<string, MediaRequest[] | null> = {
+    pending: [request({ id: 'p-new', createdAt: '2026-12-03T10:00:00Z' }), request({ id: 'p-old', createdAt: '2025-01-01T10:00:00Z' })],
+    approving: [request({ id: 'a', status: 'approving', createdAt: '2026-12-02T10:00:00Z' })],
+    rejected: null,
+  }
+  const urls: string[] = []
+  const fetcher = jest.fn(async (url: string) => {
+    urls.push(url)
+    return new Response(JSON.stringify({ requests: answers[new URL(url).searchParams.get('status')!], canApprove: true, permissions: {} }), { status: 200 })
+  }) as unknown as typeof fetch
+  const client = createClient({ serverURL: 'http://nas:8080', token: 'ctlr' }, fetcher)
+  const review = await listRequestsIn(client, ['pending', 'approving'])
+  expect(urls).toEqual(['http://nas:8080/api/v1/requests?status=pending&limit=200', 'http://nas:8080/api/v1/requests?status=approving&limit=200'])
+  expect(review.requests.map((item) => item.id)).toEqual(['p-new', 'a', 'p-old'])
+  expect((await listRequestsIn(client, ['rejected'])).requests).toEqual([])
 })
 
 it('reads a request with its comments and history, empty when the server sends none', async () => {
