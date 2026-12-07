@@ -14,13 +14,13 @@ type Watch = {
   opened: { current: boolean }
   onEvent: (event: ServerEvent) => void
   onConnected: (connected: boolean) => void
-  // The stream refused the token, which may have been revoked.
-  onUnauthorized: () => void
+  // The account may have changed: the stream refused the token, or announced new permissions or a sign-out.
+  recheck: () => void
   fetcher?: Parameters<typeof streamEvents>[4]
 }
 
 // Holds the event stream open, reconnecting with backoff, and marks the queries each change makes stale. Returns stop.
-export function watchEvents({ client, queries, opened, onEvent, onConnected, onUnauthorized, fetcher }: Watch) {
+export function watchEvents({ client, queries, opened, onEvent, onConnected, recheck, fetcher }: Watch) {
   const controller = new AbortController()
   const pending = new Set<QueryRoot>()
   let flush: ReturnType<typeof setTimeout> | undefined
@@ -47,12 +47,13 @@ export function watchEvents({ client, queries, opened, onEvent, onConnected, onU
   const handle = (event: ServerEvent) => {
     onEvent(event)
     if (event.topic === 'resync') refreshAll()
+    else if (event.topic === 'account' || event.topic === 'signed-out') recheck()
     else if (event.topic !== 'progress') markStale(staleAfter[event.topic])
   }
   const connect = () => {
     streamEvents(client, onOpen, handle, controller.signal, fetcher)
       .catch((error: unknown) => {
-        if (error instanceof ApiError && error.kind === 'unauthorized') onUnauthorized()
+        if (error instanceof ApiError && error.kind === 'unauthorized') recheck()
       })
       .finally(() => {
         // A stopped watcher already said it is closed; saying it again could land after its replacement opened.
@@ -68,4 +69,13 @@ export function watchEvents({ client, queries, opened, onEvent, onConnected, onU
     clearTimeout(flush)
     onConnected(false)
   }
+}
+
+// A query refused with 401 may mean the token was revoked, or only that Jellyfin refused; one refused with 403 may mean the
+// account lost a permission. Either way the session asks the server again, so a revoked token signs out and screens re-gate.
+export function recheckOnRefusal(queries: QueryClient, recheck: () => void) {
+  return queries.getQueryCache().subscribe((event) => {
+    const error = event.type === 'updated' && event.action.type === 'error' ? event.action.error : undefined
+    if (error instanceof ApiError && (error.kind === 'unauthorized' || error.kind === 'forbidden')) recheck()
+  })
 }

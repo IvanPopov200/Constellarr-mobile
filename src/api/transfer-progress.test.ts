@@ -43,6 +43,17 @@ describe('applyProgress', () => {
     expect(invalidate).toHaveBeenCalledTimes(2)
   })
 
+  it('leaves a list whose last load failed as it is, so rows refused with 403 do not come back', async () => {
+    const queries = cache()
+    queries.setQueryData(transferKeys.usenet, [job])
+    await queries.fetchQuery({ queryKey: transferKeys.usenet, queryFn: () => Promise.reject(new Error('forbidden')), retry: false }).catch(() => undefined)
+    const invalidate = jest.spyOn(queries, 'invalidateQueries')
+    applyProgress(queries, progress('u1'))
+    applyProgress(queries, progress('u9'))
+    expect(queries.getQueryState(transferKeys.usenet)).toMatchObject({ status: 'error', data: [job] })
+    expect(invalidate).not.toHaveBeenCalled()
+  })
+
   it('ignores progress for a list nobody loaded and other events', () => {
     const queries = cache()
     const invalidate = jest.spyOn(queries, 'invalidateQueries')

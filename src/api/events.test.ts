@@ -15,6 +15,10 @@ describe('parseEvents', () => {
     })
   })
 
+  it('reads account and signed-out with or without data', () => {
+    expect(parseEvents('event: account\ndata:\n\nevent: signed-out\ndata: {}\n\n').events).toEqual([{ topic: 'account' }, { topic: 'signed-out' }])
+  })
+
   it('keeps an unfinished event for the next chunk and accepts CRLF', () => {
     const first = parseEvents('event: tv\r\ndata: {"id":"s1"}\r\n\r\nevent: mus')
     expect(first.events).toEqual([{ topic: 'tv', id: 's1' }])

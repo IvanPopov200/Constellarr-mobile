@@ -39,7 +39,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       setConnected(open)
       if (open) recheck()
     }
-    return watchEvents({ client, queries, opened, onEvent: (event) => listeners.forEach((listener) => listener(event)), onConnected, onUnauthorized: recheck })
+    return watchEvents({ client, queries, opened, onEvent: (event) => listeners.forEach((listener) => listener(event)), onConnected, recheck })
   }, [client, foreground, queries, recheck])
 
   return <LiveContext value={connected}>{children}</LiveContext>
