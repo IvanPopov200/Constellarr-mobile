@@ -1,0 +1,83 @@
+import { QueryClient } from '@tanstack/react-query'
+
+import { createClient } from '@/api/client'
+import { watchEvents } from '@/session/watch'
+
+const client = createClient({ serverURL: 'http://nas:8080', token: 'ctlr_secret' })
+
+// Each call opens a stream the test feeds with send, or answers with the given status.
+const server = (...statuses: number[]) => {
+  const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+  const fetcher = jest.fn(async () => {
+    const status = statuses.shift() ?? 200
+    if (status !== 200) return { ok: false, status, headers: new Headers(), body: null }
+    const body = new ReadableStream<Uint8Array>({ start: (controller) => void streams.push(controller) })
+    return { ok: true, status, headers: new Headers({ 'Content-Type': 'text/event-stream' }), body }
+  })
+  const send = (text: string) => streams.at(-1)?.enqueue(new TextEncoder().encode(text))
+  const drop = () => streams.at(-1)?.close()
+  return { fetcher, send, drop }
+}
+
+const watch = (fetcher: jest.Mock, opened = { current: false }) => {
+  const queries = new QueryClient()
+  queries.setQueryData(['movies', 'list'], [])
+  queries.setQueryData(['playback', { movieId: '7' }, 'auto'], {})
+  const connected = jest.fn()
+  const onUnauthorized = jest.fn()
+  const stop = watchEvents({ client, queries, opened, onEvent: jest.fn(), onConnected: connected, onUnauthorized, fetcher: fetcher as never })
+  const invalidated = (key: readonly unknown[]) => queries.getQueryState(key as never)?.isInvalidated
+  return { stop, connected, onUnauthorized, invalidated }
+}
+
+beforeEach(() => jest.useFakeTimers())
+afterEach(() => jest.useRealTimers())
+
+it('refreshes server data after a resync but leaves the playing title alone', async () => {
+  const { fetcher, send } = server()
+  const { stop, invalidated } = watch(fetcher)
+  await jest.advanceTimersByTimeAsync(0)
+  send('event: resync\ndata: {}\n\n')
+  await jest.advanceTimersByTimeAsync(0)
+  expect(invalidated(['movies', 'list'])).toBe(true)
+  expect(invalidated(['playback', { movieId: '7' }, 'auto'])).toBe(false)
+  stop()
+})
+
+it('refreshes server data on reconnection but leaves the playing title alone', async () => {
+  const { fetcher, drop } = server()
+  const { stop, connected, invalidated } = watch(fetcher, { current: true })
+  await jest.advanceTimersByTimeAsync(0)
+  expect(connected).toHaveBeenLastCalledWith(true)
+  expect(invalidated(['movies', 'list'])).toBe(true)
+  expect(invalidated(['playback', { movieId: '7' }, 'auto'])).toBe(false)
+  drop()
+  await jest.advanceTimersByTimeAsync(0)
+  expect(connected).toHaveBeenLastCalledWith(false)
+  await jest.advanceTimersByTimeAsync(2_000)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  stop()
+})
+
+it('asks the session to check the token when the stream is refused', async () => {
+  const { fetcher } = server(401, 502)
+  const { stop, onUnauthorized } = watch(fetcher)
+  await jest.advanceTimersByTimeAsync(0)
+  expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  await jest.advanceTimersByTimeAsync(2_000)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  stop()
+})
+
+it('falls back to polling and reconnects when the stream goes quiet', async () => {
+  const { fetcher } = server()
+  const { stop, connected } = watch(fetcher)
+  await jest.advanceTimersByTimeAsync(0)
+  expect(connected).toHaveBeenLastCalledWith(true)
+  await jest.advanceTimersByTimeAsync(50_000)
+  expect(connected).toHaveBeenLastCalledWith(false)
+  await jest.advanceTimersByTimeAsync(2_000)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  stop()
+})

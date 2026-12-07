@@ -1,0 +1,69 @@
+import type { QueryClient } from '@tanstack/react-query'
+
+import { ApiError, type ApiClient } from '@/api/client'
+import { streamEvents, type ServerEvent } from '@/api/events'
+import { staleAfter, type QueryRoot } from '@/api/query-keys'
+
+// Only roots that follow server changes are refreshed after a gap; refetching 'playback' would open a new play session.
+const followed = new Set<QueryRoot>(Object.values(staleAfter).flat())
+
+type Watch = {
+  client: ApiClient
+  queries: QueryClient
+  // True once a stream has opened before, so a later opening may have missed changes.
+  opened: { current: boolean }
+  onEvent: (event: ServerEvent) => void
+  onConnected: (connected: boolean) => void
+  // The stream refused the token, which may have been revoked.
+  onUnauthorized: () => void
+  fetcher?: Parameters<typeof streamEvents>[4]
+}
+
+// Holds the event stream open, reconnecting with backoff, and marks the queries each change makes stale. Returns stop.
+export function watchEvents({ client, queries, opened, onEvent, onConnected, onUnauthorized, fetcher }: Watch) {
+  const controller = new AbortController()
+  const pending = new Set<QueryRoot>()
+  let flush: ReturnType<typeof setTimeout> | undefined
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let attempt = 0
+
+  const refreshAll = () => queries.invalidateQueries({ predicate: (query) => followed.has(query.queryKey[0]) })
+  // A burst of changes, such as a whole season importing, becomes one refetch per root.
+  const markStale = (roots: QueryRoot[]) => {
+    roots.forEach((root) => pending.add(root))
+    flush ??= setTimeout(() => {
+      flush = undefined
+      pending.forEach((root) => queries.invalidateQueries({ queryKey: [root] }))
+      pending.clear()
+    }, 250)
+  }
+  const onOpen = () => {
+    attempt = 0
+    onConnected(true)
+    // Whatever changed while the stream was closed was never announced.
+    if (opened.current) refreshAll()
+    opened.current = true
+  }
+  const handle = (event: ServerEvent) => {
+    onEvent(event)
+    if (event.topic === 'resync') refreshAll()
+    else if (event.topic !== 'progress') markStale(staleAfter[event.topic])
+  }
+  const connect = () => {
+    streamEvents(client, onOpen, handle, controller.signal, fetcher)
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.kind === 'unauthorized') onUnauthorized()
+      })
+      .finally(() => {
+        onConnected(false)
+        if (!controller.signal.aborted) retry = setTimeout(connect, Math.min(30_000, 2_000 * 2 ** attempt++))
+      })
+  }
+  connect()
+  return () => {
+    controller.abort()
+    clearTimeout(retry)
+    clearTimeout(flush)
+    onConnected(false)
+  }
+}

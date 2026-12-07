@@ -43,8 +43,11 @@ element does not type-check. Calendar, Explore, and Home keys start with
 **Live updates.** `LiveProvider` (`src/session/live.tsx`) holds one
 `GET /api/v1/events` stream open while the app is signed in and in front. Each
 change event marks the roots in `staleAfter` stale, so whatever is on screen
-refetches; `resync` and every reconnection refetch everything. To add a root
-that should follow events, add it to `staleAfter`.
+refetches; `resync` and every reconnection refetch every root in `staleAfter`,
+never `playback`, whose refetch would open a new play session. To add a root
+that should follow events, add it to `staleAfter`. A stream that answers
+anything but `text/event-stream`, or sends nothing for 50 s (the server comments
+every 20 s), is dropped and retried, so polling takes over.
 
 - A screen that must stay current sets `refetchInterval: usePollInterval(ms)`:
   no polling while the stream is open, polling every `ms` while it is not.
@@ -53,8 +56,10 @@ that should follow events, add it to `staleAfter`.
   `queryClient.setQueryData` instead of refetching every second.
 - Polling and refetching stop in the background; returning to the app
   refetches stale queries.
-- A 401 on any query makes the session check the token with `/auth/me`; a
-  revoked token signs the phone out. 401, 403, 404, and 400 are not retried.
+- A 401 on any query or on the event stream makes the session check the token
+  with `/auth/me`; a revoked token signs the phone out. Checks run one at a
+  time, credential changes are saved in order, and an answer about a connection
+  that has since been replaced is ignored (`src/session/credentials.ts`). 401, 403, 404, and 400 are not retried.
 
 ## Routes
 
