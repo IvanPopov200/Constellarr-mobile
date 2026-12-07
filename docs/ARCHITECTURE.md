@@ -64,10 +64,13 @@ every 20 s), is dropped and retried, so polling takes over.
 
 ## Routes
 
-The five tabs share one stack definition,
-`src/app/(tabs)/(home,library,downloads,calendar,more)/`, each anchored at its
-own root. A detail route there opens inside whichever tab pushed it. Link to
-shared screens only through `routes` in `src/ui/routes.ts`.
+Each tab's root lives only in its own group, `src/app/(tabs)/(home)/index.tsx`,
+`(library)/library/index.tsx`, and so on, so `/library` always selects Library.
+The detail routes live once in `src/app/(tabs)/(home,library,downloads,calendar,more)/`,
+whose `_layout.tsx` is every tab's stack, anchored at that tab's root; a detail
+route opens inside whichever tab pushed it. Link to shared screens only through
+`routes` in `src/ui/routes.ts`. `src/ui/routes.test.tsx` holds the tab and stack
+each cold link and push must land in.
 
 | URL | Screen | Owner |
 | --- | --- | --- |
@@ -92,13 +95,16 @@ shared screens only through `routes` in `src/ui/routes.ts`.
 
 Explore and Requests sit under More, as in the web app's phone navigation.
 Requesting happens on Explore and title pages; Requests is the administrator's
-view (backlog #25, #26). A cold deep link to a shared URL opens in the first tab
-alphabetically; prefix the group (`/(library)/movies/7`) to choose one.
+view (backlog #25, #26). A link from outside the app has no current tab, so
+`src/app/+native-intent.ts` sends a shared URL to the tab that owns it: movies,
+TV, and music to Library, Explore and Requests to More, transfers to Downloads.
+A link that already names a group (`/(calendar)/movies/7`) is left alone.
 
-A feature adds its own routes inside its folder in the shared stack
-(`library/…`, `downloads/…`, `calendar/…`, `explore/…`, `requests/…`) and its
-own screens under `src/features/<area>`. Only the owner of a route edits it;
-`_layout.tsx` and `more/index.tsx` are shared.
+A feature adds its detail routes inside its folder in the shared group
+(`downloads/…`, `explore/…`, `requests/…`, `movies/…`) and its own screens under
+`src/features/<area>`; a new top-level folder there also needs an owner in
+`+native-intent.ts`. Only the owner of a route edits it; the layouts,
+`+native-intent.ts`, and `(more)/more/index.tsx` are shared.
 
 ## Ownership
 
