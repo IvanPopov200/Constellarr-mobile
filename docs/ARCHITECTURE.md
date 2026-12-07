@@ -93,7 +93,9 @@ every 20 s), is dropped and retried, so polling takes over.
   signing in or pairing, are revoked; a pasted token may be shared with scripts
   and is only forgotten. The saved connection records which it is (`minted`).
   A keystore that refuses to delete the connection is asked again; if it still
-  refuses, More says the sign-out may not survive the next launch.
+  refuses, More says the sign-out may not survive the next launch. A sign-in
+  cancelled while the keystore saved it is removed the same way, and the sign-in
+  screen says so when the keystore keeps it.
 - The browser build keeps the connection in memory only.
 
 ## Routes

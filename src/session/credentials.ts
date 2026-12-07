@@ -6,7 +6,14 @@ import type { Saved } from '@/session/storage'
 export type Credentials = { connection: Saved | null; client: ApiClient | null; user: AuthUser | null; unreachable: boolean }
 
 const checkMs = 15_000
-const deleteTries = 3
+const writeTries = 3
+
+// A cancelled sign-in the keystore kept although asked again, so the next launch may open signed in with it.
+export class UndoFailed extends Error {
+  constructor() {
+    super('This phone could not remove the cancelled sign-in, so the app may open signed in to that server next time. If it does, sign out in More.')
+  }
+}
 
 // The connection in memory and in the keystore. Changes run one at a time, so a slow keystore write never lands after a
 // newer change, and a check answered for a connection that has since been replaced changes nothing.
@@ -26,21 +33,25 @@ export function createCredentials(save: (connection: Saved | null) => Promise<vo
     queue = run.catch(() => undefined)
     return run
   }
+  // A keystore may refuse a write for a moment, so a write that undoes something is tried again before giving up.
+  const persist = async (connection: Saved | null) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await save(connection)
+      } catch (error) {
+        if (attempt === writeTries) throw error
+        await new Promise((resolve) => setTimeout(resolve, retryMs))
+      }
+    }
+  }
   // Drops the connection at once, so nothing else runs with its token, then deletes it from the keystore in turn unless
-  // a newer sign-in has been saved meanwhile, trying again before giving up. Resolves false when the keystore still holds
-  // it, so the next launch would restore it; does nothing once that connection was replaced.
+  // a newer sign-in has been saved meanwhile. Resolves false when the keystore still holds it, so the next launch would
+  // restore it; does nothing once that connection was replaced.
   const forget = (connection: Saved) => {
     if (state.connection !== connection) return Promise.resolve(true)
     set(null, null)
     return serial(async () => {
-      for (let attempt = 1; !state.connection; attempt++) {
-        try {
-          return await save(null)
-        } catch (error) {
-          if (attempt === deleteTries) throw error
-          await new Promise((resolve) => setTimeout(resolve, retryMs))
-        }
-      }
+      if (!state.connection) await persist(null)
     }).then(
       () => true,
       () => false,
@@ -49,12 +60,16 @@ export function createCredentials(save: (connection: Saved | null) => Promise<vo
 
   return {
     load: (connection: Saved | null) => set(connection, null),
-    // A sign-in cancelled while its save was pending puts back what memory holds, so it never comes back on the next launch.
+    // A sign-in cancelled while its save was pending puts back what memory holds, so it never comes back on the next launch;
+    // rejects with UndoFailed, even though cancelled, when the keystore keeps it.
     replace: (connection: Saved, user: AuthUser, signal?: AbortSignal) =>
       serial(async () => {
         if (signal?.aborted) return
         await save(connection)
-        if (signal?.aborted) return save(state.connection)
+        if (signal?.aborted)
+          return persist(state.connection).catch(() => {
+            throw new UndoFailed()
+          })
         set(connection, user)
       }),
     forget,

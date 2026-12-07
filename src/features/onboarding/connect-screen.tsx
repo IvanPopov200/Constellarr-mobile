@@ -10,6 +10,7 @@ import { createJob } from '@/features/onboarding/job'
 import { addressProblem, signInProblem, type Way } from '@/features/onboarding/problems'
 import { signInWays } from '@/features/onboarding/ways'
 import { maySendSecret } from '@/session/consent'
+import { UndoFailed } from '@/session/credentials'
 import { useSession } from '@/session/session'
 import { deviceName, normalizeCode, normalizeServerURL, parseLink, parseToken } from '@/session/setup'
 import type { Saved } from '@/session/storage'
@@ -50,6 +51,7 @@ function Connect({ link, linkError }: { link: Link | null; linkError?: string })
   const [token, setToken] = useState('')
   const [addressError, setAddressError] = useState(linkError)
   const [error, setError] = useState<string>()
+  const [undoFailed, setUndoFailed] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [{ run, cancel }] = useState(() => createJob(setBusy))
 
@@ -116,7 +118,7 @@ function Connect({ link, linkError }: { link: Link | null; linkError?: string })
         await connect(next, signal)
       },
       () => undefined,
-      (failure) => setError(signInProblem(failure, method)),
+      (failure) => (failure instanceof UndoFailed ? setUndoFailed(failure.message) : setError(signInProblem(failure, method))),
     )
   }
 
@@ -124,6 +126,7 @@ function Connect({ link, linkError }: { link: Link | null; linkError?: string })
     <SafeAreaView style={styles.screen}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.screen}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          {undoFailed ? <Callout tone="warning" title="Cancelled sign-in kept">{undoFailed}</Callout> : null}
           {linked ? (
             <>
               <View style={styles.heading}>

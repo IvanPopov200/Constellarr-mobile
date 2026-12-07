@@ -1,6 +1,6 @@
 import type { AuthUser } from '@/api/auth'
 import { createClient } from '@/api/client'
-import { createCredentials, type Credentials } from '@/session/credentials'
+import { createCredentials, UndoFailed, type Credentials } from '@/session/credentials'
 import { signOut } from '@/session/sign-out'
 import type { Saved } from '@/session/storage'
 
@@ -168,6 +168,31 @@ it('leaves the phone signed out when a sign-in is cancelled while the keystore s
   await signIn
   expect(save.mock.calls).toEqual([[null], [next], [null]])
   expect(current()?.connection).toBeNull()
+})
+
+it('tries again to undo a cancelled sign-in the keystore saved, and says so when it keeps refusing', async () => {
+  for (const [refusals, outcome] of [[1, undefined], [3, UndoFailed]] as const) {
+    let stored: Saved | null = null
+    let refused = 0
+    const saving = deferred<undefined>()
+    const save = jest.fn(async (connection: Saved | null) => {
+      if (connection) return saving.promise.then(() => void (stored = connection))
+      if (refused++ < refusals) throw new Error('keystore busy')
+      stored = connection
+    })
+    const { credentials, current } = setUp(save)
+    await credentials.forget(old)
+    refused = 0
+    const controller = new AbortController()
+    const signIn = credentials.replace(next, account, controller.signal)
+    await flush()
+    controller.abort()
+    saving.resolve(undefined)
+    if (outcome) await expect(signIn).rejects.toBeInstanceOf(outcome)
+    else await expect(signIn).resolves.toBeUndefined()
+    expect(stored).toBe(outcome ? next : null)
+    expect(current()?.connection).toBeNull()
+  }
 })
 
 describe('a check that never answers', () => {
