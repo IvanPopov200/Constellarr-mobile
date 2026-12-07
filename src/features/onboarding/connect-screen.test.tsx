@@ -27,14 +27,19 @@ it('drops a password sign-in still under way when the person switches to a pairi
   await fireEvent.press(screen.getByText('Continue'))
   await fireEvent.changeText(screen.getByLabelText('Name'), 'ivan')
   await fireEvent.changeText(screen.getByLabelText('Password'), 'secret')
-  // The press resolves only with the sign-in, which this test holds open.
-  void fireEvent.press(screen.getByRole('button', { name: 'Sign in' }))
-  await act(async () => undefined)
+  // The press resolves only with the sign-in, which this test holds open; its act ends inside this one, so none overlap.
+  let pressed!: Promise<unknown>
+  await act(async () => {
+    pressed = fireEvent.press(screen.getByRole('button', { name: 'Sign in' }))
+  })
   expect(signIn).toHaveBeenCalled()
 
   await fireEvent.press(screen.getByText('Code'))
   expect(signal?.aborted).toBe(true)
-  await act(async () => answer({ token: 'ctlr_late' }))
+  await act(async () => {
+    answer({ token: 'ctlr_late' })
+    await pressed
+  })
   expect(mockConnected).toEqual([])
   expect(screen.queryByText(/could not|failed/i)).toBeNull()
 })
