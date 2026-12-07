@@ -34,11 +34,12 @@ export function LiveProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!client || !foreground) return
-    return watchEvents({ client, queries, opened, onEvent: (event) => listeners.forEach((listener) => listener(event)), onConnected: (open) => {
-        setConnected(open)
-        // Permissions may have changed while the stream was down, and an offline launch never learnt the account.
-        if (open) recheck()
-      }, onUnauthorized: recheck })
+    // Each opening also rechecks the account: permissions may have changed meanwhile, and an offline launch never learnt it.
+    const onConnected = (open: boolean) => {
+      setConnected(open)
+      if (open) recheck()
+    }
+    return watchEvents({ client, queries, opened, onEvent: (event) => listeners.forEach((listener) => listener(event)), onConnected, onUnauthorized: recheck })
   }, [client, foreground, queries, recheck])
 
   return <LiveContext value={connected}>{children}</LiveContext>
