@@ -187,15 +187,75 @@ describe('createReporter', () => {
     reporter.start()
     reporter.tick(5370)
     reporter.seeked(target)
+    // The screen follows the clock again once the seek has had its time; the report does not.
     for (let step = 1; step <= 120; step++) {
       jest.advanceTimersByTime(250)
-      expect(reporter.tick(5370 + step / 4)).toBe(false)
+      expect(reporter.tick(5370 + step / 4)).toBe(step >= 20)
     }
+    expect(reporter.position()).toBe(5370)
     expect(reporter.ended(5400)).toBe(false)
     reporter.seeked(target)
     expect(reporter.tick(target + 0.25)).toBe(true)
     reporter.stop()
     expect(send).toHaveBeenLastCalledWith('stopped', { position: target + 0.25, paused: false, failed: false })
+  })
+
+  it('lands a skip that buffered for nearly as long as the skip, whether the clock went quiet or stood still meanwhile', () => {
+    for (const stalled of [false, true]) {
+      const { send, reporter } = setup(100)
+      reporter.start()
+      reporter.tick(100)
+      reporter.seeked(110)
+      for (let step = 1; step <= 36; step++) {
+        jest.advanceTimersByTime(250)
+        if (stalled && step < 36) reporter.tick(100)
+      }
+      expect(reporter.tick(110)).toBe(true)
+      jest.advanceTimersByTime(250)
+      expect(reporter.tick(110.25)).toBe(true)
+      jest.advanceTimersByTime(reportGap)
+      reporter.stop()
+      expect(events(send).slice(-2)).toEqual([
+        ['progress', 110, false],
+        ['stopped', 110.25, false],
+      ])
+    }
+  })
+
+  it('shows the clock again after a seek libVLC ignored, but still reports the stop as failed at the confirmed position', () => {
+    const { send, reporter } = setup(100)
+    reporter.start()
+    reporter.tick(100)
+    reporter.seeked(1000)
+    const shown = []
+    for (let step = 1; step <= 40; step++) {
+      jest.advanceTimersByTime(250)
+      shown.push(reporter.tick(100 + step / 4))
+    }
+    expect(shown.indexOf(true)).toBe(19)
+    expect(shown.slice(19).every(Boolean)).toBe(true)
+    expect(reporter.ended(0)).toBe(false)
+    expect(reporter.position()).toBe(100)
+    reporter.flush()
+    reporter.stop()
+    expect(events(send).slice(1)).toEqual([
+      ['progress', 100, false],
+      ['stopped', 100, false],
+    ])
+    expect(send).toHaveBeenLastCalledWith('stopped', expect.objectContaining({ failed: true }))
+  })
+
+  it('passes over an early sample from the clock a four-second seek left, and lands the seek when the engine gets there', () => {
+    const { send, reporter } = setup(100)
+    reporter.start()
+    reporter.tick(100)
+    reporter.seeked(104)
+    jest.advanceTimersByTime(250)
+    expect(reporter.tick(100.25)).toBe(false)
+    jest.advanceTimersByTime(250)
+    expect(reporter.tick(104)).toBe(true)
+    reporter.stop()
+    expect(send).toHaveBeenLastCalledWith('stopped', { position: 104, paused: false, failed: false })
   })
 
   it('lands a seek too small to tell apart from the clock it left', () => {
