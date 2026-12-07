@@ -19,16 +19,18 @@ const server = (...statuses: number[]) => {
   return { fetcher, send, drop }
 }
 
-const watch = (fetcher: jest.Mock, opened = { current: false }) => {
+const watch = (fetcher: jest.Mock, opened = { current: false }, connected = jest.fn()) => {
   const queries = new QueryClient()
   queries.setQueryData(['movies', 'list'], [])
   queries.setQueryData(['playback', { movieId: '7' }, 'auto'], {})
-  const connected = jest.fn()
   const onUnauthorized = jest.fn()
-  const stop = watchEvents({ client, queries, opened, onEvent: jest.fn(), onConnected: connected, onUnauthorized, fetcher: fetcher as never })
+  const onEvent = jest.fn()
+  const stop = watchEvents({ client, queries, opened, onEvent, onConnected: connected, onUnauthorized, fetcher: fetcher as never })
   const invalidated = (key: readonly unknown[]) => queries.getQueryState(key as never)?.isInvalidated
-  return { stop, connected, onUnauthorized, invalidated }
+  return { stop, connected, onUnauthorized, onEvent, invalidated }
 }
+// The server's first frame, which proves the body is flowing and not held by a proxy.
+const hello = ': connected\n\n'
 
 beforeEach(() => jest.useFakeTimers())
 afterEach(() => jest.useRealTimers())
@@ -37,6 +39,7 @@ it('refreshes server data after a resync but leaves the playing title alone', as
   const { fetcher, send } = server()
   const { stop, invalidated } = watch(fetcher)
   await jest.advanceTimersByTimeAsync(0)
+  send(hello)
   send('event: resync\ndata: {}\n\n')
   await jest.advanceTimersByTimeAsync(0)
   expect(invalidated(['movies', 'list'])).toBe(true)
@@ -45,8 +48,10 @@ it('refreshes server data after a resync but leaves the playing title alone', as
 })
 
 it('refreshes server data on reconnection but leaves the playing title alone', async () => {
-  const { fetcher, drop } = server()
+  const { fetcher, send, drop } = server()
   const { stop, connected, invalidated } = watch(fetcher, { current: true })
+  await jest.advanceTimersByTimeAsync(0)
+  send(hello)
   await jest.advanceTimersByTimeAsync(0)
   expect(connected).toHaveBeenLastCalledWith(true)
   expect(invalidated(['movies', 'list'])).toBe(true)
@@ -71,8 +76,10 @@ it('asks the session to check the token when the stream is refused', async () =>
 })
 
 it('falls back to polling and reconnects when the stream goes quiet', async () => {
-  const { fetcher } = server()
+  const { fetcher, send } = server()
   const { stop, connected } = watch(fetcher)
+  await jest.advanceTimersByTimeAsync(0)
+  send(hello)
   await jest.advanceTimersByTimeAsync(0)
   expect(connected).toHaveBeenLastCalledWith(true)
   await jest.advanceTimersByTimeAsync(50_000)
@@ -80,4 +87,39 @@ it('falls back to polling and reconnects when the stream goes quiet', async () =
   await jest.advanceTimersByTimeAsync(2_000)
   expect(fetcher).toHaveBeenCalledTimes(2)
   stop()
+})
+
+it('delivers nothing and refreshes nothing once stopped, even a change already received', async () => {
+  const { fetcher, send } = server()
+  const { stop, onEvent, invalidated } = watch(fetcher)
+  await jest.advanceTimersByTimeAsync(0)
+  send(hello)
+  await jest.advanceTimersByTimeAsync(0)
+  send('event: movies\ndata: {}\n\n')
+  stop()
+  await jest.advanceTimersByTimeAsync(300)
+  expect(onEvent).not.toHaveBeenCalled()
+  expect(invalidated(['movies', 'list'])).toBe(false)
+})
+
+it('never reports a stopped attempt after its replacement opened', async () => {
+  let answer!: (response: unknown) => void
+  const late = jest.fn(() => new Promise((resolve) => (answer = resolve)))
+  const connected = jest.fn()
+  const first = watch(late, { current: false }, connected)
+  await jest.advanceTimersByTimeAsync(0)
+  first.stop()
+  const { fetcher, send } = server()
+  const second = watch(fetcher, { current: true }, connected)
+  await jest.advanceTimersByTimeAsync(0)
+  send(hello)
+  await jest.advanceTimersByTimeAsync(0)
+  const { fetcher: stale, drop: dropStale } = server()
+  answer(await stale())
+  await jest.advanceTimersByTimeAsync(0)
+  dropStale()
+  await jest.advanceTimersByTimeAsync(5_000)
+  expect(connected).toHaveBeenLastCalledWith(true)
+  expect(late).toHaveBeenCalledTimes(1)
+  second.stop()
 })

@@ -55,8 +55,10 @@ export function watchEvents({ client, queries, opened, onEvent, onConnected, onU
         if (error instanceof ApiError && error.kind === 'unauthorized') onUnauthorized()
       })
       .finally(() => {
+        // A stopped watcher already said it is closed; saying it again could land after its replacement opened.
+        if (controller.signal.aborted) return
         onConnected(false)
-        if (!controller.signal.aborted) retry = setTimeout(connect, Math.min(30_000, 2_000 * 2 ** attempt++))
+        retry = setTimeout(connect, Math.min(30_000, 2_000 * 2 ** attempt++))
       })
   }
   connect()

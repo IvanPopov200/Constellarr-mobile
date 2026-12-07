@@ -118,9 +118,10 @@ describe('streamEvents', () => {
 
   it('releases the stream when a listener throws', async () => {
     const stream = open()
+    stream.push('event: movies\ndata: {}\n\n')
     const result = streamEvents(
       client,
-      () => stream.push('event: movies\ndata: {}\n\n'),
+      jest.fn(),
       () => {
         throw new Error('listener failed')
       },
@@ -132,9 +133,33 @@ describe('streamEvents', () => {
     expect(stream.cancelled).toHaveBeenCalled()
   })
 
+  it('delivers no event read after the app closed it', async () => {
+    const stream = open()
+    const controller = new AbortController()
+    const onEvent = jest.fn()
+    stream.push('event: movies\ndata: {}\n\nevent: tv\ndata: {}\n\n')
+    await streamEvents(client, jest.fn(), (event) => (onEvent(event), controller.abort()), controller.signal, stream.fetcher as never)
+    expect(onEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens nothing when the app closed it while the server was answering', async () => {
+    const stream = open()
+    const controller = new AbortController()
+    const onOpen = jest.fn()
+    stream.push(': connected\n\n')
+    const fetcher = jest.fn(async (uri: string, init: { signal: AbortSignal }) => {
+      const response = await stream.fetcher(uri, init)
+      controller.abort()
+      return response
+    })
+    await expect(streamEvents(client, onOpen, jest.fn(), controller.signal, fetcher as never)).resolves.toBeUndefined()
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
   it('ends quietly when the app closes it', async () => {
     const stream = open()
     const controller = new AbortController()
+    stream.push(': connected\n\n')
     const result = streamEvents(client, () => setTimeout(() => controller.abort(), 0), jest.fn(), controller.signal, stream.fetcher as never)
     await expect(result).resolves.toBeUndefined()
     expect(stream.attempt()?.aborted).toBe(true)
