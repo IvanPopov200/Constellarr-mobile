@@ -1,3 +1,5 @@
+import { normalizeServerURL } from '@/session/setup'
+
 export type Connection = { serverURL: string; token: string }
 
 export type ApiErrorKind = 'network' | 'unauthorized' | 'forbidden' | 'notFound' | 'rateLimited' | 'invalid' | 'server' | 'redirected'
@@ -44,7 +46,8 @@ export function apiURL(serverURL: string, path: string, query?: Query) {
 }
 
 // The base a redirect moves the same API path to, for the person to enter instead; undefined when the destination is not
-// that API path, cannot be told, or is the address already entered, such as a proxy adding a trailing slash.
+// that API path, cannot be told, or is the address already entered once both are in the one spelling the sign-in form
+// keeps, such as a proxy adding a trailing slash or escaping a dot.
 function movedTo(requestURL: string, location: string | null) {
   if (!location) return undefined
   try {
@@ -53,8 +56,12 @@ function movedTo(requestURL: string, location: string | null) {
     const api = plain(from).slice(plain(from).lastIndexOf('/api/v1/'))
     const to = new URL(location, requestURL)
     if (to.username || to.password || !plain(to).endsWith(api)) return undefined
-    const base = (url: URL) => `${url.protocol}//${url.host}${plain(url).slice(0, -api.length)}`
-    return base(to) === base(from) ? undefined : base(to)
+    const base = (url: URL) => {
+      const address = normalizeServerURL(`${url.protocol}//${url.host}${plain(url).slice(0, -api.length)}`)
+      return 'value' in address ? address.value : undefined
+    }
+    const target = base(to)
+    return target === base(from) ? undefined : target
   } catch {
     return undefined
   }
