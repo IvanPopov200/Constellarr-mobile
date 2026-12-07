@@ -1,10 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { renderHook } from '@testing-library/react-native'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderHook, waitFor } from '@testing-library/react-native'
 import type { ReactNode } from 'react'
 
 import { createClient } from '@/api/client'
 
-import { libraryPoll, useMovies, useSeriesList } from './queries'
+import { libraryPoll, useMovies, usePlaybackSupported, useSeriesList } from './queries'
 
 let mockLive = false
 const mockFetch = jest.fn(async () => new Response('[]', { status: 200 }))
@@ -35,5 +35,42 @@ describe('library grids', () => {
     expect(await pollOf(hook, key)).toBe(libraryPoll)
     mockLive = true
     expect(await pollOf(hook, key)).toBe(false)
+  })
+})
+
+describe('usePlaybackSupported', () => {
+  const answers = (...statuses: number[]) => statuses.forEach((status) => mockFetch.mockResolvedValueOnce(new Response('{}', { status })))
+
+  async function mounted(queries: QueryClient) {
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queries}>{children}</QueryClientProvider>
+    return renderHook(usePlaybackSupported, { wrapper })
+  }
+
+  beforeEach(() => mockFetch.mockClear())
+  afterEach(() => mockFetch.mockReset())
+
+  it('keeps Play disabled while asking, and asks again after a 404 when the next screen opens or the app returns', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    answers(404, 404, 200)
+    const first = await mounted(queries)
+    expect(first.result.current).toBeUndefined()
+    await waitFor(() => expect(first.result.current).toBe(false))
+    const next = await mounted(queries)
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2))
+    expect(next.result.current).toBe(false)
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await waitFor(() => expect(next.result.current).toBe(true))
+    await mounted(queries)
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    queries.clear()
+  })
+
+  it('leaves Play to the player when the check cannot reach the server', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mockFetch.mockRejectedValueOnce(new TypeError('Network request failed'))
+    const hook = await mounted(queries)
+    await waitFor(() => expect(hook.result.current).toBe(true))
+    queries.clear()
   })
 })

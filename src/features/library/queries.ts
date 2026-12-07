@@ -70,11 +70,13 @@ export function useSubtitleJob(id: string | undefined) {
   })
 }
 
-// Asked once per connection: a server without playback routes gets a disabled Play instead of a broken player.
+// A server without playback routes gets a disabled Play instead of a broken player; undefined while asking. Yes holds
+// for the connection; no is asked again by the next screen and when the app returns, as the server may have been updated.
+// A failed check leaves Play to the player, which explains the failure.
 export function usePlaybackSupported() {
   const api = useApi()
-  const query = useQuery({ queryKey: ['playback', 'supported'], queryFn: ({ signal }) => playbackSupported(api, signal), staleTime: Infinity, gcTime: Infinity })
-  return query.data !== false
+  const query = useQuery({ queryKey: ['playback', 'supported'], queryFn: ({ signal }) => playbackSupported(api, signal), staleTime: ({ state }) => (state.data ? Infinity : 0), gcTime: Infinity })
+  return query.data ?? (query.isError || undefined)
 }
 
 // Live transfer percentages by job id, kept outside the catalog queries: writing them into cached movies would
