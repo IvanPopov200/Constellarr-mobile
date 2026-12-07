@@ -132,8 +132,25 @@ describe('reportPlayback', () => {
     ['stopped', '/Sessions/Playing/Stopped'],
   ] as const)('reports %s in ticks on the play session', async (event, path) => {
     const { fetcher, calls } = server({ [path]: {} })
-    await reportPlayback(playback, event, { position: 61.5, paused: true }, fetcher)
+    const { signal } = new AbortController()
+    await reportPlayback(playback, event, { position: 61.5, paused: true }, signal, fetcher)
     expect(calls[0].url).toBe(`https://jf.example${path}`)
-    expect(JSON.parse(calls[0].init.body as string)).toEqual({ ItemId: 'it1', MediaSourceId: 'src1', PlaySessionId: 'ps1', PositionTicks: 615_000_000, IsPaused: true, CanSeek: true, PlayMethod: 'DirectPlay' })
+    expect(calls[0].init.signal).toBe(signal)
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({
+      ItemId: 'it1',
+      MediaSourceId: 'src1',
+      PlaySessionId: 'ps1',
+      PositionTicks: 615_000_000,
+      IsPaused: true,
+      CanSeek: true,
+      PlayMethod: 'DirectPlay',
+      ...(event === 'stopped' && { Failed: false }),
+    })
+  })
+
+  it('ends a failed session as failed, so Jellyfin neither moves the resume point nor marks the title watched', async () => {
+    const { fetcher, calls } = server({ '/Sessions/Playing/Stopped': {} })
+    await reportPlayback(playback, 'stopped', { position: 5000, paused: false, failed: true }, undefined, fetcher)
+    expect(JSON.parse(calls[0].init.body as string)).toMatchObject({ PositionTicks: 50_000_000_000, Failed: true })
   })
 })

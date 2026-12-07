@@ -28,7 +28,8 @@ export type Playback = {
   resume: number
 }
 
-export type PlaybackState = { position: number; paused: boolean }
+// failed is for the stop only: Jellyfin then keeps the resume point and watched state from before the error.
+export type PlaybackState = { position: number; paused: boolean; failed?: boolean }
 export type PlaybackEvent = 'start' | 'progress' | 'stopped'
 
 const ticksPerSecond = 10_000_000
@@ -69,10 +70,10 @@ function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof f
   const headers = { Authorization: authorization, 'X-Emby-Authorization': authorization, Accept: 'application/json', 'Content-Type': 'application/json' }
   const url = (path: string, query: Record<string, string> = {}) => `${base}${path}${Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''}`
 
-  async function request<T>(method: 'GET' | 'POST', path: string, query?: Record<string, string>, body?: unknown): Promise<T> {
+  async function request<T>(method: 'GET' | 'POST', path: string, query?: Record<string, string>, body?: unknown, signal?: AbortSignal): Promise<T> {
     let response: Response
     try {
-      response = await fetcher(url(path, query), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+      response = await fetcher(url(path, query), { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) })
     } catch {
       throw new ApiError('network', 'Jellyfin could not be reached. Check that this phone can reach your Jellyfin server.')
     }
@@ -155,8 +156,8 @@ export async function loadPlayback(client: ApiClient, target: PlaybackTarget, ma
 const reportPaths: Record<PlaybackEvent, string> = { start: '/Sessions/Playing', progress: '/Sessions/Playing/Progress', stopped: '/Sessions/Playing/Stopped' }
 
 // Lands on the signed-in person's Jellyfin account: resume position, watched state, and the session other clients see.
-export async function reportPlayback(playback: Playback, event: PlaybackEvent, { position, paused }: PlaybackState, fetcher: typeof fetch = fetch) {
-  await jellyfin(playback.session, fetcher).request('POST', reportPaths[event], undefined, {
+export async function reportPlayback(playback: Playback, event: PlaybackEvent, { position, paused, failed }: PlaybackState, signal?: AbortSignal, fetcher: typeof fetch = fetch) {
+  const body = {
     ItemId: playback.itemId,
     MediaSourceId: playback.mediaSourceId,
     PlaySessionId: playback.playSessionId,
@@ -164,5 +165,6 @@ export async function reportPlayback(playback: Playback, event: PlaybackEvent, {
     IsPaused: paused,
     CanSeek: true,
     PlayMethod: playback.method,
-  })
+  }
+  await jellyfin(playback.session, fetcher).request('POST', reportPaths[event], undefined, event === 'stopped' ? { ...body, Failed: !!failed } : body, signal)
 }

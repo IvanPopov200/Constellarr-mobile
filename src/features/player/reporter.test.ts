@@ -1,4 +1,4 @@
-import { createReporter, enqueueReport, reportGap, reportInterval } from '@/features/player/reporter'
+import { createReporter, enqueueReport, reportDeadline, reportGap, reportInterval } from '@/features/player/reporter'
 
 beforeEach(() => jest.useFakeTimers())
 afterEach(() => jest.useRealTimers())
@@ -93,15 +93,80 @@ describe('createReporter', () => {
     expect(events(send).at(-1)).toEqual(['stopped', 1000, false])
   })
 
-  it('follows the clock again once the seek lands, or after waiting long enough for it', () => {
-    const { reporter } = setup()
+  it('keeps where a seek landed when a sample from before it arrives late', () => {
+    const { send, reporter } = setup(450)
+    reporter.start()
+    reporter.seeked(900)
+    reporter.seeked(901)
+    expect(reporter.tick(900)).toBe(true)
+    expect(reporter.tick(450)).toBe(false)
+    reporter.flush()
+    reporter.stop()
+    expect(events(send).slice(-2)).toEqual([
+      ['progress', 900, false],
+      ['stopped', 900, false],
+    ])
+  })
+
+  it('never lets a lone stale sample win, however long the seek takes', () => {
+    const { send, reporter } = setup(450)
     reporter.start()
     reporter.seeked(1000)
-    expect(reporter.tick(999)).toBe(true)
-    expect(reporter.tick(400)).toBe(true)
+    jest.advanceTimersByTime(6_000)
+    expect(reporter.tick(450)).toBe(false)
+    jest.advanceTimersByTime(250)
+    expect(reporter.tick(1006)).toBe(true)
+    reporter.stop()
+    expect(events(send).at(-1)).toEqual(['stopped', 1006, false])
+  })
+
+  it('follows a jump the clock keeps to, such as a lock-screen seek or a seek that never landed, once the seek has had its time', () => {
+    const { reporter } = setup()
+    reporter.start()
+    jest.advanceTimersByTime(5000)
+    expect(reporter.tick(5)).toBe(true)
+    expect(reporter.tick(400)).toBe(false)
+    jest.advanceTimersByTime(250)
+    expect(reporter.tick(400.25)).toBe(true)
     reporter.seeked(1000)
-    jest.advanceTimersByTime(5_000)
-    expect(reporter.tick(990)).toBe(true)
+    jest.advanceTimersByTime(1000)
+    expect(reporter.tick(30)).toBe(false)
+    expect(reporter.tick(31)).toBe(false)
+    jest.advanceTimersByTime(5000)
+    expect(reporter.tick(36)).toBe(false)
+    jest.advanceTimersByTime(250)
+    expect(reporter.tick(36.25)).toBe(true)
+  })
+
+  it('stops at the end of the film when it ends, whatever the clock last said', () => {
+    const { send, reporter } = setup(5370)
+    reporter.start()
+    reporter.ended(5400)
+    reporter.stop()
+    expect(events(send).at(-1)).toEqual(['stopped', 5400, false])
+  })
+
+  it('after an error sends nothing more but a stop that says playback failed', () => {
+    const { send, reporter } = setup(4800)
+    reporter.start()
+    jest.advanceTimersByTime(reportInterval - 1)
+    reporter.tick(4809)
+    reporter.failed()
+    reporter.paused(true)
+    reporter.flush()
+    jest.advanceTimersByTime(reportInterval)
+    reporter.stop()
+    expect(send.mock.calls.map(([event, state]) => [event, state])).toEqual([
+      ['start', { position: 4800, paused: false }],
+      ['stopped', { position: 4809, paused: true, failed: true }],
+    ])
+  })
+
+  it('says an ordinary stop did not fail', () => {
+    const { send, reporter } = setup()
+    reporter.start()
+    reporter.stop()
+    expect(send).toHaveBeenLastCalledWith('stopped', { position: 0, paused: false, failed: false })
   })
 
   it('reports at once when the app goes to the background, even right after another report', () => {
@@ -130,6 +195,26 @@ describe('createReporter', () => {
 
 describe('enqueueReport', () => {
   const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+  it('abandons a hung report at its deadline, so the stop and the next start still go, in order', async () => {
+    const order: string[] = []
+    const signals: AbortSignal[] = []
+    // A request that ignores the abort entirely still cannot hold the queue.
+    enqueueReport((signal) => {
+      order.push('progress')
+      signals.push(signal)
+      return new Promise(() => {})
+    })
+    enqueueReport(async () => void order.push('stopped'))
+    const last = enqueueReport(async () => void order.push('start'))
+    await jest.advanceTimersByTimeAsync(reportDeadline - 1)
+    expect(order).toEqual(['progress'])
+    expect(signals[0].aborted).toBe(false)
+    await jest.advanceTimersByTimeAsync(1)
+    await last
+    expect(signals[0].aborted).toBe(true)
+    expect(order).toEqual(['progress', 'stopped', 'start'])
+  })
 
   it('sends one report at a time, in order, and keeps going after a failure', async () => {
     jest.useRealTimers()

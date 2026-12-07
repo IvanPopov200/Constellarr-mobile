@@ -32,7 +32,7 @@ type Panel = 'audio' | 'subtitles' | 'quality'
 export function PlaybackView({ playback, start, quality, onQuality, onRetry, onClose }: Props) {
   const engine = useRef<EngineHandle>(null)
   const insets = useSafeAreaInsets()
-  const [reporter] = useState(() => createReporter((event, state) => void enqueueReport(() => reportPlayback(playback, event, state)), start))
+  const [reporter] = useState(() => createReporter((event, state) => void enqueueReport((signal) => reportPlayback(playback, event, state, signal)), start))
   const [paused, setPaused] = useState(false)
   const [position, setPosition] = useState(start)
   const [duration, setDuration] = useState(playback.duration)
@@ -80,10 +80,15 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
     reporter.seeked(to)
   }
 
+  const fail = () => {
+    reporter.failed()
+    setFailed(true)
+  }
+
   const ended = () => {
     // A stream that drops mid-film also ends; only the real end closes the player.
-    if (!started || (duration > 0 && position < duration - 30)) return setFailed(true)
-    reporter.tick(Math.max(position, duration))
+    if (!started || (duration > 0 && position < duration - 30)) return fail()
+    reporter.ended(Math.max(position, duration))
     onClose()
   }
 
@@ -130,7 +135,7 @@ export function PlaybackView({ playback, start, quality, onQuality, onRetry, onC
           reporter.paused(!playing)
         }}
         onEnded={ended}
-        onError={() => setFailed(true)}
+        onError={fail}
       />
 
       <Pressable style={StyleSheet.absoluteFill} accessibilityLabel={controls ? 'Hide controls' : 'Show controls'} onPress={() => (controls ? setControls(false) : wake())} />
