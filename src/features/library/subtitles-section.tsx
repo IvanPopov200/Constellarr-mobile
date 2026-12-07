@@ -1,0 +1,95 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { View } from 'react-native'
+
+import { downloadSubtitle, searchSubtitles, type SubtitleResult, type VideoKind } from '@/api/subtitles'
+import { useApi, useSession } from '@/session/session'
+import { space } from '@/theme/tokens'
+import { Button } from '@/ui/button'
+import { Callout } from '@/ui/callout'
+import { confirm } from '@/ui/confirm'
+import { EmptyState } from '@/ui/empty-state'
+import { formatRelative } from '@/ui/format'
+import { List, ListRow } from '@/ui/list'
+import { ErrorState, QueryView } from '@/ui/query-view'
+import { SkeletonRows } from '@/ui/skeleton'
+import { StatusLabel, statuses } from '@/ui/status'
+
+import { subtitleLabel } from './library-model'
+import { useSubtitles } from './queries'
+import { Section } from './title-parts'
+
+// Subtitle files beside the video and the languages its profile still wants; searching and downloading need subtitles.write.
+export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) {
+  const api = useApi()
+  const { can } = useSession()
+  const queries = useQueryClient()
+  const detail = useSubtitles(kind, id)
+  const search = useMutation({ mutationFn: () => searchSubtitles(api, kind, id) })
+  if (!can('subtitles.read')) return null
+
+  const choose = (result: SubtitleResult) =>
+    confirm({
+      title: 'Download these subtitles?',
+      message: `${subtitleLabel(result)} subtitles from ${result.providerName} (${result.release || result.fileName}) will be saved next to the video file.`,
+      confirmLabel: 'Download',
+      destructive: false,
+      action: async () => {
+        await downloadSubtitle(api, kind, id, result)
+        search.reset()
+        await queries.invalidateQueries({ queryKey: ['subtitles', 'detail', kind, id] })
+      },
+    })
+
+  return (
+    <Section title="Subtitles">
+      <QueryView
+        query={detail}
+        loading={<SkeletonRows rows={2} label="Loading subtitles" />}
+        empty={{ when: (data) => data.sidecars.length === 0 && !data.wanted.some((row) => row.status === 'wanted'), title: 'No subtitle files', note: 'None are saved beside the video and none are wanted.' }}>
+        {(data) => (
+          <List>
+            {data.sidecars.map((sidecar) => (
+              <ListRow key={sidecar.path} title={subtitleLabel(sidecar)} subtitle={[sidecar.format.toUpperCase(), sidecar.source].filter(Boolean).join(' · ')} />
+            ))}
+            {data.wanted
+              .filter((row) => row.status === 'wanted')
+              .map((row) => (
+                <ListRow
+                  key={`${row.language}:${row.forced}:${row.hi}`}
+                  wrap
+                  title={subtitleLabel(row)}
+                  subtitle={row.error || (row.nextAttemptAt ? `Next search ${formatRelative(row.nextAttemptAt)}` : undefined)}
+                  trailing={<StatusLabel status={statuses.missing} />}
+                />
+              ))}
+          </List>
+        )}
+      </QueryView>
+      {can('subtitles.write') && (
+        <View style={{ gap: space.md }}>
+          <Button label={search.data ? 'Search again' : 'Search for subtitles'} variant="outline" busy={search.isPending} onPress={() => search.mutate()} />
+          {search.error && <ErrorState error={search.error} onRetry={() => search.mutate()} />}
+          {search.data?.warnings.map((warning) => (
+            <Callout key={warning} tone="warning">
+              {warning}
+            </Callout>
+          ))}
+          {search.data?.results.length === 0 && <EmptyState title="No subtitles found" note="The providers had nothing for the wanted languages." />}
+          {search.data && search.data.results.length > 0 && (
+            <List>
+              {search.data.results.slice(0, 30).map((result) => (
+                <ListRow
+                  key={`${result.providerId}:${result.fileId}`}
+                  wrap
+                  title={`${subtitleLabel(result)} · ${result.providerName}`}
+                  subtitle={[result.release || result.fileName, `${result.downloads.toLocaleString()} downloads`].filter(Boolean).join(' · ')}
+                  onPress={() => choose(result)}
+                />
+              ))}
+            </List>
+          )}
+        </View>
+      )}
+    </Section>
+  )
+}

@@ -26,6 +26,7 @@ export const statuses = {
   comingSoon: (date?: string | null): Status => ({ label: date ? `Coming soon · ${formatDate(date)}` : 'Coming soon', tone: 'neutral' }),
   downloading: (percent?: number | null): Status => ({ label: percent == null || !Number.isFinite(percent) ? 'Downloading' : `Downloading ${Math.floor(percent)}%`, tone: 'signal', live: true }),
   importing: { label: 'Importing', tone: 'signal', live: true },
+  paused: { label: 'Paused', tone: 'neutral' },
   upgradeWanted: { label: 'Upgrade wanted', tone: 'info' },
   unmonitored: { label: 'Unmonitored', tone: 'faint' },
   failed: (reason?: string | null): Status => ({ label: reason ? `Failed — ${reason}` : 'Failed', tone: 'destructive' }),

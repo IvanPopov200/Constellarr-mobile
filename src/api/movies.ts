@@ -1,0 +1,108 @@
+import type { ApiClient } from '@/api/client'
+
+// Mirrors backend/internal/movies and metadata types and frontend/src/lib/movies-api.ts.
+
+export type Title = {
+  imdbId: string
+  title: string
+  year: number
+  type: string
+  // "2026-12-08" or OMDb's "08 Dec 2026".
+  released: string
+  rating: number | null
+  votes: number
+  // Minutes, as the metadata provider gives it.
+  runtime: number
+  directors: string[] | null
+  cast: string[] | null
+  genres: string[] | null
+  languages: string[] | null
+  countries: string[] | null
+  certification: string
+  poster: string
+  plot: string
+  totalSeasons?: number
+  ratings?: { source: string; value: string }[] | null
+}
+
+export type MediaFile = {
+  rootId: string
+  path: string
+  size: number
+  quality: string
+  score: number
+  importedAt: string
+  // The catalog lists it but it is not on disk.
+  missing?: boolean
+}
+
+export type Movie = {
+  id: string
+  metadata: Title
+  monitored: boolean
+  autoDownload: boolean
+  profileId: string
+  rootId: string
+  tags: string[] | null
+  collection: string
+  files: MediaFile[] | null
+  // available, cutoff-unmet, wanted, missing (not yet available), unmonitored, downloading, importing, paused, cancelled, failed, import-failed
+  status: string
+  addedAt: string
+  updatedAt: string
+  lastSearchAt: string | null
+  error: string
+  jobId?: string
+  jobProtocol?: 'torrent' | 'usenet'
+  // Percent of the running transfer; absent while queued or processing.
+  progress?: number
+}
+
+export type HistoryEntry = { id: number; type: string; message: string; createdAt: string; episodeId?: string }
+
+export type ReleaseDecision = {
+  details: { quality: string; resolution: number; source: string; codec: string; audio: string; hdr: string; language: string; group: string; edition: string; proper: boolean }
+  score: number
+  rank: number
+  allowed: boolean
+  upgrade: boolean
+  reasons: string[] | null
+}
+
+export type Release = {
+  id: string
+  title: string
+  size: number
+  published: string
+  protocol?: 'usenet' | 'torrent'
+  source?: string
+  seeders?: number
+  decision: ReleaseDecision
+  // TV only: false when the profile forbids downloading it anyway.
+  overridable?: boolean
+  pack?: boolean
+}
+
+// Go nil slices arrive as null.
+export const list = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) ? value : [])
+
+const path = (id: string, suffix = '') => `/movies/${encodeURIComponent(id)}${suffix}`
+
+export const listMovies = async (client: ApiClient, signal?: AbortSignal) => list(await client.get<Movie[] | null>('/movies', { signal }))
+
+export const getMovie = (client: ApiClient, id: string, signal?: AbortSignal) => client.get<Movie>(path(id), { signal })
+
+// The server takes the whole movie back.
+export const setMovieMonitored = (client: ApiClient, movie: Movie, monitored: boolean) => client.put<Movie>(path(movie.id), { ...movie, monitored })
+
+export const refreshMovie = (client: ApiClient, id: string) => client.post<Movie>(path(id, '/refresh'))
+
+// deleteFiles moves the files and their subtitles into the library folder's .recycle folder.
+export const deleteMovie = (client: ApiClient, id: string, deleteFiles: boolean) => client.delete<{ ok: boolean }>(path(id), { query: { deleteFiles } })
+
+export const searchMovieReleases = async (client: ApiClient, id: string) => list(await client.post<Release[] | null>(path(id, '/search')))
+
+// A release the profile rejects needs override, which the person confirmed.
+export const grabMovieRelease = (client: ApiClient, id: string, release: Release) => client.post<unknown>(path(id, '/grab'), { releaseId: release.id, override: !release.decision.allowed })
+
+export const movieHistory = async (client: ApiClient, id: string, signal?: AbortSignal) => list(await client.get<HistoryEntry[] | null>(path(id, '/history'), { signal }))
