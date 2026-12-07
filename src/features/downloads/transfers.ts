@@ -31,8 +31,8 @@ export type Transfer = {
   actions: Action[]
 }
 
-// retry also resumes a failed torrent import; dismiss clears a Usenet failure; delete removes a torrent with its files.
-export type Action = 'pause' | 'resume' | 'retry' | 'cancel' | 'dismiss' | 'remove' | 'delete'
+// reimport prepares a seeding torrent's files for the library again; dismiss clears a Usenet failure; delete removes a torrent with its files.
+export type Action = 'pause' | 'resume' | 'retry' | 'reimport' | 'cancel' | 'dismiss' | 'remove' | 'delete'
 
 export function jobActions(job: Job): Action[] {
   const live = job.status !== 'completed' && job.status !== 'failed' && job.status !== 'cancelled'
@@ -49,11 +49,15 @@ export function jobActions(job: Job): Action[] {
 export function torrentActions(job: TorrentJob): Action[] {
   const extracting = job.processing?.state === 'pending' || job.processing?.state === 'running'
   const done = (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') && !extracting
-  const stopped = job.status === 'failed' || job.status === 'cancelled' || job.processing?.state === 'failed'
+  const importFailed = job.processing?.state === 'failed'
+  // The server retries a seeding torrent's extraction while it keeps seeding; anything else goes back into the queue.
+  const reimport = importFailed && job.status === 'seeding'
+  const stopped = job.status === 'failed' || job.status === 'cancelled' || (importFailed && !reimport)
   return [
     job.status === 'paused' && 'resume',
     !done && job.status !== 'paused' && 'pause',
     stopped && 'retry',
+    reimport && 'reimport',
     !done && job.status !== 'seeding' && 'cancel',
     (done || job.status === 'seeding') && 'remove',
     (done || job.status === 'seeding') && 'delete',
@@ -232,3 +236,13 @@ export const patchJobs = (jobs: Job[], progress: Progress) =>
 
 export const patchTorrents = (torrents: TorrentJob[], progress: Progress) =>
   patch(torrents, progress.id, (job) => ({ bytesDone: doneBytes(job.bytesTotal, progress.percent), downloadRate: progress.bytesPerSecond, etaSeconds: progress.remainingSeconds }))
+
+// Progress heard while a list loaded may be newer than the response; it applies only to a row still in that state and behind it.
+export function replayProgress<T extends Job | TorrentJob>(rows: T[], heard: Iterable<Progress>, apply: (rows: T[], progress: Progress) => T[] | undefined) {
+  let next = rows
+  for (const progress of heard) {
+    const row = next.find((item) => item.id === progress.id)
+    if (row?.status === progress.state && row.bytesDone < doneBytes(row.bytesTotal, progress.percent)) next = apply(next, progress) ?? next
+  }
+  return next
+}

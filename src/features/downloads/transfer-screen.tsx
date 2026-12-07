@@ -45,7 +45,7 @@ export function TransferScreen() {
   const detail = useTorrentDetail(params.id, torrent)
   const paused = policy.data?.effective.paused ?? false
   const job = torrent ? undefined : usenet.data?.find((item) => item.id === params.id)
-  // The list carries live progress and the library link; the detail adds peers and per-file progress.
+  // The list carries live progress and the library link; the polled detail adds peers, upload, seeding, and per-file progress.
   const torrentJob = torrent ? (torrents.data?.find((item) => item.id === params.id) ?? detail.data?.job) : undefined
   const transfer = job ? fromJob(job, paused) : torrentJob ? fromTorrent(torrentJob, paused) : undefined
   const list = torrent ? torrents : usenet
@@ -92,14 +92,14 @@ export function TransferScreen() {
       <List>
         <Figure label="Size" value={formatBytes(transfer.bytesTotal > 0 ? transfer.bytesTotal : null)} />
         {transfer.group === 'active' && <Figure label="Downloaded" value={transfer.bytesTotal > 0 ? `${formatBytes(transfer.bytesDone)} · ${transfer.percent ?? 0}%` : unknown} />}
-        {transfer.bytesPerSecond > 0 && <Figure label="Speed" value={formatSpeed(transfer.bytesPerSecond)} />}
-        {transfer.remainingSeconds !== null && <Figure label="Time left" value={formatDuration(transfer.remainingSeconds)} />}
+        {transfer.group === 'active' && <Figure label="Speed" value={transfer.bytesPerSecond > 0 ? formatSpeed(transfer.bytesPerSecond) : unknown} />}
+        {transfer.group === 'active' && <Figure label="Time left" value={transfer.remainingSeconds !== null ? formatDuration(transfer.remainingSeconds) : unknown} />}
         <Figure label="Added" value={formatRelative(transfer.addedAt)} />
         {transfer.group !== 'active' && <Figure label="Finished" value={formatRelative(transfer.finishedAt)} />}
         {job && job.segmentsTotal > 0 && <Figure label="Segments" value={`${job.segmentsDone.toLocaleString()} of ${job.segmentsTotal.toLocaleString()}`} />}
         {job && job.missingSegments > 0 && <Figure label="Missing segments" value={job.missingSegments.toLocaleString()} />}
       </List>
-      {torrentJob && <Seeding job={torrentJob} />}
+      {torrentJob && <Seeding job={detail.data?.job ?? torrentJob} />}
       <Files job={job} torrent={detail.data?.job ?? torrentJob} />
       {torrent && detail.data && <Peers peers={detail.data.peers} />}
       <View style={styles.release}>
@@ -137,7 +137,7 @@ function Seeding({ job }: { job: TorrentJob }) {
     <List>
       <Figure label="Peers" value={`${job.peers.toLocaleString()} · ${job.seeds.toLocaleString()} seeding`} />
       <Figure label="Uploaded" value={formatBytes(job.uploaded)} />
-      {job.uploadRate > 0 && <Figure label="Upload speed" value={formatSpeed(job.uploadRate)} />}
+      <Figure label="Upload speed" value={job.uploadRate > 0 ? formatSpeed(job.uploadRate) : unknown} />
       <Figure label="Ratio" value={ratio(job.ratio)} />
       {job.status === 'seeding' && <Figure label="Seeding" value={`${formatDuration(job.seedingElapsedSeconds)} · ${seedRule(job)}`} />}
       {job.private && <Figure label="Tracker" value="Private" />}

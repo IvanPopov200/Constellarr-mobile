@@ -10,10 +10,11 @@ declare module '@tanstack/react-query' {
 }
 
 // The roots a change event makes stale; screens built from several areas (calendar, explore, home) follow their sources.
+// A finished import changes only the library, yet ends a transfer's Importing state (backlog), so transfers follow it too.
 export const staleAfter: Record<ChangeTopic, QueryRoot[]> = {
-  movies: ['movies', 'calendar', 'explore', 'home'],
-  tv: ['tv', 'calendar', 'explore', 'home'],
-  music: ['music', 'calendar', 'home'],
+  movies: ['movies', 'calendar', 'explore', 'home', 'downloads', 'torrents'],
+  tv: ['tv', 'calendar', 'explore', 'home', 'downloads', 'torrents'],
+  music: ['music', 'calendar', 'home', 'downloads', 'torrents'],
   subtitles: ['subtitles'],
   downloads: ['downloads', 'home'],
   torrents: ['torrents', 'home'],
