@@ -124,6 +124,25 @@ it('lets a load under way, such as a calendar window, finish and then refetches 
   stop()
 })
 
+it('refreshes an idle list at once while a slow detail of the same root is still loading', async () => {
+  const { fetcher, send } = server()
+  const { stop, queries } = watch(fetcher)
+  let answer!: () => void
+  const detail = new QueryObserver(queries, { queryKey: ['movies', 'detail', '7'], queryFn: () => new Promise((resolve) => (answer = () => resolve({}))) })
+  const list = jest.fn(async () => [])
+  const movies = new QueryObserver(queries, { queryKey: ['movies', 'list'], queryFn: list, staleTime: Infinity })
+  const unsubscribe = [detail.subscribe(() => undefined), movies.subscribe(() => undefined)]
+  await jest.advanceTimersByTimeAsync(0)
+  list.mockClear()
+  send(hello)
+  send('event: movies\ndata: {}\n\n')
+  await jest.advanceTimersByTimeAsync(300)
+  expect(list).toHaveBeenCalledTimes(1)
+  answer()
+  unsubscribe.forEach((off) => off())
+  stop()
+})
+
 it('delivers nothing and refreshes nothing once stopped, even a change already received', async () => {
   const { fetcher, send } = server()
   const { stop, onEvent, invalidated } = watch(fetcher)

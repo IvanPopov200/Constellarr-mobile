@@ -72,11 +72,18 @@ export function watchEvents({ client, queries, opened, onEvent, onConnected, rec
   }
 }
 
-// Refreshes what matches without cancelling a fetch under way, such as a calendar window loading: it finishes first, and
-// is then fetched again, since it may have read before the change. Only a deliberate reset cancels paging.
+// Refreshes what matches without cancelling a fetch under way, such as a calendar window loading: idle queries refetch at
+// once, and each busy one finishes first and is then fetched again on its own, since it may have read before the change, so
+// a slow query holds back only itself. Only a deliberate reset cancels paging.
 export async function refreshQueries(queries: QueryClient, filters: QueryFilters, signal?: AbortSignal) {
-  await Promise.all(queries.getQueryCache().findAll(filters).map((query) => query.promise?.catch(() => undefined)))
-  if (!signal?.aborted) await queries.invalidateQueries(filters, { cancelRefetch: false })
+  const busy = queries.getQueryCache().findAll(filters).filter((query) => query.state.fetchStatus !== 'idle')
+  await Promise.all([
+    queries.invalidateQueries({ ...filters, fetchStatus: 'idle' }),
+    ...busy.map(async (query) => {
+      await query.promise?.catch(() => undefined)
+      if (!signal?.aborted) await queries.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+    }),
+  ])
 }
 
 // A query refused with 401 may mean the token was revoked, or only that Jellyfin refused; one refused with 403 may mean the
