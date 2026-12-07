@@ -73,7 +73,7 @@ export function useStorage() {
   return useQuery({ queryKey: keys.storage, queryFn: ({ signal }) => getStorage(client, signal), enabled: can('settings.read') })
 }
 
-// Peers, per-file progress, upload, and seeding time have no event (backlog), so the open detail polls even while the stream is up.
+// Peers, per-file progress, upload, and seeding time have no event, so the open detail polls even while the stream is up.
 export function useTorrentDetail(id: string, enabled: boolean) {
   const client = useApi()
   return useQuery({ queryKey: keys.torrent(id), queryFn: ({ signal }) => getTorrent(client, id, signal), enabled, refetchInterval: 5_000 })
