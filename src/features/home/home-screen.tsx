@@ -63,7 +63,7 @@ function Home({ sections }: { sections: Sections }) {
         </Callout>
       ) : null}
 
-      <PartView title="Downloading now" part={view.transfers} onRetry={() => Promise.all([home.usenet.refetch(), home.torrents.refetch()])} quiet>
+      <PartView title="Downloading now" part={view.transfers} onRetry={() => Promise.all([home.usenet.refetch(), home.torrents.refetch(), home.policy.refetch()])} quiet>
         {(rows) => <Downloading transfers={rows} shown={shownTransfers} />}
       </PartView>
       <PartView title="Recently added" part={view.recent} onRetry={() => Promise.all([home.movies.refetch(), home.series.refetch()])} posters>
