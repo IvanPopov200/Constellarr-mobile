@@ -5,6 +5,8 @@ const session = { serverURL: 'https://jf.example/', userId: 'u1', accessToken: '
 const item = { Name: 'Pilot', SeriesName: 'The Show', ParentIndexNumber: 1, IndexNumber: 2, RunTimeTicks: 36_000_000_000, UserData: { PlaybackPositionTicks: 6_000_000_000 } }
 const source = { Id: 'src1', MediaStreams: [{ Type: 'Subtitle', Index: 3, IsExternal: true, Codec: 'subrip', DisplayTitle: 'English' }, { Type: 'Subtitle', Index: 2, Codec: 'ass' }] }
 
+const allow = async () => true
+
 type Route = (url: string, init: RequestInit) => unknown
 
 // One stub serves Constellarr and Jellyfin; each route answers JSON, a status number, or a whole Response.
@@ -32,7 +34,7 @@ const standard = (info: unknown = { MediaSources: [source], PlaySessionId: 'ps1'
 describe('loadPlayback', () => {
   it('plays the original file and reads resume, runtime, titles, and external subtitles', async () => {
     const { fetcher, client, calls } = server(standard())
-    const playback = await loadPlayback(client, { kind: 'episode', seriesId: 's1', episodeId: 'e1' }, undefined, fetcher)
+    const playback = await loadPlayback(client, { kind: 'episode', seriesId: 's1', episodeId: 'e1' }, allow, undefined, fetcher)
     expect(playback).toMatchObject({
       itemId: 'it1',
       mediaSourceId: 'src1',
@@ -56,7 +58,7 @@ describe('loadPlayback', () => {
   it('asks for a converted stream with a profile and keeps the token Jellyfin put in it', async () => {
     const transcoding = { MediaSources: [{ Id: 'src1', TranscodingUrl: '/videos/it1/master.m3u8?ApiKey=jf_secret' }], PlaySessionId: 'ps2' }
     const { fetcher, client, calls } = server(standard(transcoding))
-    const playback = await loadPlayback(client, { kind: 'movie', id: 'm1' }, 8_000_000, fetcher)
+    const playback = await loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, 8_000_000, fetcher)
     expect(playback).toMatchObject({ method: 'Transcode', source: 'https://jf.example/videos/it1/master.m3u8?ApiKey=jf_secret', subtitle: undefined })
     const body = JSON.parse(calls.find(({ url }) => url.includes('/PlaybackInfo'))!.init.body as string)
     expect(body).toMatchObject({ UserId: 'u1', MaxStreamingBitrate: 8_000_000, EnableDirectPlay: false, EnableDirectStream: false, DeviceProfile: { MaxStreamingBitrate: 8_000_000 } })
@@ -68,12 +70,12 @@ describe('loadPlayback', () => {
     ['/videos/it1/master.m3u8?api_key=jf_secret&a=1', 'https://jf.example/videos/it1/master.m3u8?ApiKey=jf_secret&a=1'],
   ])('gives the converted stream %s the token as ApiKey, which Jellyfin 12 requires', async (TranscodingUrl, expected) => {
     const { fetcher, client } = server(standard({ MediaSources: [{ Id: 'src1', TranscodingUrl }], PlaySessionId: 'ps2' }))
-    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, 8_000_000, fetcher)).resolves.toMatchObject({ source: expected })
+    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, 8_000_000, fetcher)).resolves.toMatchObject({ source: expected })
   })
 
   it('plays the original file even when Jellyfin offers a converted stream for it', async () => {
     const { fetcher, client } = server(standard({ MediaSources: [{ ...source, TranscodingUrl: '/videos/it1/master.m3u8?ApiKey=jf_secret' }], PlaySessionId: 'ps1' }))
-    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher)).resolves.toMatchObject({
+    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, undefined, fetcher)).resolves.toMatchObject({
       method: 'DirectPlay',
       source: 'https://jf.example/Videos/it1/stream?static=true&mediaSourceId=src1&PlaySessionId=ps1&ApiKey=jf_secret',
     })
@@ -81,16 +83,16 @@ describe('loadPlayback', () => {
 
   it.each(['Dvd', 'BluRay'])('keeps a %s source out of Original, which Jellyfin would convert, and offers conversion', async (VideoType) => {
     const { fetcher, client } = server(standard({ MediaSources: [{ ...source, VideoType }], PlaySessionId: 'ps1' }))
-    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher).catch((error: unknown) => error)
+    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, undefined, fetcher).catch((error: unknown) => error)
     expect(needs(failure, 'conversionRequired')).toBe(true)
     const converted = { MediaSources: [{ Id: 'src1', VideoType, TranscodingUrl: '/videos/it1/master.m3u8' }], PlaySessionId: 'ps2' }
-    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, 8_000_000, server(standard(converted)).fetcher)).resolves.toMatchObject({ method: 'Transcode' })
+    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, 8_000_000, server(standard(converted)).fetcher)).resolves.toMatchObject({ method: 'Transcode' })
   })
 
   it('asks for the Jellyfin password, in its own words, when Constellarr says Quick Connect is off', async () => {
     const refused = new Response(JSON.stringify({ error: 'Jellyfin Quick Connect is off at https://jf.example', passwordRequired: true }), { status: 409 })
     const { fetcher, client } = server({ ...standard(), '/api/v1/playback/session': () => refused })
-    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher).catch((error: unknown) => error)
+    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, undefined, fetcher).catch((error: unknown) => error)
     expect(needs(failure, 'passwordRequired')).toBe(true)
     expect(failure).toMatchObject({ status: 409, message: expect.stringContaining('needs your Jellyfin password once') })
     expect((failure as Error).message).not.toContain('jf.example')
@@ -98,7 +100,7 @@ describe('loadPlayback', () => {
 
   it('says Jellyfin lacks the title when Constellarr cannot find it there', async () => {
     const { fetcher, client } = server({ ...standard(), '/api/v1/movies/m1/playback': 404 })
-    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher)).rejects.toMatchObject({ kind: 'notFound', message: 'Jellyfin does not have this title yet.' })
+    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, undefined, fetcher)).rejects.toMatchObject({ kind: 'notFound', message: 'Jellyfin does not have this title yet.' })
   })
 
   it.each([
@@ -110,7 +112,7 @@ describe('loadPlayback', () => {
   ])('shows its own sentence, never Constellarr\'s, when %s answers %i', async (path, status, message) => {
     const leaky = new Response(JSON.stringify({ error: 'could not open https://jf.example/Videos/1/stream?ApiKey=jf_secret' }), { status })
     const { fetcher, client } = server({ ...standard(), [path]: () => leaky })
-    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher).catch((error: unknown) => error)
+    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, undefined, fetcher).catch((error: unknown) => error)
     expect(failure).toMatchObject({ message, status })
     expect(needs(failure, 'passwordRequired')).toBe(false)
   })
@@ -120,7 +122,7 @@ describe('loadPlayback', () => {
     [{ ErrorCode: 'NotAllowed' }, 'Jellyfin has no playable file for this title.'],
   ])('refuses an answer with nothing to play', async (info, message) => {
     const { fetcher, client } = server(standard(info))
-    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher)).rejects.toMatchObject({ message })
+    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, undefined, fetcher)).rejects.toMatchObject({ message })
   })
 
   it('never puts the Jellyfin token in an error', async () => {
@@ -128,7 +130,7 @@ describe('loadPlayback', () => {
       if (url.includes('/api/v1/')) return new Response(JSON.stringify(url.includes('session') ? session : { itemId: 'it1' }))
       throw new TypeError(`Network request failed for ${url}`)
     }) as unknown as typeof fetch
-    const failure = await loadPlayback(createClient({ serverURL: 'http://nas', token: 'ctlr' }, failing), { kind: 'movie', id: 'm1' }, undefined, failing).catch((error: unknown) => error)
+    const failure = await loadPlayback(createClient({ serverURL: 'http://nas', token: 'ctlr' }, failing), { kind: 'movie', id: 'm1' }, allow, undefined, failing).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(ApiError)
     expect((failure as Error).message).not.toContain('jf_secret')
   })
@@ -138,7 +140,7 @@ describe('loadPlayback', () => {
     ['an opaque redirect', Object.defineProperty(new Response(null), 'type', { value: 'opaqueredirect' })],
   ])('never follows %s with the Jellyfin sign-in', async (_, answer) => {
     const { fetcher, client, calls } = server({ ...standard(), '/Items/it1': () => answer })
-    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher).catch((error: unknown) => error)
+    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, undefined, fetcher).catch((error: unknown) => error)
     expect(failure).toMatchObject({ kind: 'redirected', message: expect.stringContaining('Jellyfin redirected') })
     expect((failure as Error).message).not.toContain('sso.example')
     expect(calls.filter(({ url }) => url.startsWith('https://jf.example')).every(({ init }) => init.redirect === 'manual')).toBe(true)
@@ -150,12 +152,21 @@ describe('loadPlayback', () => {
     expect(calls[0].init.redirect).toBe('manual')
   })
 
+  it('asks before the Jellyfin token crosses the internet in the clear, and sends nothing when declined', async () => {
+    const { fetcher, client, calls } = server({ ...standard(), '/api/v1/playback/session': { ...session, serverURL: 'http://jf.example' } })
+    const mayReach = jest.fn(async () => false)
+    const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, mayReach, undefined, fetcher).catch((error: unknown) => error)
+    expect(mayReach).toHaveBeenCalledWith('http://jf.example')
+    expect(failure).toMatchObject({ kind: 'invalid', message: expect.stringContaining('https://') })
+    expect(calls.some(({ url }) => url.startsWith('http://jf.example'))).toBe(false)
+  })
+
   it.each([
     [401, 'unauthorized'],
     [500, 'server'],
   ])('turns Jellyfin %i into a %s error', async (status, kind) => {
     const { fetcher, client } = server({ ...standard(), '/Items/it1': status })
-    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, undefined, fetcher)).rejects.toMatchObject({ kind, status })
+    await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, undefined, fetcher)).rejects.toMatchObject({ kind, status })
   })
 })
 

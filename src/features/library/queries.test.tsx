@@ -65,9 +65,13 @@ describe('usePlaybackSupported', () => {
 
   it('keeps Play disabled while asking, and asks again after a 404 when the next screen opens or the app returns', async () => {
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    answers(404, 404, 200)
+    // The first answer waits until Play has been seen disabled, since mounting may already flush a settled fetch.
+    let answer!: (response: Response) => void
+    mockFetch.mockReturnValueOnce(new Promise<Response>((resolve) => (answer = resolve)))
+    answers(404, 200)
     const first = await mounted(queries)
     expect(first.result.current).toBeUndefined()
+    answer(new Response('{}', { status: 404 }))
     await waitFor(() => expect(first.result.current).toBe('unsupported'))
     const next = await mounted(queries)
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2))

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { ActivityIndicator, Alert, View } from 'react-native'
 
 import { deviceRegion, getExplore, getTitle, searchTitles, type SearchTitle, type TitleType } from '@/api/discovery'
-import { ExploreNotAllowed, useExploreAllowed } from '@/features/explore/access'
+import { ExploreAccess, useExploreAllowed } from '@/features/explore/access'
 import { cardHref, Rail } from '@/features/explore/rail'
 import { notSetUp } from '@/features/explore/state'
 import { useApi } from '@/session/session'
@@ -92,7 +92,7 @@ export function ExploreScreen() {
   const allowed = useExploreAllowed()
   const explore = useQuery({ queryKey: ['explore', 'rows', region], queryFn: ({ signal }) => getExplore(client, region, signal), enabled: allowed })
   const reason = explore.data === undefined && notSetUp(explore.error)
-  if (!allowed) return <ExploreNotAllowed />
+  if (!allowed) return <ExploreAccess />
   return (
     <>
       <Stack.SearchBar placeholder="Search movies and TV" onChangeText={(event) => setSearch(event.nativeEvent.text)} onCancelButtonPress={() => setSearch('')} />

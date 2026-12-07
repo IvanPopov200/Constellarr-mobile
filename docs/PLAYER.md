@@ -72,7 +72,9 @@ engine's confirmed clock is reported, so a seek that never lands cannot move the
 resume point or mark the title watched, and a quality switch or retry resumes from it. A seek is kept apart from that clock: for five seconds after it, only
 samples near the seek or where it landed are believed; later, a sample that
 breaks from the clock is believed once the next one follows on from it, which
-admits a lock-screen seek but never a lone stale sample. Any stop, a close included,
+admits a lock-screen seek but never a lone stale sample. A sample that merely continues
+the clock a seek left, which is how a seek libVLC ignored shows, never lands it, unless the
+seek moved too little to tell the two apart. Any stop, a close included,
 while the load position or a seek is still unconfirmed reports the confirmed clock
 marked `Failed` and is never the end of the film. After a playback error
 nothing more is reported but a stop marked `Failed`, so Jellyfin neither moves the
@@ -96,7 +98,10 @@ as extra tracks, and `/Sessions/Playing*` for progress. Media addresses carry th
 token as `ApiKey`, because Jellyfin 12 refuses the legacy `api_key`. Requests the app
 sends to Jellyfin never follow a redirect: Android drops `Authorization` when one leaves
 the origin but keeps `X-Emby-Authorization`, so a proxy's sign-in page would receive the
-token. A redirect is a failure that names no address. libVLC fetches the stream and
+token. A redirect is a failure that names no address. Constellarr may be on https while
+the Jellyfin address it hands over is plain http across the internet, so each load asks
+before the token first goes to Jellyfin, with the same "Not encrypted" warning as a
+password (`maySendSecret`); declining stops playback and says why. libVLC fetches the stream and
 subtitle addresses itself and follows redirects, with no option to stop it; it sends no
 token header, but the token in the query reaches a redirect's target whenever the
 `Location` repeats the address, as a sign-in page's return link does. The app cannot

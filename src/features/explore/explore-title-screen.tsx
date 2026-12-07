@@ -6,7 +6,7 @@ import { PixelRatio, ScrollView, StyleSheet, View, useWindowDimensions } from 'r
 
 import { addTitle, getTitle, getTitleRows, requestTitle, type AddChoice, type ExploreCard, type TitleType, type TitleView } from '@/api/discovery'
 import { latestRequestFor, listRequests } from '@/api/requests'
-import { ExploreNotAllowed, useExploreAllowed } from '@/features/explore/access'
+import { ExploreAccess, useExploreAllowed } from '@/features/explore/access'
 import { AddChoices, chosenPlaces, useAddOptions } from '@/features/explore/add-choices'
 import { cardHref, Rail } from '@/features/explore/rail'
 import { cardStatus, defaultChoice, describeAdd, notSetUp, requestState, titleAction } from '@/features/explore/state'
@@ -225,7 +225,7 @@ export function ExploreTitleScreen() {
     return (
       <>
         <Stack.Screen options={{ title: '', headerLargeTitle: false }} />
-        <ExploreNotAllowed />
+        <ExploreAccess />
       </>
     )
   if (view.data) return <TitlePage view={view.data} refetch={view.refetch} />

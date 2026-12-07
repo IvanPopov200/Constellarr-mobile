@@ -167,13 +167,18 @@ describe('describeApproval', () => {
     expect(describeApproval('Inception', movie(true), entry({ complete: true }))).toMatch(/already has its files, so nothing new is downloaded/)
     expect(describeApproval('Inception', { ...movie(true), profileId: 'hd' }, entry({ complete: true }))).toMatch(/nothing new is downloaded/)
   })
-  it('never promises no download when another quality profile may want a better copy', () => {
+  it('never promises no download when monitoring or another quality profile may want a better copy', () => {
     const uhd = { ...movie(true), profileId: 'uhd' }
     expect(describeApproval('Inception', uhd, entry({ complete: true }), { profile: '4K' })).toBe(
-      'Inception is already in the library; it will use 4K quality. It already has its files, but the new quality profile may want a better copy: Constellarr may search for one and download it.',
+      'Inception is already in the library; it will use 4K quality. It already has its files, but its quality profile may want a better copy: Constellarr may search for one and download it.',
     )
     expect(describeApproval('Inception', uhd, entry({ complete: true, autoDownload: false }))).toMatch(/would wait in Wanted/)
     expect(describeApproval('Dark', { ...none, profileId: 'uhd' }, entry({ complete: true }))).not.toMatch(/nothing new/)
+    // Unmonitored files count as complete whatever their quality, so monitoring them may start an upgrade under the same profile.
+    expect(describeApproval('Inception', { ...movie(true), profileId: 'hd' }, entry({ monitored: false, complete: true }))).toBe(
+      'Inception is already in the library. It will be monitored. It already has its files, but its quality profile may want a better copy: Constellarr may search for one and download it.',
+    )
+    expect(describeApproval('Inception', movie(true), entry({ monitored: false, complete: true, autoDownload: false }))).toMatch(/would wait in Wanted/)
   })
   it('leads with the download an existing title may start when whether it is in the library is unknown', () => {
     expect(describeApproval('Inception', movie(false), undefined)).toBe(
