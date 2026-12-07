@@ -10,7 +10,11 @@ describe('normalizeServerURL', () => {
     expect(normalizeServerURL('http://[FD12::1]:8080')).toEqual({ value: 'http://[fd12::1]:8080' })
   })
 
-  it.each(['', '192.168.1.10:8080', 'ftp://nas', 'http://user:pw@nas', 'http://nas/?x=1', 'http://nas/#top', 'http://exаmple.com', 'http://nas server'])('refuses %j', (input) => {
+  it('keeps a zone id only on an IPv6 literal', () => {
+    expect(normalizeServerURL('http://[FE80::1%25en0]:8080/')).toEqual({ value: 'http://[fe80::1%25en0]:8080' })
+  })
+
+  it.each(['', '192.168.1.10:8080', 'ftp://nas', 'http://user:pw@nas', 'http://nas/?x=1', 'http://nas/#top', 'http://exаmple.com', 'http://nas server', 'http://10.0.0.1%2e.attacker.example', 'http://nas%2fx', 'http://[fe80::1%en0]', 'http://[1:2:3]', 'http://[::1::2]', 'http://nas:0', 'http://nas:70000', 'http://nas\\@evil.example'])('refuses %j', (input) => {
     expect(normalizeServerURL(input)).toHaveProperty('error')
   })
 })
@@ -98,6 +102,12 @@ describe('sendsInTheClear', () => {
     'http://[::ffff:192.168.1.10]',
     'http://nas.local:8080',
     'http://nas.tailnet-1234.ts.net',
+    'http://nas.local.',
+    'http://localhost:8080',
+    'http://[0:0:0:0:0:0:0:1]',
+    'http://[0000::0001]',
+    'http://[::ffff:c0a8:10a]',
+    'http://[::FFFF:0A00:0001]:8080',
   ])('lets %s sign in without a warning', (url) => {
     expect(sendsInTheClear(url)).toBe(false)
   })
@@ -119,7 +129,19 @@ describe('sendsInTheClear', () => {
     'http://nas.local.example.com',
     'http://ts.net.example.com',
     'http://local',
+    'http://10.0.0.1%2e.attacker.example',
+    'http://192.168.1.1%25.attacker.example',
+    'http://[2001:db8::1%25.local]',
+    'http://[::ffff:808:808]',
+    'http://[::2]',
+    'http://nas\\@evil.example',
+    'HTTP://8.8.8.8',
   ])('warns before sending credentials to %s', (url) => {
     expect(sendsInTheClear(url)).toBe(true)
+  })
+
+  it('classifies a full stream URL by its host alone', () => {
+    expect(sendsInTheClear('http://192.168.1.10:8080/api/v1/stream/7?token=x')).toBe(false)
+    expect(sendsInTheClear('http://media.example.com/api/v1/stream/7?token=x')).toBe(true)
   })
 })

@@ -2,15 +2,27 @@ import type { Connection } from '@/api/client'
 
 export type Parsed<T> = { value: T } | { error: string }
 
+// scheme://host[:port] and what follows: a host name, an IPv4 address, or a bracketed IPv6 address whose zone id (%25en0)
+// is the only place a % may appear. One parse serves the address shown, the one contacted, and the cleartext check.
+const authority = /^(https?):\/\/(?:\[([\da-f:.]+)(?:%25([\w.~-]+))?\]|([\w-]+(?:\.[\w-]+)*\.?))(?::(\d{1,5}))?(?=[/?#]|$)(.*)$/i
+
+function parseAuthority(url: string) {
+  const match = authority.exec(url)
+  if (!match) return null
+  const [, scheme, v6, zone, name, port, rest] = match
+  if ((v6 && !ipv6Groups(v6)) || (port && !(Number(port) >= 1 && Number(port) <= 65535))) return null
+  const host = v6 ? `[${v6.toLowerCase()}${zone ? `%25${zone}` : ''}]` : name.toLowerCase()
+  return { scheme: scheme.toLowerCase(), host, v6: v6?.toLowerCase(), name: name?.toLowerCase(), port, rest }
+}
+
 // Accepts what the web app accepts for a phone-reachable address: http(s), a host, a plain base path. The scheme and
 // host are lower-cased and must be ASCII, so the address shown before signing in is exactly the one contacted.
 export function normalizeServerURL(input: string): Parsed<string> {
   const trimmed = input.trim()
   if (!trimmed) return { error: 'Enter the address of your Constellarr server.' }
-  const match = /^(https?):\/\/([\w.~%:[\]-]+)(\/[^?#\s]*)?$/i.exec(trimmed)
-  if (!match) return { error: 'Enter a full address, for example http://192.168.1.10:8080.' }
-  const [, scheme, host, path = ''] = match
-  return { value: `${scheme.toLowerCase()}://${host.toLowerCase()}${path.replace(/\/+$/, '')}` }
+  const parsed = parseAuthority(trimmed)
+  if (!parsed || !/^(\/[^?#\s]*)?$/.test(parsed.rest)) return { error: 'Enter a full address, for example http://192.168.1.10:8080.' }
+  return { value: `${parsed.scheme}://${parsed.host}${parsed.port ? `:${parsed.port}` : ''}${parsed.rest.replace(/\/+$/, '')}` }
 }
 
 // The setup text the web app copies from Settings: {"version":1,"serverURL":"…","token":"…"}.
@@ -60,19 +72,41 @@ export function parseLink({ server, code }: Record<string, unknown>): Parsed<{ s
 const octet = '(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)'
 const ipv4 = new RegExp(`^${octet}\\.${octet}\\.${octet}\\.${octet}$`)
 
-// Addresses that stay on the person's network or tailnet: private, loopback, CGNAT, unique-local, and link-local.
-// Anything not recognised counts as public, so an unusual spelling costs a warning rather than a silent cleartext send.
-function privateHost(host: string) {
-  const v4 = ipv4.exec(host.replace(/^::ffff:/, ''))
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])]
-    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
+// The eight 16-bit groups of an IPv6 address, a trailing dotted quad included; null when it is not one.
+function ipv6Groups(text: string) {
+  const quad = /^(.*:)(\d+\.[\d.]+)$/.exec(text)
+  const v4 = quad && ipv4.exec(quad[2])
+  if (quad && !v4) return null
+  const [a, b, c, d] = v4 ? v4.slice(1).map(Number) : []
+  const halves = (v4 ? `${quad![1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}` : text).split('::')
+  if (halves.length > 2) return null
+  const [head, tail] = halves.map((half) => (half ? half.split(':') : []))
+  const missing = 8 - head.length - (tail?.length ?? 0)
+  if (tail ? missing < 1 : missing !== 0) return null
+  const groups = [...head, ...Array<string>(tail ? missing : 0).fill('0'), ...(tail ?? [])]
+  return groups.every((group) => /^[\da-f]{1,4}$/i.test(group)) ? groups.map((group) => parseInt(group, 16)) : null
+}
+
+const privateV4 = ([a, b]: number[]) => a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
+
+// Addresses that stay on the person's phone, network, or tailnet: loopback, private, CGNAT, unique-local, link-local,
+// .local, and .ts.net. Anything not recognised counts as public, so an unusual spelling costs a warning, not a silent send.
+function privateHost({ v6, name }: { v6?: string; name?: string }) {
+  if (v6) {
+    const g = ipv6Groups(v6)!
+    const zeros = (count: number) => g.slice(0, count).every((group) => group === 0)
+    if (zeros(5) && g[5] === 0xffff) return privateV4([g[6] >> 8, g[6] & 255])
+    return (zeros(7) && g[7] === 1) || (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80
   }
-  return host === '::1' || /^f[cd][\da-f]{2}:/.test(host) || /^fe[89ab][\da-f]:/.test(host) || /\.(local|ts\.net)$/.test(host)
+  const host = name!.replace(/\.$/, '')
+  const v4 = ipv4.exec(host)
+  return v4 ? privateV4(v4.slice(1).map(Number)) : host === 'localhost' || /\.(local|ts\.net)$/.test(host)
 }
 
 // True when signing in would send a password, code, or token unencrypted across the internet: http to a public host.
+// An http address this cannot parse counts as public.
 export function sendsInTheClear(serverURL: string) {
-  const match = /^http:\/\/(?:\[([^\]]+)\]|([^:/]+))/.exec(serverURL)
-  return match !== null && !privateHost((match[1] ?? match[2]).replace(/%.*$/, ''))
+  if (!/^http:/i.test(serverURL)) return false
+  const parsed = parseAuthority(serverURL)
+  return !parsed || !privateHost(parsed)
 }
