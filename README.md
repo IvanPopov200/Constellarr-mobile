@@ -1,0 +1,37 @@
+# Constellarr mobile
+
+The Android and iOS app for [Constellarr](https://github.com/IvanPopov200/Constellarr):
+your library, downloads, requests, and calendar on a phone, with a built-in
+player that opens the files a self-hosted library actually holds.
+
+Built with Expo and React Native. Playback uses libVLC; see
+[docs/PLAYER.md](docs/PLAYER.md).
+
+## Development
+
+Install Node.js 22 or newer, then:
+
+```sh
+npm install
+npm run check        # type check, lint, tests
+```
+
+The app contains native code, so it runs in a development build rather than
+Expo Go. With the Android SDK or Xcode installed:
+
+```sh
+npm run android      # build and run on an emulator or a connected phone
+npm run ios          # macOS only
+npm start            # start the dev server for an installed development build
+```
+
+`npm run web` opens the screens in a browser for quick layout work. The browser
+build cannot play video and is not a product.
+
+## Connecting
+
+The app asks for the server address and a device token. Create the token in the
+web app's settings, and use an address the phone can reach: a LAN address or a
+VPN hostname, not `localhost`.
+
+[AGENTS.md](AGENTS.md) describes the architecture and conventions.

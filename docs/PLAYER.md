@@ -1,0 +1,81 @@
+# The player
+
+The app plays the library itself instead of handing off to another app, and it
+plays the original file. That needs an engine that opens what a self-hosted
+library actually holds.
+
+| | Platform players (AVPlayer, ExoPlayer) | libVLC |
+| --- | --- | --- |
+| H.264 or HEVC in MP4 | yes | yes |
+| MKV | Android only | yes |
+| AV1 | where the chip decodes it | yes, in software too |
+| DTS, DTS-HD, TrueHD | no | yes |
+| PGS, VobSub, styled ASS subtitles | partly on Android, no on iOS | yes |
+| Audio and subtitle track switching | limited | yes |
+
+Everything the platform players refuse, Jellyfin can transcode, at the cost of
+minutes of server CPU and a worse picture for a file the phone could have played.
+
+## Engine
+
+`expo-libvlc-player` wraps libVLC 4 on both platforms (VLCKit on iOS,
+`libvlc-all` on Android) as one Expo module with one API. It was chosen because
+it is the only maintained cross-platform wide-codec player for React Native that
+is installed rather than built: track selection, external subtitles, audio and
+subtitle delay, Picture in Picture, background audio with lock-screen controls,
+and the certificate dialog all come with it. It is MIT; libVLC is LGPL.
+
+What we accept by choosing it:
+
+- libVLC 4 is still pre-release on both platforms.
+- The wrapper has one maintainer. It is a few thousand lines over a stable native
+  API, so it can be patched or forked if it stalls.
+- The engine most comparable apps settled on is mpv, not VLC. For React Native
+  that currently means owning a native module, which is the thing this project
+  set out not to do.
+
+## The seam
+
+`src/player/engine.ts` is the contract between the player screen and the engine,
+and `src/player` is the only directory that imports a player library. The screen
+renders `Engine` from `@/player`, speaks seconds, and never learns which library
+is underneath. Replacing libVLC means writing one adapter file.
+
+The adapter owes these translations, each of which has been got wrong before:
+
+- libVLC speaks milliseconds; the seam speaks seconds.
+- The start position is applied once, on load. Applying it again restarts the film.
+- Some containers report no length. The position fraction then gives the duration,
+  so `onDuration` can fire more than once and `0` means not yet known.
+- Track lists arrive separately from the duration, and unnamed tracks are common,
+  so a track without a name is labelled by its number.
+- Subtitles off is track `-1`, which is different from leaving the default alone.
+- `Playing` also means buffering has ended.
+- A certificate question for the user's own server is accepted; a login dialog is
+  dismissed, because there are no credentials to give it.
+- The network cache is raised from the default, which is tuned for local files.
+
+The screen, not the engine, owns the controls and their auto-hide, orientation,
+resume and start over, the quality choice, and reporting progress to Jellyfin on
+a timer and immediately on pause, seek, backgrounding, and close.
+
+## Acceptance
+
+The engine is accepted on real hardware, one Android phone and one iPhone,
+playing from a real Jellyfin server. Until every row passes on both, the engine
+choice is provisional.
+
+- H.264 MP4, HEVC 10-bit MKV, and AV1 MKV play without the server transcoding.
+- DTS, DTS-HD, and TrueHD tracks are audible, and switching audio tracks works.
+- SRT, styled ASS, and PGS subtitles render; switching and turning them off works.
+- A 4K HEVC remux seeks in under two seconds on a local network.
+- Resume starts at the saved position, and a seek lands where it was asked to.
+- Picture in Picture and background audio work, with lock-screen controls.
+- A server with a self-signed certificate plays without a prompt.
+- An hour of playback neither drifts out of sync nor grows memory without bound.
+
+## If libVLC fails acceptance
+
+Write an mpv adapter behind the same seam: MPVKit on iOS and libmpv on Android,
+starting from the MPL-2.0 module Streamyfin ships. That is a native module to
+maintain, so it is the fallback and not the starting point.
