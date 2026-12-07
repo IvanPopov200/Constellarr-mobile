@@ -74,6 +74,7 @@ shared screens only through `routes` in `src/ui/routes.ts`.
 | `/music/artists/[id]` | `routes.artist(id)` | Library |
 | `/music/albums/[id]` | `routes.album(id)` | Library |
 | `/downloads` | Downloads tab | Downloads |
+| `/downloads/[protocol]/[id]` | one Usenet job or torrent, `usenet` or `torrent` | Downloads |
 | `/calendar` | Calendar tab | Calendar |
 | `/more` | More tab, links to Explore and Requests | shared |
 | `/explore` | `routes.explore` | Requests and Explore |
