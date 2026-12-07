@@ -53,7 +53,8 @@ that should follow events, add it to `staleAfter`.
   `queryClient.setQueryData` instead of refetching every second.
 - Polling and refetching stop in the background; returning to the app
   refetches stale queries.
-- A 401 on any query signs the phone out. 401, 403, 404, and 400 are not retried.
+- A 401 on any query makes the session check the token with `/auth/me`; a
+  revoked token signs the phone out. 401, 403, 404, and 400 are not retried.
 
 ## Routes
 

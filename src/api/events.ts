@@ -45,7 +45,7 @@ export async function streamEvents(client: ApiClient, onOpen: () => void, onEven
   let response: Awaited<ReturnType<typeof fetcher>>
   try {
     response = await fetcher(uri, { headers: { ...headers, Accept: 'text/event-stream' }, signal })
-  } catch (error) {
+  } catch {
     if (signal.aborted) return
     throw new ApiError('network', 'The server could not be reached.')
   }
@@ -62,7 +62,7 @@ export async function streamEvents(client: ApiClient, onOpen: () => void, onEven
       rest = parsed.rest
       parsed.events.forEach(onEvent)
     }
-  } catch (error) {
+  } catch {
     if (!signal.aborted) throw new ApiError('network', 'The event stream was interrupted.')
   }
 }
