@@ -84,9 +84,12 @@ every 20 s), is dropped and retried, so polling takes over.
   `src/session/consent.ts`, which asks `sendsInTheClear` in `src/session/setup.ts`).
   The address is parsed once, and the same canonical form is shown, classified,
   and contacted. Like the web app's Connect a phone, the base path must be plain:
-  no `.` or `..` segment, empty segment, or encoded separator, which Android would
-  rewrite before sending; an IPv6 zone id, which Android refuses, is not accepted
-  either. An http address that does not parse counts as public.
+  each segment, decoded, must not be empty, `.` or `..`, or hold a separator or
+  control character, which Android would rewrite before sending; other escapes,
+  such as `%20`, are kept, in one spelling. An IPv6 zone id, which Android refuses,
+  is not accepted either. An http address that does not parse counts as public.
+  A saved address is checked again at launch; one that fails is never contacted,
+  and the sign-in screen says why.
 - Requests that carry the token or a secret never follow a redirect, which would
   resend them wherever it points without that warning: the client and the event
   stream fetch with `redirect: 'manual'`, and a 3xx answer is an `ApiError` of

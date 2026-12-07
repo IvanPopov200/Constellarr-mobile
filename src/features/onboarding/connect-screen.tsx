@@ -50,7 +50,7 @@ export function ConnectScreen() {
 // First the address, checked against the server; then a password, Jellyfin, a pairing code, or a pasted token.
 // A link only pairs with the server it names, shown in full, until the person chooses to enter an address instead.
 function Connect({ link, linkError, undoFailed, onUndoFailed }: { link: Link | null; linkError?: string; undoFailed?: string; onUndoFailed: (message: string) => void }) {
-  const { connect } = useSession()
+  const { connect, savedProblem } = useSession()
   const [linked, setLinked] = useState(link)
   const [address, setAddress] = useState('')
   const [server, setServer] = useState<Server>()
@@ -136,6 +136,7 @@ function Connect({ link, linkError, undoFailed, onUndoFailed }: { link: Link | n
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.screen}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           {undoFailed ? <Callout tone="warning" title="Cancelled sign-in kept">{undoFailed}</Callout> : null}
+          {savedProblem ? <Callout tone="warning" title="Signed out">{savedProblem}</Callout> : null}
           {linked ? (
             <>
               <View style={styles.heading}>

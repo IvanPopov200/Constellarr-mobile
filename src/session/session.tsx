@@ -6,7 +6,7 @@ import { me, type AuthUser, type Permission } from '@/api/auth'
 import { createClient, type ApiClient } from '@/api/client'
 import { createCredentials, type Credentials } from '@/session/credentials'
 import { signOut, type SignOut } from '@/session/sign-out'
-import { loadConnection, saveConnection, type Saved } from '@/session/storage'
+import { loadConnection, saveConnection, SavedAddressRefused, type Saved } from '@/session/storage'
 import { recheckOnRefusal } from '@/session/watch'
 
 type Session = {
@@ -17,6 +17,8 @@ type Session = {
   // Null until /auth/me answers; unreachable says the last attempt could not reach the server.
   user: AuthUser | null
   unreachable: boolean
+  // Why the saved connection was not used at launch, for the sign-in screen to say.
+  savedProblem: string | undefined
   can: (permission: Permission) => boolean
   // Resolves once the server has accepted the token; rejects with the ApiError otherwise. An aborted signal, even one
   // that arrives while the keystore is saving, leaves the phone signed out.
@@ -32,6 +34,7 @@ const SessionContext = createContext<Session | null>(null)
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queries = useQueryClient()
   const [ready, setReady] = useState(false)
+  const [savedProblem, setSavedProblem] = useState<string>()
   const [state, setState] = useState<Credentials>({ connection: null, client: null, user: null, unreachable: false })
   const [credentials] = useState(() =>
     createCredentials(saveConnection, (next, switched) => {
@@ -42,7 +45,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     loadConnection()
-      .then(credentials.load)
+      .then(credentials.load, (error: unknown) => error instanceof SavedAddressRefused && setSavedProblem(error.message))
       .finally(() => setReady(true))
   }, [credentials])
 
@@ -63,6 +66,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     () => ({
       ready,
       ...state,
+      savedProblem,
       can: (permission) => state.user?.permissions.includes(permission) ?? false,
       connect: async (next, signal) => {
         const user = await me(createClient(next), signal)
@@ -71,7 +75,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signOut: async () => (state.connection && state.client ? signOut(state.connection, state.client, credentials.forget) : { token: 'revoked', forgotten: true }),
       recheck: credentials.check,
     }),
-    [ready, state, credentials],
+    [ready, state, savedProblem, credentials],
   )
 
   return <SessionContext value={session}>{children}</SessionContext>
