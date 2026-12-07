@@ -15,7 +15,7 @@ export function MoreScreen() {
   const { user, connection, can, signOut } = useSession()
   const explore = can('library.read')
   // Requesting happens on Explore and title pages; this list is the approver's view (backlog #26).
-  const requests = can('requests.approve')
+  const requests = can('requests.approve') && can('requests.read')
 
   const leave = () =>
     confirm({
