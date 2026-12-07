@@ -51,8 +51,9 @@ function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: Lib
     enabled: readable,
   })
   const id = title.data?.card.libraryId
-  const movie = useQuery({ queryKey: ['movies', 'detail', id], queryFn: ({ signal }) => getMovie(client, id!, signal), enabled: !!id && request.mediaType === 'movie' })
-  const series = useQuery({ queryKey: ['tv', 'detail', id], queryFn: ({ signal }) => getSeries(client, id!, signal), enabled: !!id && request.mediaType === 'tv' })
+  // A library ID still cached from before library.read was revoked must not be read.
+  const movie = useQuery({ queryKey: ['movies', 'detail', id], queryFn: ({ signal }) => getMovie(client, id!, signal), enabled: readable && !!id && request.mediaType === 'movie' })
+  const series = useQuery({ queryKey: ['tv', 'detail', id], queryFn: ({ signal }) => getSeries(client, id!, signal), enabled: readable && !!id && request.mediaType === 'tv' })
   const item = request.mediaType === 'movie' ? movie : series
   if (!readable) return { loading: false, entry: request.libraryId ? 'unreadable' : undefined }
   if (title.isPending || (id && item.isPending)) return { loading: true }
