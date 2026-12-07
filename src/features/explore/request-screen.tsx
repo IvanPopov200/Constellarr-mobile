@@ -3,10 +3,12 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 
-import type { AddChoice } from '@/api/discovery'
-import { approveRequest, commentOnRequest, declineRequest, getRequest, type MediaRequest } from '@/api/requests'
+import { getTitle, type TitleType } from '@/api/discovery'
+import { getMovie } from '@/api/movies'
+import { approveRequest, commentOnRequest, declineRequest, getRequest, type ApproveInput, type MediaRequest } from '@/api/requests'
+import { getSeries } from '@/api/tv'
 import { AddChoices, chosenPlaces, useAddOptions } from '@/features/explore/add-choices'
-import { approvePayload, defaultChoice, describeAdd, requesterName, requestState } from '@/features/explore/state'
+import { approvalChoice, approvePayload, decisionLabel, decisions, describeApproval, requesterName, requestLibraryHref, requestState, type LibraryEntry } from '@/features/explore/state'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
@@ -17,19 +19,53 @@ import { formatRelative } from '@/ui/format'
 import { List, ListRow } from '@/ui/list'
 import { Poster } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
-import { routes } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
 import { SectionHeader } from '@/ui/section-header'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 import { TextField } from '@/ui/text-field'
 
-// Approve with the title page's choices, or decline with a reason the requester will read.
-function Decision({ request }: { request: MediaRequest & { mediaType: 'movie' | 'tv' } }) {
+type TitleRequest = MediaRequest & { mediaType: TitleType }
+
+// The library entry an approval would change, so its confirmation says what the server will really do; no entry when
+// that cannot be read (Explore not set up), and loading until it is known.
+function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: LibraryEntry | null } {
+  const client = useApi()
+  const title = useQuery({ queryKey: ['explore', 'title', request.mediaType, request.providerId], queryFn: ({ signal }) => getTitle(client, request.mediaType, { imdb: request.providerId }, signal) })
+  const id = title.data?.card.libraryId
+  const movie = useQuery({ queryKey: ['movies', 'detail', id], queryFn: ({ signal }) => getMovie(client, id!, signal), enabled: !!id && request.mediaType === 'movie' })
+  const series = useQuery({ queryKey: ['tv', 'detail', id], queryFn: ({ signal }) => getSeries(client, id!, signal), enabled: !!id && request.mediaType === 'tv' })
+  const item = request.mediaType === 'movie' ? movie : series
+  if (title.isPending || (id && item.isPending)) return { loading: true }
+  if (!title.data) return { loading: false }
+  if (!id) return { loading: false, entry: null }
+  // Series report autoDownload from Constellarr's explore-title-pages work on; before that every series downloads automatically.
+  const entry = item.data && { monitored: item.data.monitored, autoDownload: (item.data as { autoDownload?: boolean }).autoDownload !== false, complete: item.data.status === 'available' }
+  return { loading: false, entry }
+}
+
+// Monitoring, quality, and folder for a movie or series, starting from what a retried approval saved.
+function TitleApproval({ request, busy, disabled, onApprove }: { request: TitleRequest; busy: boolean; disabled: boolean; onApprove: (message: string, input: ApproveInput) => void }) {
+  const options = useAddOptions(request.mediaType)
+  const [choice, setChoice] = useState(() => approvalChoice(request.mediaType, request.delivery.approval))
+  const library = useLibraryEntry(request)
+  return (
+    <>
+      <AddChoices choice={choice} onChange={setChoice} options={options} />
+      <Button
+        label="Approve"
+        busy={busy || library.loading}
+        disabled={disabled || library.loading}
+        onPress={() => onApprove(describeApproval(request.title, choice, library.entry, chosenPlaces(choice, options, !library.entry)), approvePayload(choice))}
+      />
+    </>
+  )
+}
+
+// Approve, with the title page's choices for movies and series, or decline a pending request with a reason the requester will read.
+function Decision({ request }: { request: MediaRequest }) {
   const client = useApi()
   const queries = useQueryClient()
-  const options = useAddOptions(request.mediaType)
-  const [choice, setChoice] = useState<AddChoice>(() => defaultChoice(request.mediaType))
   const [declining, setDeclining] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
@@ -39,40 +75,38 @@ function Decision({ request }: { request: MediaRequest & { mediaType: 'movie' | 
     setBusy(false)
   }
   const done = () => queries.invalidateQueries({ queryKey: ['requests'] })
-  const approved = { ...choice, search: true }
+  const approve = (message: string, input: ApproveInput) =>
+    decide(`Approve ${request.title}?`, message, 'Approve', false, async () => {
+      await approveRequest(client, request.id, input)
+      await done()
+    })
   return (
     <View style={styles.block}>
-      <AddChoices choice={choice} onChange={setChoice} options={options} />
-      <Button
-        label="Approve"
-        busy={busy && !declining}
-        disabled={busy}
-        onPress={() =>
-          decide(`Approve ${request.title}?`, describeAdd(request.title, approved, chosenPlaces(approved, options)), 'Approve', false, async () => {
-            await approveRequest(client, request.id, approvePayload(choice))
-            await done()
-          })
-        }
-      />
-      {declining ? (
-        <>
-          <TextField label="Reason for declining" value={reason} onChangeText={setReason} autoCapitalize="sentences" autoCorrect autoFocus maxLength={500} />
-          <Button
-            label="Decline request"
-            variant="outline"
-            busy={busy && declining}
-            disabled={!reason.trim() || busy}
-            onPress={() =>
-              decide(`Decline ${request.title}?`, `${requesterName(request)} will see it was declined: “${reason.trim()}”`, 'Decline', true, async () => {
-                await declineRequest(client, request.id, reason)
-                await done()
-              })
-            }
-          />
-        </>
+      {request.mediaType === 'music' ? (
+        <Button label="Approve" busy={busy && !declining} disabled={busy} onPress={() => approve(`${request.title} will be added to the music library, and Constellarr will look for it.`, {})} />
       ) : (
-        <Button label="Decline" variant="outline" disabled={busy} onPress={() => setDeclining(true)} />
+        <TitleApproval request={request as TitleRequest} busy={busy && !declining} disabled={busy} onApprove={approve} />
       )}
+      {decisions(request.status).decline &&
+        (declining ? (
+          <>
+            <TextField label="Reason for declining" value={reason} onChangeText={setReason} autoCapitalize="sentences" autoCorrect autoFocus maxLength={500} />
+            <Button
+              label="Decline request"
+              variant="outline"
+              busy={busy && declining}
+              disabled={!reason.trim() || busy}
+              onPress={() =>
+                decide(`Decline ${request.title}?`, `${requesterName(request)} will see it was declined: “${reason.trim()}”`, 'Decline', true, async () => {
+                  await declineRequest(client, request.id, reason)
+                  await done()
+                })
+              }
+            />
+          </>
+        ) : (
+          <Button label="Decline" variant="outline" disabled={busy} onPress={() => setDeclining(true)} />
+        ))}
     </View>
   )
 }
@@ -129,7 +163,7 @@ export function RequestScreen() {
       <QueryView query={detail}>
         {({ request, comments, canApprove }) => {
           const state = requestState(request, canApprove)
-          const media = request.mediaType === 'movie' || request.mediaType === 'tv' ? (request as MediaRequest & { mediaType: 'movie' | 'tv' }) : null
+          const library = requestLibraryHref(request)
           return (
             <>
               <View style={styles.heading}>
@@ -148,10 +182,15 @@ export function RequestScreen() {
               <List>
                 <ListRow title="Requested by" subtitle={`${requesterName(request, user?.id)} · ${formatRelative(request.createdAt)}`} />
                 {request.message ? <ListRow title="Message" subtitle={request.message} wrap /> : null}
-                {request.decidedAt ? <ListRow title={request.status === 'rejected' ? 'Declined by' : 'Approved by'} subtitle={`${requesterName({ userId: request.decidedBy, userName: request.decidedByName }, user?.id)} · ${formatRelative(request.decidedAt)}`} /> : null}
+                {request.decidedAt ? (
+                  <ListRow
+                    title={decisionLabel(request.status)}
+                    subtitle={`${requesterName({ userId: request.decidedBy, userName: request.decidedByName }, user?.id)} · ${formatRelative(request.decidedAt)}`}
+                  />
+                ) : null}
               </List>
-              {media && request.libraryId ? <Button label="Open in library" variant="outline" onPress={() => router.push(media.mediaType === 'movie' ? routes.movie(request.libraryId) : routes.series(request.libraryId))} /> : null}
-              {media && canApprove && (request.status === 'pending' || request.status === 'approving') ? <Decision request={media} /> : null}
+              {library ? <Button label="Open in library" variant="outline" onPress={() => router.push(library)} /> : null}
+              {canApprove && decisions(request.status).approve ? <Decision key={request.status} request={request} /> : null}
               <Comments request={request} comments={comments} />
             </>
           )

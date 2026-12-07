@@ -1,6 +1,8 @@
 import type { Permission } from '@/api/auth'
 import type { MediaRequest } from '@/api/requests'
-import { approvePayload, cardStatus, describeAdd, requestGroup, requestState, titleAction } from '@/features/explore/state'
+import { ApiError } from '@/api/client'
+import { approvalChoice, approvePayload, cardStatus, decisionLabel, decisions, describeAdd, describeApproval, notSetUp, requestLibraryHref, requestState, titleAction } from '@/features/explore/state'
+import { routes } from '@/ui/routes'
 
 // The status vocabulary lives beside its animated dot, which needs native Reanimated.
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
@@ -24,6 +26,8 @@ describe('titleAction', () => {
     ['approver', {}, 'request'],
     ['admin', {}, 'add'],
     ['requester', { libraryId: 'm1' }, 'library'],
+    // A declined request leaves the server's card without requestId, so the requester may ask again.
+    ['requester', { requestId: undefined }, 'request'],
     ['reader', { libraryId: 'm1' }, 'library'],
   ])('offers a %s on %p: %p', (role, card, action) => {
     expect(titleAction(card, can(role))).toBe(action)
@@ -67,14 +71,73 @@ describe('requestState', () => {
     expect(requestState(request({ status: 'approving', delivery: { phase: 'approving', available: false, message: 'root folder missing' } }), true)).toMatchObject({ label: 'Approval failed', tone: 'destructive' })
   })
   it.each([
-    ['pending', 'review'],
-    ['approving', 'review'],
-    ['approved', 'approved'],
-    ['available', 'available'],
-    ['rejected', 'declined'],
-    ['cancelled', 'declined'],
-  ] as const)('groups %s under %s', (status, group) => {
-    expect(requestGroup(status)).toBe(group)
+    ['paused', 'Paused'],
+    ['cancelled', 'Download cancelled'],
+    ['removed', 'Removed'],
+    ['unmonitored', 'Unmonitored'],
+    ['unknown', 'Approved'],
+  ])('names the %s delivery phase as %s', (phase, label) => {
+    expect(requestState(request({ status: 'approved', delivery: { phase, available: false } }), false).label).toBe(label)
+  })
+  it('says a removed title is no longer available and drops its library link', () => {
+    const removed = { status: 'available' as const, mediaType: 'movie' as const, libraryId: 'm1', decisionNote: '', delivery: { phase: 'removed', available: false, message: 'the library item was removed' } }
+    expect(requestState(removed, true)).toMatchObject({ label: 'Removed', detail: 'The library item was removed' })
+    expect(requestLibraryHref(removed)).toBeUndefined()
+    expect(requestLibraryHref({ ...removed, delivery: { phase: 'available', available: true } })).toEqual(routes.movie('m1'))
+    expect(requestLibraryHref({ ...removed, mediaType: 'music' })).toBeUndefined()
+  })
+})
+
+describe('deciding', () => {
+  it.each([
+    ['pending', { approve: true, decline: true }, 'Approval tried by'],
+    ['approving', { approve: true, decline: false }, 'Approval started by'],
+    ['approved', { approve: false, decline: false }, 'Approved by'],
+    ['available', { approve: false, decline: false }, 'Approved by'],
+    ['rejected', { approve: false, decline: false }, 'Declined by'],
+  ] as const)('a %s request allows %p and names its decider %p', (status, allowed, label) => {
+    expect(decisions(status)).toEqual(allowed)
+    expect(decisionLabel(status)).toBe(label)
+  })
+  it('starts a retried approval from the choices the server saved', () => {
+    expect(approvalChoice('tv', { monitored: true, monitorMode: 'future', profileId: 'p2' })).toMatchObject({ monitor: 'future', profileId: 'p2', rootId: '' })
+    expect(approvalChoice('tv', { monitored: false })).toMatchObject({ monitor: 'none' })
+    expect(approvalChoice('movie', { monitored: false, rootId: 'r1' })).toMatchObject({ monitored: false, rootId: 'r1' })
+    expect(approvalChoice('movie')).toMatchObject({ monitored: true, profileId: '' })
+  })
+})
+
+describe('describeApproval', () => {
+  const none = { mediaType: 'tv' as const, monitor: 'none' as const, search: true, profileId: '', rootId: '' }
+  const movie = (monitored: boolean) => ({ mediaType: 'movie' as const, monitored, search: true, profileId: '', rootId: '' })
+  const entry = (patch: object = {}) => ({ monitored: true, autoDownload: true, complete: false, ...patch })
+  it('promises a search only for a new title that will be monitored', () => {
+    expect(describeApproval('Inception', movie(true), null)).toMatch(/will search for it and download/)
+    expect(describeApproval('Inception', movie(false), null)).toBe('Inception will be added to the library, not monitored. Nothing is downloaded.')
+    expect(describeApproval('Dark', none, null)).toMatch(/Nothing is downloaded/)
+  })
+  it('keeps a monitored series monitored and searched when None is chosen', () => {
+    expect(describeApproval('Dark', none, entry())).toBe('Dark is already in the library. It keeps its current monitoring. Constellarr will search for its monitored episodes and download them.')
+    expect(describeApproval('Dark', none, entry({ monitored: false }))).toBe('Dark is already in the library. It stays unmonitored, so nothing is downloaded.')
+    expect(describeApproval('Dark', { ...none, monitor: 'future' }, entry({ complete: true }))).toBe(
+      'Dark is already in the library. It will be monitored for episodes that air from now on. Constellarr will search for its monitored episodes and download them.',
+    )
+  })
+  it('says an existing movie stays monitored, waits for a manual choice, or already has its file', () => {
+    expect(describeApproval('Inception', movie(false), entry(), { profile: 'HD' })).toBe('Inception is already in the library; it will use HD quality. It stays monitored. Constellarr will search for it and download the best release.')
+    expect(describeApproval('Inception', movie(true), entry({ monitored: false, autoDownload: false }))).toBe('Inception is already in the library. It will be monitored. Nothing downloads automatically; it waits in Wanted until someone chooses a release.')
+    expect(describeApproval('Inception', movie(true), entry({ complete: true }))).toMatch(/already has its files, so nothing new is downloaded/)
+  })
+  it('hedges when the library cannot be read', () => {
+    expect(describeApproval('Inception', movie(true), undefined)).toMatch(/If it is already in the library, it keeps its monitoring and download settings instead\.$/)
+  })
+})
+
+describe('notSetUp', () => {
+  it('reads the server’s reason only from a 503', () => {
+    expect(notSetUp(new ApiError('server', 'TMDB needs the Constellarr metadata proxy or a personal TMDB key', 503))).toMatch(/TMDB needs/)
+    expect(notSetUp(new ApiError('server', 'upstream failed', 502))).toBeUndefined()
+    expect(notSetUp(new Error('x'))).toBeUndefined()
   })
 })
 

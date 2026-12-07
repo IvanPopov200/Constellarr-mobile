@@ -1,5 +1,5 @@
 import { ApiError, createClient } from '@/api/client'
-import { addPayload, addTitle, deviceRegion, findCard, getAddOptions, getExplore, getTitle, getTitleRows, requestTitle, searchCard, searchTitles, type AddChoice, type ExploreCard } from '@/api/discovery'
+import { addPayload, addTitle, deviceRegion, getAddOptions, getExplore, getTitle, getTitleRows, requestTitle, searchTitles, type AddChoice, type ExploreCard } from '@/api/discovery'
 
 type Call = { url: string; method: string; body?: unknown }
 
@@ -25,11 +25,25 @@ describe('reading Explore', () => {
     expect(explore.rows.map((row) => row.cards.length)).toEqual([0, 1])
   })
 
-  it('reads a title by IMDb ID and its related rows by TMDB ID', async () => {
-    const { client, calls } = server({ '/explore/title': { tmdbId: 27205, people: null, trailers: null, keywords: null }, '/explore/title/rows': null })
-    expect((await getTitle(client, 'movie', 'tt1375666')).people).toEqual([])
+  it('reads a title by TMDB or IMDb ID with the server’s card, and its related rows by TMDB ID', async () => {
+    const owned = { ...card, libraryId: 'm1', libraryStatus: 'missing' }
+    const { client, calls } = server({ '/explore/title': { tmdbId: 27205, card: owned, people: null, trailers: null, keywords: null }, '/explore/title/rows': null })
+    const view = await getTitle(client, 'movie', { tmdb: 27205 })
+    expect(view.card).toEqual(owned)
+    expect(view.people).toEqual([])
+    expect((await getTitle(client, 'tv', { imdb: 'tt0944947' })).trailers).toEqual([])
     expect(await getTitleRows(client, 'tv', 1399)).toEqual([])
-    expect(calls.map((call) => call.url)).toEqual(['http://nas:8080/api/v1/explore/title?type=movie&imdb=tt1375666', 'http://nas:8080/api/v1/explore/title/rows?type=tv&tmdb=1399'])
+    expect(calls.map((call) => call.url)).toEqual([
+      'http://nas:8080/api/v1/explore/title?type=movie&tmdb=27205',
+      'http://nas:8080/api/v1/explore/title?type=tv&imdb=tt0944947',
+      'http://nas:8080/api/v1/explore/title/rows?type=tv&tmdb=1399',
+    ])
+  })
+
+  it('omits the region when the device has none', async () => {
+    const { client, calls } = server({ '/explore': { rows: null, region: 'US', permissions: {} } })
+    await getExplore(client, deviceRegion('en-u-ca-gregory'))
+    expect(calls[0].url).toBe('http://nas:8080/api/v1/explore')
   })
 
   it('searches movies and TV on their own discover endpoints', async () => {
@@ -44,24 +58,12 @@ describe('reading Explore', () => {
     ['de_AT', 'AT'],
     ['zh-Hans-CN', 'CN'],
     ['en', undefined],
+    ['en-u-ca-gregory', undefined],
+    ['en-GB-u-ca-gregory', 'GB'],
+    ['sr-Latn-RS-x-ca', 'RS'],
+    ['es-419', undefined],
   ])('reads the region of %p as %p', (locale, region) => {
     expect(deviceRegion(locale)).toBe(region)
-  })
-})
-
-describe('findCard', () => {
-  const requested = { ...card, requestId: 'r1', requestStatus: 'pending' as const }
-  it('finds a title in Explore rows, title rows, or a picked search hit, preferring one that knows its state', () => {
-    const answers = [{ rows: [{ cards: [card] }] }, [{ cards: [requested] }], { tmdbId: 27205, tagline: 'a title view' }]
-    expect(findCard(answers, 'movie', 27205)).toBe(requested)
-    expect(findCard([card], 'movie', 27205)).toBe(card)
-  })
-  it('never confuses a movie and a series with the same TMDB ID', () => {
-    expect(findCard([{ rows: [{ cards: [card] }] }], 'tv', 27205)).toBeUndefined()
-  })
-  it('turns a search hit into a card once its TMDB ID is known', () => {
-    const hit = { imdbId: 'tt1375666', title: 'Inception', year: 2010, type: 'movie', runtime: 148, rating: null, poster: 'https://img/p.jpg', plot: 'Dreams.' }
-    expect(searchCard(hit, 'movie', { tmdbId: 27205, backdrop: '/b.jpg' })).toEqual({ mediaType: 'movie', tmdbId: 27205, imdbId: 'tt1375666', title: 'Inception', year: 2010, overview: 'Dreams.', poster: 'https://img/p.jpg', backdrop: '/b.jpg', rating: 0 })
   })
 })
 
