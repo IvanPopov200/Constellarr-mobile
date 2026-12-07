@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'expo-router'
+import { useRouter } from 'expo-router'
 import { useState, type ReactElement } from 'react'
 import { FlatList, Pressable, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native'
 
@@ -27,20 +27,23 @@ const isArtist = (item: Album | Artist): item is Artist => !('artistId' in item)
 
 function ArtistTile({ artist, width }: { artist: Artist; width: number }) {
   const status = artistStatus(artist)
+  const router = useRouter()
   const count = albumCount(artist.albums ?? [])
   return (
-    <Link href={routes.artist(artist.id)} asChild>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${artist.name}, ${count}, ${status.label}`} style={({ pressed }) => [styles.artist, { width }, pressed && styles.pressed]}>
-        <Avatar name={artist.name} size={width} />
-        <Text variant="label" numberOfLines={1} style={styles.name}>
-          {artist.name}
-        </Text>
-        <Text variant="label" tone="mutedForeground" numberOfLines={1}>
-          {count}
-        </Text>
-        {status !== statuses.downloaded && <StatusLabel status={status} />}
-      </Pressable>
-    </Link>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${artist.name}, ${count}, ${status.label}`}
+      onPress={() => router.push(routes.artist(artist.id))}
+      style={({ pressed }) => [styles.artist, { width }, pressed && styles.pressed]}>
+      <Avatar name={artist.name} size={width} />
+      <Text variant="label" numberOfLines={1} style={styles.name}>
+        {artist.name}
+      </Text>
+      <Text variant="label" tone="mutedForeground" numberOfLines={1}>
+        {count}
+      </Text>
+      {status !== statuses.downloaded && <StatusLabel status={status} />}
+    </Pressable>
   )
 }
 
@@ -112,7 +115,10 @@ export function MusicLibrary({ header }: { header?: ReactElement }) {
         </View>
       }
       ListEmptyComponent={
-        <QueryView query={query} loading={<SkeletonPosters square count={12} label="Loading music" />} empty={{ when: (data) => data.length === 0, title: 'No music yet', note: 'Add artists and albums from the web app.' }}>
+        <QueryView
+          query={query}
+          loading={<SkeletonPosters square count={12} label="Loading music" />}
+          empty={{ when: (data) => data.length === 0, title: 'No music yet', note: 'Add artists and albums from the web app.' }}>
           {() =>
             searching ? (
               <EmptyState title={`Nothing matches “${search.trim()}”`} action={<Button label="Clear search" variant="outline" onPress={() => setSearch('')} />} />

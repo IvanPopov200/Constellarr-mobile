@@ -1,6 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Link, Stack, useLocalSearchParams } from 'expo-router'
-import { Fragment } from 'react'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Alert, Pressable, StyleSheet, Switch, View } from 'react-native'
 
 import { album as loadAlbum, coverPath, grabRelease, monitorAlbum, refreshAlbum, searchAlbum, type Album, type MusicRelease } from '@/api/music'
@@ -88,7 +87,9 @@ function Actions({ album }: { album: Album }) {
         if (best) return void download(best)
         Alert.alert(
           'No release fits',
-          releases.length === 0 ? 'The indexers found nothing for this album.' : `None of the ${plural(releases.length, 'release')} found fits the quality profile. Choose a release to see why, or take one anyway.`,
+          releases.length === 0
+            ? 'The indexers found nothing for this album.'
+            : `None of the ${plural(releases.length, 'release')} found fits the quality profile. Choose a release to see why, or take one anyway.`,
         )
       },
     })
@@ -97,7 +98,10 @@ function Actions({ album }: { album: Album }) {
     if (!monitored) return monitor.mutate(false, { onError: fail })
     confirm({
       title: `Monitor ${album.title}?`,
-      message: album.size > 0 ? 'Constellarr will look for better releases and download one when the quality profile wants an upgrade.' : 'Constellarr will search for a release and download it automatically.',
+      message:
+        album.size > 0
+          ? 'Constellarr will look for better releases and download one when the quality profile wants an upgrade.'
+          : 'Constellarr will search for a release and download it automatically.',
       confirmLabel: 'Monitor',
       destructive: false,
       action: () => monitor.mutateAsync(true),
@@ -109,7 +113,10 @@ function Actions({ album }: { album: Album }) {
     <>
       <View style={styles.block}>
         <List>
-          <ListRow title="Monitor" trailing={<Switch value={monitor.isPending ? monitor.variables : album.monitored} disabled={monitor.isPending} onValueChange={setMonitored} trackColor={{ true: colors.success }} />} />
+          <ListRow
+            title="Monitor"
+            trailing={<Switch value={monitor.isPending ? monitor.variables : album.monitored} disabled={monitor.isPending} onValueChange={setMonitored} trackColor={{ true: colors.success }} />}
+          />
         </List>
         <Button label="Search automatically" busy={automatic.isPending} disabled={choose.isPending} onPress={searchAutomatically} />
         <Button label="Choose a release" variant="outline" busy={choose.isPending} disabled={automatic.isPending} onPress={() => choose.mutate()} />
@@ -157,9 +164,16 @@ function Actions({ album }: { album: Album }) {
 
 function AlbumView({ album }: { album: Album }) {
   const { can } = useSession()
+  const router = useRouter()
   const rows = trackRows(album)
   const seconds = rows.reduce((total, row) => total + row.duration, 0)
-  const facts = [rows.length > 0 ? `${plural(rows.length, 'song')}${seconds > 0 ? `, ${Math.round(seconds / 60)} min` : ''}` : '', album.format.toUpperCase(), album.size > 0 ? formatBytes(album.size) : ''].filter(Boolean).join(' · ')
+  const facts = [
+    rows.length > 0 ? `${plural(rows.length, 'song')}${seconds > 0 ? `, ${Math.round(seconds / 60)} min` : ''}` : '',
+    album.format.toUpperCase(),
+    album.size > 0 ? formatBytes(album.size) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
     <>
       <View style={styles.hero}>
@@ -171,11 +185,9 @@ function AlbumView({ album }: { album: Album }) {
           <Text variant="mediaTitle" accessibilityRole="header">
             {album.title}
           </Text>
-          <Link href={routes.artist(album.artistId)} asChild>
-            <Pressable accessibilityRole="link" hitSlop={8}>
-              <Text tone="mutedForeground">{album.artistName}</Text>
-            </Pressable>
-          </Link>
+          <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push(routes.artist(album.artistId))} style={styles.artist}>
+            <Text tone="mutedForeground">{album.artistName}</Text>
+          </Pressable>
           {facts !== '' && (
             <Text variant="label" tone="mutedForeground">
               {facts}
@@ -215,6 +227,7 @@ export function AlbumScreen() {
 const styles = StyleSheet.create({
   hero: { gap: space.lg },
   heading: { gap: space.xs },
+  artist: { alignSelf: 'flex-start' },
   block: { gap: space.md },
   number: { width: 22, textAlign: 'right', fontVariant: ['tabular-nums'] },
   trailing: { flexDirection: 'row', alignItems: 'center', gap: space.md },

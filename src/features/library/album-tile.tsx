@@ -1,4 +1,4 @@
-import { Link } from 'expo-router'
+import { useRouter } from 'expo-router'
 import { Pressable, StyleSheet, View } from 'react-native'
 
 import { coverPath, type Album } from '@/api/music'
@@ -11,22 +11,26 @@ import { Text } from '@/ui/text'
 
 // One cover in a grid: title, a secondary line, and the status unless the album is simply downloaded.
 export function AlbumTile({ album, subtitle, width }: { album: Album; subtitle: string; width: number }) {
+  const router = useRouter()
   const status = albumStatus(album)
+  // Not Link asChild, which drops the Pressable's style function.
   return (
-    <Link href={routes.album(album.id)} asChild>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${album.title}, ${subtitle}, ${status.label}`} style={({ pressed }) => [styles.tile, { width }, pressed && styles.pressed]}>
-        <Poster src={coverPath(album)} title={album.title} kind="music" width={width} />
-        <View style={styles.text}>
-          <Text variant="label" numberOfLines={1} style={styles.title}>
-            {album.title}
-          </Text>
-          <Text variant="label" tone="mutedForeground" numberOfLines={1}>
-            {subtitle}
-          </Text>
-          {status !== statuses.downloaded && <StatusLabel status={status} />}
-        </View>
-      </Pressable>
-    </Link>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${album.title}, ${subtitle}, ${status.label}`}
+      onPress={() => router.push(routes.album(album.id))}
+      style={({ pressed }) => [styles.tile, { width }, pressed && styles.pressed]}>
+      <Poster src={coverPath(album)} title={album.title} kind="music" width={width} />
+      <View style={styles.text}>
+        <Text variant="label" numberOfLines={1} style={styles.title}>
+          {album.title}
+        </Text>
+        <Text variant="label" tone="mutedForeground" numberOfLines={1}>
+          {subtitle}
+        </Text>
+        {status !== statuses.downloaded && <StatusLabel status={status} />}
+      </View>
+    </Pressable>
   )
 }
 
