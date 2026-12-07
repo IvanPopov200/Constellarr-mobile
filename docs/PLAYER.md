@@ -54,8 +54,7 @@ The adapter owes these translations, each of which has been got wrong before:
   the screen offers its own Off.
 - libVLC stops the player after an error, so a stop is the end of the film only
   when no error came first. A dropped stream stops it too, so the screen takes a
-  stop for the end only near the runtime and never while a seek is unconfirmed,
-  the load position included.
+  stop for the end only as reporting below allows.
 - `Playing` also means buffering has ended.
 - A certificate question for the user's own server is accepted; a login dialog is
   dismissed, because there are no credentials to give it.
@@ -64,25 +63,25 @@ The adapter owes these translations, each of which has been got wrong before:
 The screen, not the engine, owns the controls and their auto-hide, orientation
 (through its route's screen options, so the navigator restores the previous one),
 resume and start over, the quality choice, and reporting progress to Jellyfin on
-a timer and immediately on pause, backgrounding, close, and a seek once the engine
-confirms where it landed. Reports go one
-at a time, so a late progress never lands after a stop, and each has a ten-second
-deadline, so one hung request cannot hold back the stop or the next start. Only the
-engine's confirmed clock is reported, so a seek that never lands cannot move the
-resume point or mark the title watched, and a quality switch or retry resumes from it. A seek lands only on a sample near it that does not merely
-carry on from the sample just before, which is how a seek libVLC ignored shows; a seek
-too small to tell from the clock it left may land on either, and one that arrives after
-the clock went quiet or stood still, as while buffering, lands however long that took.
-Once a seek is five seconds old and none is pending, a sample that breaks from the clock is believed once the next one
-follows on from it, which admits a lock-screen seek but never a lone stale sample. The
-screen is kept apart from the report: for five seconds after a seek it shows only samples
-near the seek or where it landed, since samples from before it are still arriving; after
-that it follows any sample that carries on from the one before, so a seek that never
-lands cannot freeze the timeline or leave the spinner up. Any stop, a close included,
-while the load position or a seek is still unconfirmed reports the confirmed clock
-marked `Failed` and is never the end of the film. After a playback error
-nothing more is reported but a stop marked `Failed`, so Jellyfin neither moves the
-resume point nor marks the title watched.
+a timer and immediately on pause, backgrounding, close, and the engine's first
+clock sample after a seek. Reports go one at a time, so a late progress never lands
+after a stop, and each has a ten-second deadline, so one hung request cannot hold
+back the stop or the next start.
+
+Reporting follows one rule, so it cannot be wrong about where the person was:
+
+- The reported position is the engine's latest clock sample, never a seek target
+  and never an estimate; before the first sample it is the resume point Jellyfin
+  gave. Progress, the stop, and the resume point of a quality switch or retry all
+  use it.
+- A stop without an error is the end of the film, reported as the runtime so
+  Jellyfin marks it played, only when the runtime is known, the last sample is
+  within 30 seconds of it, and no seek (the load included) came after that sample.
+  Any other such stop is taken for a dropped stream, which is a playback error.
+- The screen shows a seek's target until the engine's next sample, then follows
+  the engine; the spinner waits for that sample too.
+- After a playback error nothing more is reported but a stop marked `Failed`, so
+  Jellyfin neither moves the resume point nor marks the title watched.
 
 ## Opening the player
 
