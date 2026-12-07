@@ -130,5 +130,5 @@ export function releaseDetail(release: MusicRelease) {
   return [quality, formatBytes(release.size), release.source || (release.protocol === 'torrent' ? 'Torrent' : 'Usenet'), seeders].filter(Boolean).join(' · ')
 }
 
-// The release automation would pick: the first one the quality profile allows; the server already sorts best first.
+// The release automation would pick: the first one the quality profile allows, as the server sorts best first. Until Constellarr-backlog#34.
 export const bestRelease = (releases: MusicRelease[]) => releases.find((release) => release.decision.allowed)
