@@ -102,10 +102,16 @@ const itemPath = (target: PlaybackTarget) => (target.kind === 'movie' ? `/movies
 export const needs = (error: unknown, flag: 'passwordRequired' | 'conversionRequired'): error is ApiError =>
   error instanceof ApiError && (error.body as Record<string, unknown> | undefined)?.[flag] === true
 
+export const jellyfinCleartextMessage = 'Your server reaches Jellyfin without encryption; ask the owner to use HTTPS.'
+
+export const isJellyfinCleartext = (error: ApiError) =>
+  error.status === 409 && (error.body as { code?: unknown } | undefined)?.code === 'jellyfin_cleartext'
+
 // Constellarr's own sentences are written for its web pages and may quote an address, so the player says only what it knows.
 const setupFailed = (step: 'session' | 'item') => (error: unknown): never => {
   if (!(error instanceof ApiError) || error.kind === 'network' || error.kind === 'redirected') throw error
   const { kind, status } = error
+  if (isJellyfinCleartext(error)) throw new ApiError('invalid', jellyfinCleartextMessage, 409)
   if (step === 'session' && needs(error, 'passwordRequired'))
     throw new ApiError('invalid', 'Quick Connect is off on your Jellyfin server, so Constellarr needs your Jellyfin password once to start playback for your account. Constellarr does not keep it.', 409, { passwordRequired: true })
   if (step === 'session' && status === 409) throw new ApiError('invalid', 'Your account is not linked to a Jellyfin user, or Jellyfin is not connected. Ask an administrator to check the Jellyfin connection in Constellarr.', 409)

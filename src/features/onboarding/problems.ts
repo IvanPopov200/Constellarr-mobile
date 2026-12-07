@@ -1,4 +1,5 @@
 import { ApiError } from '@/api/client'
+import { isJellyfinCleartext, jellyfinCleartextMessage } from '@/api/playback'
 
 export type Way = 'local' | 'jellyfin' | 'code' | 'token'
 
@@ -23,6 +24,7 @@ export function addressProblem(error: unknown) {
 // Why signing in, pairing, or using a token failed, and what to do next.
 export function signInProblem(error: unknown, way: Way) {
   if (!(error instanceof ApiError)) return 'Something went wrong. Try again.'
+  if (way === 'jellyfin' && isJellyfinCleartext(error)) return jellyfinCleartextMessage
   switch (error.kind) {
     case 'network':
     case 'notFound':

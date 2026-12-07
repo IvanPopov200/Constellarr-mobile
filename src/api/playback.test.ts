@@ -98,6 +98,15 @@ describe('loadPlayback', () => {
     expect((failure as Error).message).not.toContain('jf.example')
   })
 
+  it('explains when Constellarr refuses to talk to Jellyfin over public plain HTTP', async () => {
+    const cleartext = new Response(JSON.stringify({ code: 'jellyfin_cleartext', error: 'Jellyfin URL uses unencrypted HTTP at http://jf.example' }), { status: 409 })
+    for (const path of ['/api/v1/playback/session', '/api/v1/movies/m1/playback']) {
+      const { fetcher, client } = server({ ...standard(), [path]: () => cleartext.clone() })
+      const failure = await loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, undefined, undefined, fetcher).catch((error: unknown) => error)
+      expect(failure).toMatchObject({ status: 409, message: 'Your server reaches Jellyfin without encryption; ask the owner to use HTTPS.' })
+    }
+  })
+
   it('says Jellyfin lacks the title when Constellarr cannot find it there', async () => {
     const { fetcher, client } = server({ ...standard(), '/api/v1/movies/m1/playback': 404 })
     await expect(loadPlayback(client, { kind: 'movie', id: 'm1' }, allow, undefined, undefined, fetcher)).rejects.toMatchObject({ kind: 'notFound', message: 'Jellyfin does not have this title yet.' })
