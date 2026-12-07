@@ -16,6 +16,10 @@ const mockClient = createClient({ serverURL: 'http://nas:8080', token: 't' }, mo
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
 let mockListener: ((event: ServerEvent) => void) | undefined
 jest.mock('@/session/live', () => ({ useLive: () => mockLive, usePollInterval: (ms: number) => (mockLive ? false : ms), useServerEvents: (listener: (event: ServerEvent) => void) => (mockListener = listener) }))
+// The screen's navigation focus, which the test fires by hand.
+const mockFocusEffects = new Set<() => void>()
+jest.mock('expo-router', () => ({ useFocusEffect: (effect: () => void) => mockFocusEffects.add(effect) }))
+const focusScreen = () => mockFocusEffects.forEach((effect) => effect())
 jest.mock('@/session/session', () => ({ useApi: () => mockClient, useSession: () => ({ can: () => true }) }))
 
 // The interval TanStack polls this query with, as the mounted hook configured it.
@@ -52,20 +56,35 @@ describe('usePlaybackSupported', () => {
   beforeEach(() => mockFetch.mockClear())
   afterEach(() => mockFetch.mockReset())
 
+  beforeEach(() => mockFocusEffects.clear())
+
   it('keeps Play disabled while asking, and asks again after a 404 when the next screen opens or the app returns', async () => {
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     answers(404, 404, 200)
     const first = await mounted(queries)
     expect(first.result.current).toBeUndefined()
-    await waitFor(() => expect(first.result.current).toBe(false))
+    await waitFor(() => expect(first.result.current).toBe('unsupported'))
     const next = await mounted(queries)
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2))
-    expect(next.result.current).toBe(false)
+    expect(next.result.current).toBe('unsupported')
     focusManager.setFocused(false)
     focusManager.setFocused(true)
-    await waitFor(() => expect(next.result.current).toBe(true))
+    await waitFor(() => expect(next.result.current).toBe('supported'))
     await mounted(queries)
+    focusScreen()
     expect(mockFetch).toHaveBeenCalledTimes(3)
+    queries.clear()
+  })
+
+  it('asks again after a refusal when a title already open comes back into view', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    answers(403, 200)
+    const hook = await mounted(queries)
+    await waitFor(() => expect(hook.result.current).toBe('forbidden'))
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    await act(async () => focusScreen())
+    await waitFor(() => expect(hook.result.current).toBe('supported'))
+    expect(mockFetch).toHaveBeenCalledTimes(2)
     queries.clear()
   })
 
@@ -73,7 +92,7 @@ describe('usePlaybackSupported', () => {
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     mockFetch.mockRejectedValueOnce(new TypeError('Network request failed'))
     const hook = await mounted(queries)
-    await waitFor(() => expect(hook.result.current).toBe(true))
+    await waitFor(() => expect(hook.result.current).toBe('supported'))
     queries.clear()
   })
 })

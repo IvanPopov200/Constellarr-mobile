@@ -1,9 +1,10 @@
-import { useQuery, type QueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useFocusEffect } from 'expo-router'
 import { useCallback, useState } from 'react'
 
 import type { ServerEvent } from '@/api/events'
 import { getMovie, listMovies, movieHistory, type Movie } from '@/api/movies'
-import { playbackSupported } from '@/api/playback'
+import { playbackSupported, type PlaybackSupport } from '@/api/playback'
 import { finished, subtitleDetail, subtitleJob, videoStreams, type VideoKind } from '@/api/subtitles'
 import { getSeries, listSeries, seriesHistory, type Episode, type Series } from '@/api/tv'
 import { useLive, usePollInterval, useServerEvents } from '@/session/live'
@@ -70,14 +71,27 @@ export function useSubtitleJob(id: string | undefined) {
   })
 }
 
-// A server without playback routes gets a disabled Play instead of a broken player; undefined while asking. Yes holds
-// for the connection; no is asked again by the next screen and when the app returns, as the server may have been updated.
-// A failed check leaves Play to the player, which explains the failure.
-export function usePlaybackSupported() {
+// A server without playback routes, or one that refuses this sign-in, gets a disabled Play instead of a broken player;
+// undefined while asking. Supported holds for the connection; anything else is asked again when a screen opens or comes
+// back into view and when the app returns, as the server or the account may have changed. A failed check leaves Play to
+// the player, which explains the failure.
+export function usePlaybackSupported(): PlaybackSupport | undefined {
   const api = useApi()
-  const query = useQuery({ queryKey: ['playback', 'supported'], queryFn: ({ signal }) => playbackSupported(api, signal), staleTime: ({ state }) => (state.data ? Infinity : 0), gcTime: Infinity })
-  return query.data ?? (query.isError || undefined)
+  const queries = useQueryClient()
+  const query = useQuery({
+    queryKey: supportKey,
+    queryFn: ({ signal }) => playbackSupported(api, signal),
+    staleTime: ({ state }) => (state.data === 'supported' ? Infinity : 0),
+    gcTime: Infinity,
+  })
+  // Only a known refusal is asked again; joining a check already under way, such as the one mounting starts.
+  useFocusEffect(
+    useCallback(() => void queries.refetchQueries({ queryKey: supportKey, predicate: ({ state }) => !!state.data && state.data !== 'supported' }, { cancelRefetch: false }), [queries]),
+  )
+  return query.data ?? (query.isError ? 'supported' : undefined)
 }
+
+const supportKey = ['playback', 'supported'] as const
 
 const noPercents: Record<string, number> = {}
 

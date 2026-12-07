@@ -5,13 +5,14 @@ const client = (answer: (url: string) => Response) => createClient({ serverURL: 
 
 describe('playbackSupported', () => {
   it.each([
-    [200, true],
+    [200, 'supported'],
     // The route exists; the player explains an unlinked account or Jellyfin being down.
-    [409, true],
-    [502, true],
-    [403, true],
+    [409, 'supported'],
+    [502, 'supported'],
+    // The server gives the session only to a phone's own sign-in, so a pasted API token is refused for good.
+    [403, 'forbidden'],
     // A server without the playback routes.
-    [404, false],
+    [404, 'unsupported'],
   ])('reads HTTP %i from the session endpoint as %s', async (status, supported) => {
     const asked: string[] = []
     const answer = (url: string) => (asked.push(url), new Response('{"accessToken":"jf_secret"}', { status }))
