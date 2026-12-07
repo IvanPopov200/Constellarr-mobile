@@ -1,4 +1,4 @@
-import { infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query'
+import { infiniteQueryOptions, useInfiniteQuery, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
 import type { AuthUser } from '@/api/auth'
@@ -41,6 +41,20 @@ export function useAgenda(today: string, enabled: boolean) {
   return useInfiniteQuery({ ...agendaOptions(useApi(), today), refetchInterval: usePollInterval(60_000), enabled })
 }
 
-// One window loads at a time: starting another would cancel the one in flight, and a refresh already reloads them all.
-export const loadWindow = (query: { isFetching: boolean; fetchNextPage: () => Promise<unknown>; fetchPreviousPage: () => Promise<unknown> }, later: boolean) =>
-  query.isFetching ? undefined : later ? query.fetchNextPage() : query.fetchPreviousPage()
+type Paging = (options: { cancelRefetch: boolean }) => Promise<unknown>
+
+// One window loads at a time: a request made while anything is loading joins it instead of cancelling it, and a refresh
+// already reloads every window.
+export const loadWindow = (query: { fetchNextPage: Paging; fetchPreviousPage: Paging }, later: boolean) =>
+  later ? query.fetchNextPage({ cancelRefetch: false }) : query.fetchPreviousPage({ cancelRefetch: false })
+
+// The days the loaded windows cover; each page param is a window's first day.
+export const loadedRange = (pageParams: unknown[]) => ({ from: pageParams[0] as string, to: addDays(pageParams.at(-1) as string, windowDays - 1) })
+
+// True when today's rows are loaded; otherwise paging has dropped them, so the agenda starts again from today.
+export function todayLoaded(queries: QueryClient, today: string, pageParams: unknown[]) {
+  const { from, to } = loadedRange(pageParams)
+  if (from <= today && today <= to) return true
+  void queries.resetQueries({ queryKey: ['calendar', 'agenda', today], exact: true })
+  return false
+}

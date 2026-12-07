@@ -1,10 +1,11 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { Stack } from 'expo-router'
 import { useRef, useState } from 'react'
 import { Pressable, RefreshControl, SectionList, StyleSheet, View } from 'react-native'
 
 import type { CalendarEntry, MediaType } from '@/api/calendar'
-import { addDays, coverageNote, dayLabel, entryDetail, entryHref, entryStatus, groupByDay, windowDays, type Kind } from '@/features/calendar/agenda'
-import { loadWindow, refused, useAgenda, useToday } from '@/features/calendar/queries'
+import { coverageNote, dayLabel, entryDetail, entryHref, entryStatus, groupByDay, type Kind } from '@/features/calendar/agenda'
+import { loadedRange, loadWindow, refused, todayLoaded, useAgenda, useToday } from '@/features/calendar/queries'
 import { useSession } from '@/session/session'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
@@ -31,6 +32,7 @@ export function CalendarScreen() {
   const denied = refused(useSession().user)
   const today = useToday()
   const query = useAgenda(today, !denied)
+  const queries = useQueryClient()
   const [kind, setKind] = useState<Kind>('all')
   const [refreshing, setRefreshing] = useState(false)
   const list = useRef<SectionList<CalendarEntry[], { day: string }>>(null)
@@ -45,7 +47,7 @@ export function CalendarScreen() {
   }
 
   const data = query.data
-  const range = data && { from: data.pageParams[0] as string, to: addDays(data.pageParams.at(-1) as string, windowDays - 1) }
+  const range = data && loadedRange(data.pageParams)
   const days = range ? groupByDay(data.pages.flatMap((page) => page.entries), kind, today, range) : []
   const sections = days.map((group) => ({ key: group.day, day: group.day, data: [group.entries] }))
   const available = new Set(data?.pages[0].sources.filter((source) => source.available).map((source) => source.mediaType))
@@ -54,6 +56,7 @@ export function CalendarScreen() {
 
   const jumpToToday = (again = true) => {
     retry.current = again
+    if (data && !todayLoaded(queries, today, data.pageParams)) return
     const index = days.findIndex((group) => group.day >= today)
     if (index !== -1) list.current?.scrollToLocation({ sectionIndex: index, itemIndex: 0, viewOffset: 0 })
   }
