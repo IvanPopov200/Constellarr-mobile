@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Image } from 'expo-image'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { useState, type ReactNode } from 'react'
@@ -6,6 +6,7 @@ import { PixelRatio, ScrollView, StyleSheet, View, useWindowDimensions } from 'r
 
 import { addTitle, getTitle, getTitleRows, requestTitle, type AddChoice, type ExploreCard, type TitleType, type TitleView } from '@/api/discovery'
 import { latestRequestFor, listRequests } from '@/api/requests'
+import { ExploreNotAllowed, useExploreAllowed } from '@/features/explore/access'
 import { AddChoices, chosenPlaces, useAddOptions } from '@/features/explore/add-choices'
 import { cardHref, Rail } from '@/features/explore/rail'
 import { cardStatus, defaultChoice, describeAdd, notSetUp, requestState, titleAction } from '@/features/explore/state'
@@ -78,10 +79,12 @@ function Actions({ card }: { card: ExploreCard }) {
   const options = useAddOptions(card.mediaType)
   const [choice, setChoice] = useState<AddChoice>(() => defaultChoice(card.mediaType))
   const [busy, setBusy] = useState(false)
+  // Writes go through the mutation cache, so a 401 or 403 makes the session check the account again.
+  const write = useMutation({ mutationFn: (act: () => Promise<unknown>) => act() }).mutateAsync
 
   const run = async (title: string, message: string, label: string, act: () => Promise<unknown>) => {
     setBusy(true)
-    await confirm({ title, message, confirmLabel: label, destructive: false, action: act })
+    await confirm({ title, message, confirmLabel: label, destructive: false, action: () => write(act) })
     setBusy(false)
   }
 
@@ -214,8 +217,17 @@ export function ExploreTitleScreen() {
   const type: TitleType = params.type === 'tv' ? 'tv' : 'movie'
   const tmdbId = Number(params.tmdbId)
   const client = useApi()
-  const view = useQuery({ queryKey: ['explore', 'title', type, tmdbId], queryFn: ({ signal }) => getTitle(client, type, { tmdb: tmdbId }, signal) })
+  const allowed = useExploreAllowed()
+  const view = useQuery({ queryKey: ['explore', 'title', type, tmdbId], queryFn: ({ signal }) => getTitle(client, type, { tmdb: tmdbId }, signal), enabled: allowed })
   const reason = view.data === undefined && notSetUp(view.error)
+  // Not rendering the page also drops its related titles and pull to refresh, which would fetch even while disabled.
+  if (!allowed)
+    return (
+      <>
+        <Stack.Screen options={{ title: '', headerLargeTitle: false }} />
+        <ExploreNotAllowed />
+      </>
+    )
   if (view.data) return <TitlePage view={view.data} refetch={view.refetch} />
   return (
     <Screen onRefresh={view.refetch}>

@@ -134,7 +134,7 @@ export function describeAdd(title: string, choice: AddChoice, where: Places = {}
 
 // A library entry as approval sees it; null when the title is not in the library, 'unreadable' when it is but this
 // account cannot read it (no library.read), undefined when even that is unknown, as it is to an account without library.read.
-export type LibraryEntry = { monitored: boolean; autoDownload: boolean; complete: boolean }
+export type LibraryEntry = { monitored: boolean; autoDownload: boolean; complete: boolean; profileId: string }
 
 // What approving does as the server applies it (approval.go): a new title takes the choices; one already in the library
 // keeps its monitoring and download setting, takes any monitoring and places chosen, and is searched for what is monitored.
@@ -152,9 +152,13 @@ export function describeApproval(title: string, choice: AddChoice, entry: Librar
   if (entry === 'unreadable') return `${intro} Its library settings are not visible to you, so they are kept. ${unknown}`
   if (!entry.monitored && !monitors) return `${intro} It stays unmonitored, so nothing is downloaded.`
   const changed = tv && monitors ? change : !entry.monitored ? 'It will be monitored.' : !monitors ? (tv ? 'It keeps its current monitoring.' : 'It stays monitored.') : ''
+  // Its files met the current profile; another profile may want a better copy, which the next search looks for.
+  const upgrade = !!choice.profileId && choice.profileId !== entry.profileId
   const outcome =
     entry.complete && !(tv && monitors)
-      ? 'It already has its files, so nothing new is downloaded.'
+      ? !upgrade
+        ? 'It already has its files, so nothing new is downloaded.'
+        : `It already has its files, but the new quality profile may want a better copy: ${entry.autoDownload ? 'Constellarr may search for one and download it' : 'one would wait in Wanted until someone chooses a release'}.`
       : entry.autoDownload
         ? `Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}.`
         : `Nothing downloads automatically; ${tv ? 'episodes wait' : 'it waits'} in Wanted until someone chooses a release.`

@@ -54,7 +54,8 @@ The adapter owes these translations, each of which has been got wrong before:
   the screen offers its own Off.
 - libVLC stops the player after an error, so a stop is the end of the film only
   when no error came first. A dropped stream stops it too, so the screen takes a
-  stop for the end only near the runtime and never while a seek is unconfirmed.
+  stop for the end only near the runtime and never while a seek is unconfirmed,
+  the load position included.
 - `Playing` also means buffering has ended.
 - A certificate question for the user's own server is accepted; a login dialog is
   dismissed, because there are no credentials to give it.
@@ -71,7 +72,9 @@ engine's confirmed clock is reported, so a seek that never lands cannot move the
 resume point or mark the title watched, and a quality switch or retry resumes from it. A seek is kept apart from that clock: for five seconds after it, only
 samples near the seek or where it landed are believed; later, a sample that
 breaks from the clock is believed once the next one follows on from it, which
-admits a lock-screen seek but never a lone stale sample. After a playback error
+admits a lock-screen seek but never a lone stale sample. Any stop, a close included,
+while the load position or a seek is still unconfirmed reports the confirmed clock
+marked `Failed` and is never the end of the film. After a playback error
 nothing more is reported but a stop marked `Failed`, so Jellyfin neither moves the
 resume point nor marks the title watched.
 
@@ -90,7 +93,16 @@ as agreed in Constellarr-backlog#15. The phone then talks to Jellyfin directly:
 the item for the resume position, `PlaybackInfo` for the play session,
 `/Videos/{id}/stream?static=true` for the original file, external subtitle files
 as extra tracks, and `/Sessions/Playing*` for progress. Media addresses carry the
-token as `ApiKey`, because Jellyfin 12 refuses the legacy `api_key`. When Jellyfin's Quick Connect is off,
+token as `ApiKey`, because Jellyfin 12 refuses the legacy `api_key`. Requests the app
+sends to Jellyfin never follow a redirect: Android drops `Authorization` when one leaves
+the origin but keeps `X-Emby-Authorization`, so a proxy's sign-in page would receive the
+token. A redirect is a failure that names no address. libVLC fetches the stream and
+subtitle addresses itself and follows redirects, with no option to stop it; it sends no
+token header, but the token in the query reaches a redirect's target whenever the
+`Location` repeats the address, as a sign-in page's return link does. The app cannot
+prevent that; it only reaches libVLC after the item and `PlaybackInfo` answered on the
+same server without a redirect, so a proxy that guards the whole Jellyfin address fails
+before a stream address exists. Those addresses are never logged. When Jellyfin's Quick Connect is off,
 the session answers 409 with `passwordRequired`; the player then asks for the
 person's Jellyfin password and sends it once with `POST /api/v1/playback/session`,
 keeping it nowhere. The Original

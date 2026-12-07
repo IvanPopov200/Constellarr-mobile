@@ -50,6 +50,9 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
 
   // An unconfirmed seek is never reported: a seek that never lands must not move the resume point or mark the title watched.
   const state = (): PlaybackState => ({ position: clock.position, paused })
+  // While the load position or a seek is unconfirmed, the person is not where the clock says, so no stop is the end of the
+  // film and every stop is marked failed: Jellyfin keeps the resume point and watched state it had.
+  const unconfirmed = () => requested !== undefined
 
   const flush = () => {
     clearTimeout(trailing)
@@ -104,10 +107,10 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
     // Where the engine last confirmed it was, which a quality switch or retry resumes from.
     position: () => clock.position,
     // The engine stopped without an error, which is how libVLC both ends a film and drops a stream. Only a confirmed clock near
-    // the runtime makes that the end, which the clock may not quite show; a stop mid-film, or while a seek since loading is still
-    // unconfirmed, whatever the runtime, returns false and must not mark the title watched.
+    // the runtime makes that the end, which the clock may not quite show; a stop mid-film, or while unconfirmed, whatever the
+    // runtime, returns false and must not mark the title watched.
     ended(duration: number) {
-      if ((requested !== undefined && requested !== clock) || (duration > 0 && clock.position < duration - endSlack)) return false
+      if (unconfirmed() || (duration > 0 && clock.position < duration - endSlack)) return false
       clock = { position: Math.max(clock.position, duration), at: Date.now() }
       requested = undefined
       return true
@@ -125,7 +128,7 @@ export function createReporter(send: (event: PlaybackEvent, state: PlaybackState
     },
     // Sends the last believed position, because a torn-down engine reports zero.
     stop() {
-      if (phase === 'playing' || phase === 'failed') send('stopped', { ...state(), failed: phase === 'failed' })
+      if (phase === 'playing' || phase === 'failed') send('stopped', { ...state(), failed: phase === 'failed' || unconfirmed() })
       clearTimeout(trailing)
       phase = 'stopped'
     },
