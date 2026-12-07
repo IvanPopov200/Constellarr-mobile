@@ -31,6 +31,10 @@ describe('signInProblem', () => {
     expect(signInProblem(new ApiError('forbidden', 'your Constellarr account is disabled; ask an administrator to enable it', 403), 'local')).toMatch(/^Your Constellarr account is disabled/)
   })
 
+  it('says when a linked address is not a Constellarr server', () => {
+    expect(signInProblem(new ApiError('notFound', 'The server answered 404.', 404), 'code')).toMatch(/not as Constellarr/)
+  })
+
   it('sends a refused token back to the web app', () => {
     expect(signInProblem(new ApiError('unauthorized', 'authentication required', 401), 'token')).toMatch(/did not accept that token/)
   })

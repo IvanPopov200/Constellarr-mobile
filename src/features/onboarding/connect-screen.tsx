@@ -5,104 +5,139 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 're
 import { SafeAreaView } from 'react-native-safe-area-context'
 
 import { pair, signIn, status, type AuthStatus } from '@/api/auth'
-import { createClient, type Connection } from '@/api/client'
+import { createClient } from '@/api/client'
+import { createJob } from '@/features/onboarding/job'
 import { addressProblem, signInProblem, type Way } from '@/features/onboarding/problems'
+import { signInWays } from '@/features/onboarding/ways'
 import { useSession } from '@/session/session'
-import { deviceName, normalizeCode, normalizeServerURL, parseSetup } from '@/session/setup'
+import { deviceName, normalizeCode, normalizeServerURL, parseLink, parseToken, sendsInTheClear } from '@/session/setup'
+import type { Saved } from '@/session/storage'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
+import { confirm } from '@/ui/confirm'
 import { List, ListRow } from '@/ui/list'
 import { Segmented } from '@/ui/segmented'
 import { Text } from '@/ui/text'
 import { TextField } from '@/ui/text-field'
 
 type Server = { serverURL: string; status: AuthStatus }
+type Link = { serverURL: string; code: string }
+
+const labels: Record<Way, string> = { local: 'Password', jellyfin: 'Jellyfin', code: 'Code', token: 'Token' }
 
 // Signed-out calls need no token; the server ignores one it cannot read on its public routes.
 const anonymous = (serverURL: string) => createClient({ serverURL, token: '' })
 
-// First the address, checked against the server; then a password, Jellyfin, a pairing code, or a pasted token.
-// The web app's Connect a phone link, constellarr://connect?server=…&code=…, opens here with both filled in.
+// The web app's Connect a phone link, constellarr://connect?server=…&code=…, opens here; each new link starts over.
 export function ConnectScreen() {
-  const params = useLocalSearchParams<{ server?: string; code?: string }>()
+  const params = useLocalSearchParams()
+  const link = parseLink(params)
+  return <Connect key={JSON.stringify(link)} link={link && 'value' in link ? link.value : null} linkError={link && 'error' in link ? link.error : undefined} />
+}
+
+// First the address, checked against the server; then a password, Jellyfin, a pairing code, or a pasted token.
+// A link only pairs with the server it names, shown in full, until the person chooses to enter an address instead.
+function Connect({ link, linkError }: { link: Link | null; linkError?: string }) {
   const { connect } = useSession()
-  const [address, setAddress] = useState(params.server ?? '')
+  const [linked, setLinked] = useState(link)
+  const [address, setAddress] = useState('')
   const [server, setServer] = useState<Server>()
-  const [way, setWay] = useState<Way>(params.code ? 'code' : 'local')
+  const [way, setWay] = useState<Way>('local')
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
-  const [code, setCode] = useState(params.code ?? '')
+  const [code, setCode] = useState('')
   const [token, setToken] = useState('')
-  const [addressError, setAddressError] = useState<string>()
+  const [addressError, setAddressError] = useState(linkError)
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const [{ run, cancel }] = useState(() => createJob(setBusy))
 
-  const check = async (input: string) => {
+  useEffect(() => cancel, [cancel])
+
+  // Nothing typed for one server or way is kept for another.
+  const forgetTyped = () => {
+    setPassword('')
+    setCode('')
+    setToken('')
+    setError(undefined)
+  }
+  const choose = (next?: Server) => {
+    cancel()
+    setServer(next)
+    forgetTyped()
+  }
+
+  const check = (input: string) => {
     const serverURL = normalizeServerURL(input)
     setAddressError('error' in serverURL ? serverURL.error : undefined)
     if ('error' in serverURL) return
-    setBusy(true)
-    try {
-      setServer({ serverURL: serverURL.value, status: await status(anonymous(serverURL.value)) })
-      setError(undefined)
-    } catch (failure) {
-      setServer(undefined)
-      setAddressError(addressProblem(failure))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  // A link from the web app checks its server at once; a mistyped address waits for Continue.
-  useEffect(() => {
-    const linked = params.server ? normalizeServerURL(params.server) : null
-    if (!linked || 'error' in linked) return
-    const controller = new AbortController()
-    status(anonymous(linked.value), controller.signal).then(
-      (answer) => setServer({ serverURL: linked.value, status: answer }),
-      (failure: unknown) => controller.signal.aborted || setAddressError(addressProblem(failure)),
+    return run(
+      (signal) => status(anonymous(serverURL.value), signal),
+      (answer) => {
+        setServer({ serverURL: serverURL.value, status: answer })
+        forgetTyped()
+      },
+      (failure) => {
+        setServer(undefined)
+        setAddressError(addressProblem(failure))
+      },
     )
-    return () => controller.abort()
-  }, [params.server])
-
-  const submit = async () => {
-    if (!server) return
-    setError(undefined)
-    setBusy(true)
-    try {
-      const device = deviceName(Constants.deviceName, Platform.OS)
-      let next: Connection
-      if (way === 'token') {
-        const setup = token.trim().startsWith('{') ? parseSetup(token) : null
-        if (setup && 'error' in setup) return setError(setup.error)
-        next = setup ? setup.value : { serverURL: server.serverURL, token: token.trim() }
-      } else {
-        const client = anonymous(server.serverURL)
-        const access = way === 'code' ? await pair(client, { code: normalizeCode(code), device }) : await signIn(client, { name: name.trim(), password, method: way, device })
-        next = { serverURL: server.serverURL, token: access.token }
-      }
-      await connect(next)
-    } catch (failure) {
-      setError(signInProblem(failure, way))
-    } finally {
-      setBusy(false)
-    }
   }
 
-  const ready = way === 'token' ? token.trim() : way === 'code' ? normalizeCode(code) : name.trim() && password
-  const ways: { value: Way; label: string }[] = [
-    { value: 'local', label: 'Password' },
-    ...(server?.status.jellyfin ? [{ value: 'jellyfin' as const, label: 'Jellyfin' }] : []),
-    { value: 'code', label: 'Code' },
-    { value: 'token', label: 'Token' },
-  ]
+  const leaveLink = () => {
+    setLinked(null)
+    choose(undefined)
+  }
+
+  const ways = signInWays(server?.status.jellyfin === true, linked !== null)
+  const method = ways.includes(way) ? way : ways[0]
+  const pairingCode = linked?.code ?? normalizeCode(code)
+  const ready = Boolean(method === 'token' ? token.trim() : method === 'code' ? pairingCode : name.trim() && password)
+
+  // Mints a device token by pairing or signing in.
+  const mint = (serverURL: string, signal: AbortSignal) => {
+    const client = anonymous(serverURL)
+    const device = deviceName(Constants.deviceName, Platform.OS)
+    return method === 'code' ? pair(client, { code: pairingCode, device }, signal) : signIn(client, { name: name.trim(), password, method: method === 'jellyfin' ? 'jellyfin' : 'local', device }, signal)
+  }
+
+  // A link pairs only with the server it names; otherwise the address the server answered at.
+  const submit = () => {
+    const serverURL = linked?.serverURL ?? server?.serverURL
+    if (!serverURL || !ready) return
+    return run(
+      async (signal) => {
+        const pasted = method === 'token' ? parseToken(token, serverURL) : null
+        if (pasted && 'error' in pasted) return setError(pasted.error)
+        setError(undefined)
+        if (sendsInTheClear(serverURL) && !(await unencrypted(serverURL, method))) return
+        const next: Saved = pasted ? { ...pasted.value, minted: false } : { serverURL, token: (await mint(serverURL, signal)).token, minted: true }
+        await connect(next, signal)
+      },
+      () => undefined,
+      (failure) => setError(signInProblem(failure, method)),
+    )
+  }
 
   return (
     <SafeAreaView style={styles.screen}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.screen}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          {!server ? (
+          {linked ? (
+            <>
+              <View style={styles.heading}>
+                <Text variant="pageTitle">Pair this phone</Text>
+                <Text tone="mutedForeground">This link pairs the phone with the server below. Continue only if this is the address of your Constellarr server.</Text>
+              </View>
+              <List>
+                <ListRow title="Server" subtitle={linked.serverURL} wrap />
+              </List>
+              {error ? <Callout tone="danger">{error}</Callout> : null}
+              <Button label="Pair this phone" busy={busy} onPress={submit} />
+              <Button label="Enter an address instead" variant="outline" onPress={leaveLink} />
+            </>
+          ) : !server ? (
             <>
               <View style={styles.heading}>
                 <Text variant="pageTitle">Connect to Constellarr</Text>
@@ -115,7 +150,10 @@ export function ConnectScreen() {
                 textContentType="URL"
                 returnKeyType="go"
                 value={address}
-                onChangeText={setAddress}
+                onChangeText={(text) => {
+                  cancel()
+                  setAddress(text)
+                }}
                 onSubmitEditing={() => check(address)}
                 error={addressError}
               />
@@ -127,7 +165,7 @@ export function ConnectScreen() {
                 <Text variant="pageTitle">Sign in</Text>
               </View>
               <List>
-                <ListRow title="Server" subtitle={server.serverURL} trailing={<Text tone="mutedForeground">Change</Text>} onPress={() => setServer(undefined)} />
+                <ListRow title="Server" subtitle={server.serverURL} wrap trailing={<Text tone="mutedForeground">Change</Text>} onPress={() => choose(undefined)} />
               </List>
               {server.status.setupRequired ? (
                 <>
@@ -139,31 +177,31 @@ export function ConnectScreen() {
               ) : (
                 <>
                   <Segmented
-                    options={ways}
-                    value={way}
+                    options={ways.map((value) => ({ value, label: labels[value] }))}
+                    value={method}
                     onChange={(next) => {
                       setWay(next)
-                      setError(undefined)
+                      forgetTyped()
                     }}
                   />
-                  {way === 'local' || way === 'jellyfin' ? (
+                  {method === 'local' || method === 'jellyfin' ? (
                     <>
-                      <TextField label={way === 'jellyfin' ? 'Jellyfin name' : 'Name'} textContentType="username" autoComplete="username" returnKeyType="next" value={name} onChangeText={setName} />
-                      <TextField label="Password" secureTextEntry textContentType="password" autoComplete="password" returnKeyType="go" value={password} onChangeText={setPassword} onSubmitEditing={() => ready && submit()} />
+                      <TextField label={method === 'jellyfin' ? 'Jellyfin name' : 'Name'} textContentType="username" autoComplete="username" returnKeyType="next" value={name} onChangeText={setName} />
+                      <TextField label="Password" secureTextEntry textContentType="password" autoComplete="password" returnKeyType="go" value={password} onChangeText={setPassword} onSubmitEditing={submit} />
                     </>
-                  ) : way === 'code' ? (
+                  ) : method === 'code' ? (
                     <>
                       <Text tone="mutedForeground">In the web app, open Settings → Connect a phone and enter the code it shows. Scanning its QR code with the camera fills this in.</Text>
-                      <TextField label="Pairing code" autoCapitalize="characters" returnKeyType="go" value={code} onChangeText={setCode} onSubmitEditing={() => ready && submit()} />
+                      <TextField label="Pairing code" autoCapitalize="characters" returnKeyType="go" value={code} onChangeText={setCode} onSubmitEditing={submit} />
                     </>
                   ) : (
                     <>
-                      <Text tone="mutedForeground">Paste an API token or the setup text copied from Settings in the web app.</Text>
+                      <Text tone="mutedForeground">Paste an API token or the setup text copied from Settings in the web app. Signing out later only forgets a pasted token; it keeps working for anything else that uses it.</Text>
                       <TextField label="Token or setup text" placeholder="ctlr_…" secureTextEntry value={token} onChangeText={setToken} />
                     </>
                   )}
                   {error ? <Callout tone="danger">{error}</Callout> : null}
-                  <Button label={way === 'code' ? 'Pair this phone' : way === 'token' ? 'Connect' : 'Sign in'} busy={busy} disabled={!ready} onPress={submit} />
+                  <Button label={method === 'code' ? 'Pair this phone' : method === 'token' ? 'Connect' : 'Sign in'} busy={busy} disabled={!ready} onPress={submit} />
                 </>
               )}
             </>
@@ -173,6 +211,15 @@ export function ConnectScreen() {
     </SafeAreaView>
   )
 }
+
+// Asks before a password, code, or token crosses the internet unencrypted; resolves true when the person accepts.
+const unencrypted = (serverURL: string, way: Way) =>
+  confirm({
+    title: 'Not encrypted',
+    message: `${serverURL} uses http:// and is not on your home network or tailnet, so your ${way === 'code' ? 'pairing code' : way === 'token' ? 'token' : 'password'} and everything after it would cross the internet unencrypted, where others could read or change it. Use an https:// address if the server has one.`,
+    confirmLabel: 'Send anyway',
+    action: async () => undefined,
+  })
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },

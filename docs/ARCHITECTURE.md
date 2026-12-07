@@ -61,6 +61,21 @@ every 20 s), is dropped and retried, so polling takes over.
   with `/auth/me`; a revoked token signs the phone out. Checks run one at a
   time, credential changes are saved in order, and an answer about a connection
   that has since been replaced is ignored (`src/session/credentials.ts`). 401, 403, 404, and 400 are not retried.
+- While `/auth/me` has not answered, `user` is null and `unreachable` says
+  whether the last check failed; it is asked again when the app returns to the
+  front and each time the event stream opens.
+
+## Signing in and out
+
+- Before a password, pairing code, or token goes over `http://` to a host that
+  is not private, loopback, Tailscale (100.64/10, `*.ts.net`), or `.local`, the
+  person must accept a "Not encrypted" warning (`sendsInTheClear` in
+  `src/session/setup.ts`).
+- Signing out drops the connection, its queries, and the event stream at once,
+  then revokes the token in the background. Only tokens this app minted, by
+  signing in or pairing, are revoked; a pasted token may be shared with scripts
+  and is only forgotten. The saved connection records which it is (`minted`).
+- The browser build keeps the connection in memory only.
 
 ## Routes
 
@@ -88,7 +103,7 @@ shared screens only through `routes` in `src/ui/routes.ts`.
 | `/requests` | `routes.requests` | Requests and Explore |
 | `/requests/[id]` | `routes.request(id)` | Requests and Explore |
 | `/player` | full-screen player, outside the tabs | Player |
-| `/connect` | sign-in while signed out; `constellarr://connect?server=…&code=…` from the web app's Connect a phone opens it filled in | Onboarding |
+| `/connect` | sign-in while signed out; `constellarr://connect?server=…&code=…` from the web app's Connect a phone can only pair, with the server it names shown in full | Onboarding |
 
 Explore and Requests sit under More, as in the web app's phone navigation.
 Requesting happens on Explore and title pages; Requests is the administrator's

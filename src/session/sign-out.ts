@@ -1,9 +1,16 @@
 import { revokeDevice } from '@/api/auth'
 import { ApiError, type ApiClient } from '@/api/client'
+import type { Saved } from '@/session/storage'
 
-// Revokes this phone's token, then forgets the connection whatever the server said.
-// Resolves false when the token may still work on the server, so the person can revoke it in the web app.
-export async function signOut(client: ApiClient, forget: () => Promise<void>, timeoutMs = 5000) {
+// revoked: the server revoked this phone's token. unrevoked: it could not, so the token may still work. kept: the token
+// was pasted, may be shared with scripts, and was only forgotten on this phone.
+export type SignOut = 'revoked' | 'unrevoked' | 'kept'
+
+// Forgets the connection first, which stops queries, the event stream, and checks at once, then revokes a token this app
+// minted with the client captured beforehand.
+export async function signOut(connection: Saved, client: ApiClient, forget: (connection: Saved) => Promise<void>, timeoutMs = 5000): Promise<SignOut> {
+  void forget(connection)
+  if (!connection.minted) return 'kept'
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   const revoked = await revokeDevice(client, controller.signal).then(
@@ -12,6 +19,5 @@ export async function signOut(client: ApiClient, forget: () => Promise<void>, ti
     (error: unknown) => error instanceof ApiError && error.kind === 'unauthorized',
   )
   clearTimeout(timer)
-  await forget()
-  return revoked
+  return revoked ? 'revoked' : 'unrevoked'
 }

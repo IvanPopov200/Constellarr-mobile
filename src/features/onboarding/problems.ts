@@ -24,7 +24,8 @@ export function signInProblem(error: unknown, way: Way) {
   if (!(error instanceof ApiError)) return 'Something went wrong. Try again.'
   switch (error.kind) {
     case 'network':
-      return unreachable
+    case 'notFound':
+      return addressProblem(error)
     case 'rateLimited':
       return 'Too many attempts. Wait a few minutes, then try again.'
     case 'unauthorized':

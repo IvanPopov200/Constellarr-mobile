@@ -1,9 +1,9 @@
 import type { AuthUser } from '@/api/auth'
-import type { Connection } from '@/api/client'
 import { createCredentials, type Credentials } from '@/session/credentials'
+import type { Saved } from '@/session/storage'
 
-const old: Connection = { serverURL: 'http://nas:8080', token: 'ctlr_old' }
-const next: Connection = { serverURL: 'http://nas:8080', token: 'ctlr_new' }
+const old: Saved = { serverURL: 'http://nas:8080', token: 'ctlr_old', minted: true }
+const next: Saved = { serverURL: 'http://nas:8080', token: 'ctlr_new', minted: true }
 const account: AuthUser = { id: 'u1', name: 'ivan', active: true, roles: [], permissions: [], createdAt: '2026-01-01T00:00:00Z', lastLoginAt: null, jellyfinId: '', hasPassword: true }
 
 const deferred = <T,>() => {
@@ -31,7 +31,7 @@ afterAll(() => {
   globalThis.fetch = realFetch
 })
 
-const setUp = (save = jest.fn(async (_: Connection | null) => undefined)) => {
+const setUp = (save = jest.fn(async (_: Saved | null) => undefined)) => {
   const published: Credentials[] = []
   const credentials = createCredentials(save, (state) => published.push(state))
   credentials.load(old)
@@ -51,7 +51,7 @@ it('asks the server once while a check is already under way', async () => {
 it('ignores a revoked answer that arrives after signing out and in again', async () => {
   const { credentials, save, current } = setUp()
   credentials.check()
-  await credentials.replace(null, null)
+  await credentials.forget(old)
   await credentials.replace(next, account)
   answers[0].resolve(answer(401))
   await flush()
@@ -61,7 +61,7 @@ it('ignores a revoked answer that arrives after signing out and in again', async
 
 it('finishes forgetting a revoked token before a newer sign-in is saved', async () => {
   const removal = deferred<undefined>()
-  const save = jest.fn((connection: Connection | null) => (connection ? Promise.resolve(undefined) : removal.promise))
+  const save = jest.fn((connection: Saved | null) => (connection ? Promise.resolve(undefined) : removal.promise))
   const { credentials, current } = setUp(save)
   credentials.check()
   answers[0].resolve(answer(401))
@@ -75,11 +75,52 @@ it('finishes forgetting a revoked token before a newer sign-in is saved', async 
   expect(current()?.connection).toBe(next)
 })
 
-it('keeps the connection when the server cannot answer', async () => {
+it('keeps the connection when the server cannot answer, says so, and asks again on request', async () => {
   const { credentials, save, current } = setUp()
   credentials.check()
   answers[0].resolve(answer(502))
   await flush()
   expect(save).not.toHaveBeenCalled()
-  expect(current()?.connection).toBe(old)
+  expect(current()).toMatchObject({ connection: old, user: null, unreachable: true })
+  credentials.check()
+  expect(current()).toMatchObject({ user: null, unreachable: false })
+  answers[1].resolve(answer(200))
+  await flush()
+  expect(current()).toMatchObject({ user: account, unreachable: false })
+})
+
+it('drops the connection at once while the keystore is still deleting it', () => {
+  const save = jest.fn((_: Saved | null) => new Promise<undefined>(() => undefined))
+  const { credentials, current } = setUp(save)
+  void credentials.forget(old)
+  expect(current()).toMatchObject({ connection: null, client: null, user: null })
+})
+
+it('clears memory even when the keystore refuses to delete', async () => {
+  const { credentials, current } = setUp(jest.fn(async (_: Saved | null) => Promise.reject(new Error('keystore locked'))))
+  await expect(credentials.forget(old)).resolves.toBeUndefined()
+  expect(current()?.connection).toBeNull()
+})
+
+it('lets a late sign-out of a revoked session leave the newer connection alone', async () => {
+  const { credentials, save, current } = setUp()
+  credentials.check()
+  answers[0].resolve(answer(401))
+  await flush()
+  await credentials.replace(next, account)
+  await credentials.forget(old)
+  expect(save.mock.calls).toEqual([[null], [next]])
+  expect(current()?.connection).toBe(next)
+})
+
+it('keeps a newer sign-in in the keystore when the old session is forgotten while it saves', async () => {
+  const saving = deferred<undefined>()
+  const save = jest.fn((connection: Saved | null) => (connection ? saving.promise : Promise.resolve(undefined)))
+  const { credentials, current } = setUp(save)
+  const signIn = credentials.replace(next, account)
+  const signOut = credentials.forget(old)
+  saving.resolve(undefined)
+  await Promise.all([signIn, signOut])
+  expect(save.mock.calls).toEqual([[next]])
+  expect(current()?.connection).toBe(next)
 })
