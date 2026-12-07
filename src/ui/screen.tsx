@@ -1,12 +1,24 @@
-import type { ReactNode } from 'react'
-import { ScrollView, StyleSheet } from 'react-native'
+import { useState, type ReactNode } from 'react'
+import { RefreshControl, ScrollView, StyleSheet } from 'react-native'
 
 import { colors, space } from '@/theme/tokens'
 
 // Every pushed or tabbed screen scrolls under the native bars and lets the system inset its content.
-export function Screen({ children }: { children: ReactNode }) {
+// onRefresh adds pull to refresh, e.g. onRefresh={query.refetch}; the spinner shows only for a pull, not for polling.
+export function Screen({ children, onRefresh }: { children: ReactNode; onRefresh?: () => Promise<unknown> }) {
+  const [refreshing, setRefreshing] = useState(false)
+  const refresh = async () => {
+    setRefreshing(true)
+    await onRefresh?.().catch(() => undefined)
+    setRefreshing(false)
+  }
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled">
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={styles.content}
+      contentInsetAdjustmentBehavior="automatic"
+      keyboardShouldPersistTaps="handled"
+      refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} /> : undefined}>
       {children}
     </ScrollView>
   )

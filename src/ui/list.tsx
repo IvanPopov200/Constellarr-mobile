@@ -1,0 +1,79 @@
+import { Link, type Href } from 'expo-router'
+import { Children, type ReactNode } from 'react'
+import { Pressable, StyleSheet, View } from 'react-native'
+
+import { colors, radius, space } from '@/theme/tokens'
+import { Icon } from '@/ui/icon'
+import { Text } from '@/ui/text'
+
+// Grouped rows in one rounded container, separated by hairlines.
+export function List({ children }: { children: ReactNode }) {
+  return (
+    <View style={styles.list}>
+      {Children.toArray(children).map((child, index) => (
+        <View key={index} style={index > 0 && styles.separator}>
+          {child}
+        </View>
+      ))}
+    </View>
+  )
+}
+
+type RowProps = {
+  title: string
+  // A string is truncated with the title; pass a node such as a StatusLabel to lay it out yourself.
+  subtitle?: ReactNode
+  leading?: ReactNode
+  trailing?: ReactNode
+  // wrap lets alerts and failures be read in full instead of truncating to one line.
+  wrap?: boolean
+  chevron?: boolean
+  href?: Href
+  onPress?: () => void
+  disabled?: boolean
+}
+
+// One row: optional leading media, a title over a secondary line, and trailing detail; href or onPress make it pressable.
+export function ListRow({ title, subtitle, leading, trailing, wrap = false, chevron = false, href, onPress, disabled }: RowProps) {
+  const lines = wrap ? undefined : 1
+  const row = (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled || (!href && !onPress)}
+      accessibilityRole={href || onPress ? 'button' : undefined}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed, disabled && styles.disabled]}>
+      {leading}
+      <View style={styles.body}>
+        <Text numberOfLines={lines} style={styles.title}>
+          {title}
+        </Text>
+        {typeof subtitle === 'string' ? (
+          <Text variant="label" tone="mutedForeground" numberOfLines={lines}>
+            {subtitle}
+          </Text>
+        ) : (
+          subtitle
+        )}
+      </View>
+      {trailing}
+      {chevron && <Icon ios="chevron.right" android="chevron_right" size={14} tone="faintForeground" />}
+    </Pressable>
+  )
+  return href ? (
+    <Link href={href} asChild>
+      {row}
+    </Link>
+  ) : (
+    row
+  )
+}
+
+const styles = StyleSheet.create({
+  list: { backgroundColor: colors.card, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, overflow: 'hidden' },
+  separator: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  row: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.sm },
+  pressed: { backgroundColor: 'rgba(255,255,255,0.06)' },
+  disabled: { opacity: 0.4 },
+  body: { flex: 1, minWidth: 0, gap: 2 },
+  title: { fontWeight: '500' },
+})

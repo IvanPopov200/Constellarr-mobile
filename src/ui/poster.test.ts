@@ -1,0 +1,28 @@
+import { createClient } from '@/api/client'
+import { artworkSource, posterGrid } from '@/ui/poster'
+
+const { authorized } = createClient({ serverURL: 'http://nas:8080/base', token: 'ctlr_secret' })
+
+describe('artworkSource', () => {
+  it('asks the server for a thumbnail at the rendered pixel width, with credentials', () => {
+    expect(artworkSource(authorized, '/api/v1/music/albums/7/cover', 359.4)).toEqual({ uri: 'http://nas:8080/base/api/v1/music/albums/7/cover?w=360', headers: { Authorization: 'Bearer ctlr_secret' } })
+    expect(artworkSource(authorized, '/api/v1/movie-poster?imdbId=tt0111161', 192)?.uri).toBe('http://nas:8080/base/api/v1/movie-poster?imdbId=tt0111161&w=192')
+  })
+
+  it('never sends the token to another host', () => {
+    expect(artworkSource(authorized, 'https://image.example/poster.jpg', 192)).toEqual({ uri: 'https://image.example/poster.jpg' })
+  })
+
+  it.each(['', null, undefined, 'poster.jpg'])('has no artwork for %p', (src) => {
+    expect(artworkSource(authorized, src, 192)).toBeNull()
+  })
+})
+
+describe('posterGrid', () => {
+  it('keeps at least three columns on a narrow phone and fills the width', () => {
+    expect(posterGrid(320)).toEqual({ columns: 3, width: 88, gap: 12 })
+    const { columns, width, gap } = posterGrid(1024)
+    expect(columns).toBeGreaterThan(3)
+    expect(columns * width + (columns - 1) * gap).toBeLessThanOrEqual(1024 - 32)
+  })
+})
