@@ -131,10 +131,13 @@ const withKey = (address: string, token: string) =>
 
 const episodeCode = (season?: number, episode?: number) => (season === undefined || episode === undefined ? '' : `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`)
 
-// maxBitrate is in bits per second; leaving it out plays the original file.
-export async function loadPlayback(client: ApiClient, target: PlaybackTarget, maxBitrate?: number, fetcher: typeof fetch = fetch): Promise<Playback> {
+// maxBitrate is in bits per second; leaving it out plays the original file. mayReach decides, before the Jellyfin token is
+// first sent, whether Jellyfin's address may carry it: Constellarr may be on https while Jellyfin is plain http on the internet.
+export async function loadPlayback(client: ApiClient, target: PlaybackTarget, mayReach: (serverURL: string) => Promise<boolean>, maxBitrate?: number, fetcher: typeof fetch = fetch): Promise<Playback> {
   const session = await client.get<JellyfinSession>('/playback/session').catch(setupFailed('session'))
   const { itemId } = await client.get<{ itemId: string }>(itemPath(target)).catch(setupFailed('item'))
+  if (!(await mayReach(session.serverURL)))
+    throw new ApiError('invalid', 'Playback did not start, because Jellyfin\'s address in Constellarr is unencrypted http:// across the internet. Ask an administrator to give Jellyfin an https:// address in Constellarr.', 0)
   const { base, url, request } = jellyfin(session, fetcher)
   const id = encodeURIComponent(itemId)
   const userId = { userId: session.userId }

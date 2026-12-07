@@ -11,6 +11,7 @@ import { Notice } from '@/features/player/notice'
 import { converted, PlaybackView } from '@/features/player/playback-view'
 import { formatTime, resumePoint } from '@/features/player/time'
 import { targetFromParams } from '@/player/route'
+import { maySendSecret } from '@/session/consent'
 import { useApi } from '@/session/session'
 import { colors } from '@/theme/tokens'
 
@@ -22,7 +23,7 @@ export function PlayerScreen() {
   const [start, setStart] = useState<number>()
   const playback = useQuery({
     queryKey: ['playback', target, quality],
-    queryFn: () => loadPlayback(client, target!, quality),
+    queryFn: () => loadPlayback(client, target!, (serverURL) => maySendSecret(serverURL, 'Jellyfin sign-in'), quality),
     enabled: target !== null,
     // Each load opens a play session on Jellyfin and the result holds its token, so it is neither reused nor kept.
     staleTime: Infinity,

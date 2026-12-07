@@ -79,7 +79,7 @@ every 20 s), is dropped and retried, so polling takes over.
 ## Signing in and out
 
 - Before a password, pairing code, or token, including the player's Jellyfin
-  password, goes over `http://` to a host that is not private, loopback
+  password and the Jellyfin token the player sends at each load, goes over `http://` to a host that is not private, loopback
   (`localhost` too), Tailscale (100.64/10, `*.ts.net`), or `.local`, the person
   must accept a "Not encrypted" warning each time (`maySendSecret` in
   `src/session/consent.ts`, which asks `sendsInTheClear` in `src/session/setup.ts`).

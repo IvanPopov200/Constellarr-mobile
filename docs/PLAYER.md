@@ -72,7 +72,9 @@ engine's confirmed clock is reported, so a seek that never lands cannot move the
 resume point or mark the title watched, and a quality switch or retry resumes from it. A seek is kept apart from that clock: for five seconds after it, only
 samples near the seek or where it landed are believed; later, a sample that
 breaks from the clock is believed once the next one follows on from it, which
-admits a lock-screen seek but never a lone stale sample. Any stop, a close included,
+admits a lock-screen seek but never a lone stale sample. A sample that merely continues
+the clock a seek left, which is how a seek libVLC ignored shows, never lands it, unless the
+seek moved too little to tell the two apart. Any stop, a close included,
 while the load position or a seek is still unconfirmed reports the confirmed clock
 marked `Failed` and is never the end of the film. After a playback error
 nothing more is reported but a stop marked `Failed`, so Jellyfin neither moves the
