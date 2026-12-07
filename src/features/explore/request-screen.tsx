@@ -60,7 +60,7 @@ export function useLibraryEntry(request: TitleRequest): { loading: boolean; entr
   if (!id) return { loading: false, entry: null }
   if (!item.data) return { loading: false, entry: 'unreadable' }
   // Series without autoDownload come from servers on which every series downloads automatically.
-  const entry = { monitored: item.data.monitored, autoDownload: item.data.autoDownload !== false, complete: item.data.status === 'available' }
+  const entry = { monitored: item.data.monitored, autoDownload: item.data.autoDownload !== false, complete: item.data.status === 'available', profileId: item.data.profileId }
   return { loading: false, entry }
 }
 

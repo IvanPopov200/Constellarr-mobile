@@ -148,7 +148,7 @@ describe('deciding', () => {
 describe('describeApproval', () => {
   const none = { mediaType: 'tv' as const, monitor: 'none' as const, search: true, profileId: '', rootId: '' }
   const movie = (monitored: boolean) => ({ mediaType: 'movie' as const, monitored, search: true, profileId: '', rootId: '' })
-  const entry = (patch: object = {}) => ({ monitored: true, autoDownload: true, complete: false, ...patch })
+  const entry = (patch: object = {}) => ({ monitored: true, autoDownload: true, complete: false, profileId: 'hd', ...patch })
   it('promises a search only for a new title that will be monitored', () => {
     expect(describeApproval('Inception', movie(true), null)).toMatch(/will search for it and download/)
     expect(describeApproval('Inception', movie(false), null)).toBe('Inception will be added to the library, not monitored. Nothing is downloaded.')
@@ -165,6 +165,15 @@ describe('describeApproval', () => {
     expect(describeApproval('Inception', movie(false), entry(), { profile: 'HD' })).toBe('Inception is already in the library; it will use HD quality. It stays monitored. Constellarr will search for it and download the best release.')
     expect(describeApproval('Inception', movie(true), entry({ monitored: false, autoDownload: false }))).toBe('Inception is already in the library. It will be monitored. Nothing downloads automatically; it waits in Wanted until someone chooses a release.')
     expect(describeApproval('Inception', movie(true), entry({ complete: true }))).toMatch(/already has its files, so nothing new is downloaded/)
+    expect(describeApproval('Inception', { ...movie(true), profileId: 'hd' }, entry({ complete: true }))).toMatch(/nothing new is downloaded/)
+  })
+  it('never promises no download when another quality profile may want a better copy', () => {
+    const uhd = { ...movie(true), profileId: 'uhd' }
+    expect(describeApproval('Inception', uhd, entry({ complete: true }), { profile: '4K' })).toBe(
+      'Inception is already in the library; it will use 4K quality. It already has its files, but the new quality profile may want a better copy: Constellarr may search for one and download it.',
+    )
+    expect(describeApproval('Inception', uhd, entry({ complete: true, autoDownload: false }))).toMatch(/would wait in Wanted/)
+    expect(describeApproval('Dark', { ...none, profileId: 'uhd' }, entry({ complete: true }))).not.toMatch(/nothing new/)
   })
   it('leads with the download an existing title may start when whether it is in the library is unknown', () => {
     expect(describeApproval('Inception', movie(false), undefined)).toBe(
