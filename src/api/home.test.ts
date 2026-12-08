@@ -10,7 +10,16 @@ function server(status: number, answer: unknown) {
   return { urls, client: createClient({ serverURL: 'http://nas:8080', token: 'ctlr' }, fetcher) }
 }
 
-const item = { id: 'j1', kind: 'movie', title: 'Heat', poster: '', position: 600, duration: 6000, movieId: 'm1' }
+const item = {
+  id: 'j1',
+  mediaType: 'movie',
+  title: 'Heat',
+  image: '/api/v1/movie-poster?imdbId=tt0113277',
+  url: 'https://jellyfin.example/web/#/details?id=j1',
+  progress: 42.5,
+  minutesLeft: 95,
+  libraryId: 'm1',
+}
 
 it('reads both Jellyfin rows and treats null rows as empty', async () => {
   const { client, urls } = server(200, { continueWatching: [item], nextUp: null })

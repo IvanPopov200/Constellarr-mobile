@@ -29,7 +29,9 @@ import { exploreCardStatus } from '@/ui/title-status'
 import {
   calendarHref,
   downloadsHref,
+  jellyfinHref,
   jellyfinLabel,
+  jellyfinRemaining,
   jellyfinTarget,
   watchedPercent,
   type ActiveTransfer,
@@ -136,17 +138,19 @@ export function HomeSpotlight({ spotlight }: { spotlight: Spotlight }) {
   if (spotlight.kind === 'resume') {
     const { item } = spotlight
     const target = jellyfinTarget(item)
+    const href = jellyfinHref(item)
     const { title, detail } = jellyfinLabel(item)
-    const left = item.duration > item.position ? `${formatDuration(item.duration - item.position)} left` : ''
-    const open = target ? () => router.push(playerHref(target)) : item.jellyfinURL ? () => Linking.openURL(item.jellyfinURL!) : undefined
+    const left = jellyfinRemaining(item)
+    const percent = watchedPercent(item)
+    const open = target ? () => router.push(playerHref(target)) : href ? () => router.push(href) : item.url ? () => Linking.openURL(item.url) : undefined
     return (
       <Billboard
         eyebrow="Continue watching"
         title={title}
         meta={[detail, left].filter(Boolean).join(' · ')}
-        poster={item.poster}
-        kind={item.kind === 'movie' ? 'movie' : 'tv'}
-        progress={watchedPercent(item)}
+        poster={item.image}
+        kind={item.mediaType}
+        progress={percent > 0 ? percent : undefined}
         width={width}
         height={Math.min(390, height)}
         onPress={open}
@@ -154,7 +158,7 @@ export function HomeSpotlight({ spotlight }: { spotlight: Spotlight }) {
           open ? (
             <View style={styles.heroPrimary}>
               <Button
-                label={target ? 'Resume' : 'Open in Jellyfin'}
+                label={target ? 'Resume' : href ? 'Open in library' : 'Open in Jellyfin'}
                 size="sm"
                 pill
                 icon={<Icon ios="play.fill" android="play_arrow" size={14} tone="primaryForeground" />}
@@ -199,11 +203,13 @@ function WatchCard({ item, resume }: { item: JellyfinItem; resume: boolean }) {
   const router = useRouter()
   const { authorized } = useApi()
   const target = jellyfinTarget(item)
+  const href = jellyfinHref(item)
   const { title, detail } = jellyfinLabel(item)
-  const url = item.jellyfinURL
-  const left = item.duration > item.position ? `${formatDuration(item.duration - item.position)} left` : ''
-  const open = target ? () => router.push(playerHref(target)) : url ? () => Linking.openURL(url) : undefined
-  const ambiance = artworkSource(authorized, item.poster, 96)
+  const left = jellyfinRemaining(item)
+  const percent = watchedPercent(item)
+  const open = target ? () => router.push(playerHref(target)) : href ? () => router.push(href) : item.url ? () => Linking.openURL(item.url) : undefined
+  const ambiance = artworkSource(authorized, item.image, 192)
+  const footnote = resume ? left || (item.year ? String(item.year) : 'In progress') : target ? 'Ready to play' : href ? 'Open in library' : item.url ? 'Open in Jellyfin' : ''
 
   return (
     <Pressable
@@ -212,10 +218,10 @@ function WatchCard({ item, resume }: { item: JellyfinItem; resume: boolean }) {
       disabled={!open}
       onPress={open}
       style={({ pressed }) => [styles.watchCard, pressed && styles.cardPressed]}>
-      {ambiance && <Image source={ambiance} style={[StyleSheet.absoluteFill, styles.watchBlur]} contentFit="cover" blurRadius={24} />}
+      {ambiance && <Image source={ambiance} style={[StyleSheet.absoluteFill, styles.watchBlur]} contentFit="cover" blurRadius={20} />}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.watchScrim]} />
       <View style={styles.watchBody}>
-        <Poster src={item.poster} title={title} kind={item.kind === 'movie' ? 'movie' : 'tv'} width={62} rounded={radius.md} />
+        <Poster src={item.image} title={title} kind={item.mediaType} width={62} rounded={radius.md} />
         <View style={styles.watchInfo}>
           <Text variant="section" numberOfLines={2} style={styles.watchTitle}>
             {title}
@@ -225,17 +231,21 @@ function WatchCard({ item, resume }: { item: JellyfinItem; resume: boolean }) {
               {detail}
             </Text>
           ) : null}
-          <Text variant="caption" tone="faintForeground" numberOfLines={1} style={styles.tabular}>
-            {resume ? left || 'In progress' : target ? 'Ready to play' : 'Open in Jellyfin'}
-          </Text>
+          {footnote ? (
+            <Text variant="caption" tone="faintForeground" numberOfLines={1} style={styles.tabular}>
+              {footnote}
+            </Text>
+          ) : null}
         </View>
-        <View style={styles.playPill}>
-          <Icon ios="play.fill" android="play_arrow" size={13} tone="primaryForeground" />
-        </View>
+        {open ? (
+          <View style={styles.playPill}>
+            <Icon ios="play.fill" android="play_arrow" size={13} tone="primaryForeground" />
+          </View>
+        ) : null}
       </View>
-      {resume && (
+      {resume && percent > 0 && (
         <View style={styles.watchProgress}>
-          <ProgressBar percent={watchedPercent(item)} active flush label={`${title} watched`} />
+          <ProgressBar percent={percent} active flush label={`${title} watched`} />
         </View>
       )}
     </Pressable>
@@ -438,8 +448,8 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     boxShadow: '0 10px 24px rgba(0, 0, 0, 0.45)',
   },
-  watchBlur: { opacity: 0.45, transform: [{ scale: 1.2 }] },
-  watchScrim: { backgroundImage: 'linear-gradient(90deg, rgba(10,10,11,0.55) 0%, rgba(10,10,11,0.86) 55%, rgba(10,10,11,0.92) 100%)' },
+  watchBlur: { opacity: 0.62, transform: [{ scale: 1.2 }] },
+  watchScrim: { backgroundImage: 'linear-gradient(90deg, rgba(10,10,11,0.36) 0%, rgba(10,10,11,0.80) 56%, rgba(10,10,11,0.92) 100%)' },
   watchBody: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md },
   watchInfo: { flex: 1, minWidth: 0, gap: 3 },
   watchTitle: { fontWeight: '700' },

@@ -11,7 +11,7 @@ import type { Movie } from '@/api/movies'
 import type { PlaybackTarget } from '@/api/playback'
 import type { MediaRequest, RequestList } from '@/api/requests'
 import type { Series } from '@/api/tv'
-import { formatDate, parseInstant } from '@/ui/format'
+import { formatDate, formatDuration, parseInstant } from '@/ui/format'
 import { routes } from '@/ui/routes'
 import { statuses, type Status } from '@/ui/status'
 import { movieState, movieStatus, seriesState, seriesStatus, type State } from '@/ui/title-status'
@@ -44,19 +44,34 @@ const code = (season = 0, episode = 0) => `S${String(season).padStart(2, '0')}E$
 
 // Continue watching and Next up
 
-// Matched titles play in the app; anything Constellarr could not match has no target.
+// Matched movies (and episodes with an episodeId) play directly in the app.
 export function jellyfinTarget(item: JellyfinItem): PlaybackTarget | null {
-  if (item.kind === 'movie') return item.movieId ? { kind: 'movie', id: item.movieId } : null
-  return item.seriesId && item.episodeId ? { kind: 'episode', seriesId: item.seriesId, episodeId: item.episodeId } : null
+  if (item.mediaType === 'movie') return item.libraryId ? { kind: 'movie', id: item.libraryId } : null
+  return item.libraryId && item.episodeId ? { kind: 'episode', seriesId: item.libraryId, episodeId: item.episodeId } : null
 }
 
-// A series episode reads as the series with "S01E02 · Title" under it.
+// Matched TV episodes without an episodeId open their season (or series) in the library.
+export function jellyfinHref(item: JellyfinItem): Href | null {
+  if (item.mediaType !== 'tv' || !item.libraryId) return null
+  return item.season !== undefined ? routes.season(item.libraryId, item.season) : routes.series(item.libraryId)
+}
+
+// A series episode reads as the series title with "S01E02 · Episode title" under it.
 export function jellyfinLabel(item: JellyfinItem) {
-  if (item.kind === 'movie') return { title: item.title, detail: '' }
-  return { title: item.seriesTitle || item.title, detail: [item.season !== undefined && item.episode !== undefined && code(item.season, item.episode), item.seriesTitle && item.title].filter(Boolean).join(' · ') }
+  if (item.mediaType === 'movie') return { title: item.title, detail: '' }
+  return {
+    title: item.title,
+    detail: [item.season !== undefined && item.episode !== undefined && code(item.season, item.episode), item.episodeTitle].filter(Boolean).join(' · '),
+  }
 }
 
-export const watchedPercent = (item: JellyfinItem) => (item.duration > 0 ? Math.min(100, Math.max(0, (item.position / item.duration) * 100)) : 0)
+export const watchedPercent = (item: JellyfinItem) => {
+  const value = item.progress ?? 0
+  return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0
+}
+
+export const jellyfinRemaining = (item: JellyfinItem) =>
+  item.minutesLeft && item.minutesLeft > 0 ? `${formatDuration(item.minutesLeft * 60)} left` : ''
 
 // Transfers
 
@@ -359,14 +374,24 @@ export function homeView(sections: Sections, queries: HomeQueries, today: string
   const torrents = usable(downloads, queries.torrents)
   const effective = usable(downloads, queries.policy)?.effective
   const jellyfin = usable(sections.jellyfin, queries.jellyfin)
+  const loadedMovies = usable(recent, queries.movies)
+  const loadedSeries = usable(recent, queries.series)
+  const moviePosters = new Map((loadedMovies ?? []).map((item) => [item.id, item.metadata.poster]))
+  const seriesPosters = new Map((loadedSeries ?? []).map((item) => [item.id, item.metadata.poster]))
+  const withImage = (item: JellyfinItem): JellyfinItem => {
+    if (item.image || !item.libraryId) return item
+    const fallback = item.mediaType === 'movie' ? moviePosters.get(item.libraryId) : seriesPosters.get(item.libraryId)
+    return fallback ? { ...item, image: fallback } : item
+  }
   const exploreRows = usable(recent, queries.explore)?.rows.filter((row) => row.cards.length > 0) ?? []
   const exploreLoading = Boolean(recent && queries.explore?.isPending)
   const exploreError = recent && queries.explore?.isError && isExploreFailure(queries.explore.error) ? queries.explore.error : undefined
-  const continueWatching = jellyfin?.continueWatching ?? []
-  const recentPart = part(recent, [queries.movies, queries.series], () => recentlyAdded(usable(recent, queries.movies), usable(recent, queries.series)))
+  const continueWatching = (jellyfin?.continueWatching ?? []).map(withImage)
+  const nextUp = (jellyfin?.nextUp ?? []).map(withImage)
+  const recentPart = part(recent, [queries.movies, queries.series], () => recentlyAdded(loadedMovies, loadedSeries))
   const view = {
     continueWatching,
-    nextUp: jellyfin?.nextUp ?? [],
+    nextUp,
     explore: exploreRows[0] ?? null,
     exploreLoading,
     exploreError,

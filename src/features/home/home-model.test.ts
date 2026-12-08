@@ -16,11 +16,14 @@ import {
   comingUp,
   homeSections,
   homeView,
+  jellyfinHref,
   jellyfinLabel,
+  jellyfinRemaining,
   jellyfinTarget,
   myRequests,
   recentlyAdded,
   shownFailures,
+  watchedPercent,
   type HomeQueries,
 } from '@/features/home/home-model'
 
@@ -52,19 +55,25 @@ describe('sections by permission', () => {
   })
 })
 
-const jellyfin = (patch: Partial<JellyfinItem>): JellyfinItem => ({ id: 'j1', kind: 'movie', title: 'Heat', poster: '', position: 0, duration: 6000, ...patch })
+const jellyfin = (patch: Partial<JellyfinItem>): JellyfinItem => ({ id: 'j1', mediaType: 'movie', title: 'Heat', image: '', url: '', ...patch })
 
 describe('Jellyfin rows', () => {
-  it('plays matched movies and episodes and leaves unmatched ones to Jellyfin', () => {
-    expect(jellyfinTarget(jellyfin({ movieId: 'm1' }))).toEqual({ kind: 'movie', id: 'm1' })
-    expect(jellyfinTarget(jellyfin({ kind: 'episode', seriesId: 's1', episodeId: 'e1' }))).toEqual({ kind: 'episode', seriesId: 's1', episodeId: 'e1' })
-    expect(jellyfinTarget(jellyfin({ kind: 'episode', seriesId: 's1' }))).toBeNull()
+  it('plays matched movies and episodes with episodeId, links matched TV to its season or series, and leaves unmatched items to Jellyfin', () => {
+    expect(jellyfinTarget(jellyfin({ libraryId: 'm1' }))).toEqual({ kind: 'movie', id: 'm1' })
+    expect(jellyfinTarget(jellyfin({ mediaType: 'tv', libraryId: 's1', episodeId: 'e1' }))).toEqual({ kind: 'episode', seriesId: 's1', episodeId: 'e1' })
+    expect(jellyfinTarget(jellyfin({ mediaType: 'tv', libraryId: 's1' }))).toBeNull()
     expect(jellyfinTarget(jellyfin({}))).toBeNull()
+    expect(jellyfinHref(jellyfin({ mediaType: 'tv', libraryId: 's1', season: 2 }))).toEqual({ pathname: '/tv/[id]/season/[season]', params: { id: 's1', season: '2' } })
+    expect(jellyfinHref(jellyfin({ mediaType: 'tv', libraryId: 's1' }))).toEqual({ pathname: '/tv/[id]', params: { id: 's1' } })
+    expect(jellyfinHref(jellyfin({ libraryId: 'm1' }))).toBeNull()
   })
 
-  it('names an episode by its series with the code and title under it', () => {
-    expect(jellyfinLabel(jellyfin({ kind: 'episode', title: 'Pilot', seriesTitle: 'Severance', season: 1, episode: 2 }))).toEqual({ title: 'Severance', detail: 'S01E02 · Pilot' })
+  it('names an episode by its series with the code and episode title under it, and formats progress and time left', () => {
+    expect(jellyfinLabel(jellyfin({ mediaType: 'tv', title: 'Severance', episodeTitle: 'Pilot', season: 1, episode: 2 }))).toEqual({ title: 'Severance', detail: 'S01E02 · Pilot' })
     expect(jellyfinLabel(jellyfin({}))).toEqual({ title: 'Heat', detail: '' })
+    expect(watchedPercent(jellyfin({ progress: 42.5 }))).toBe(42.5)
+    expect(jellyfinRemaining(jellyfin({ minutesLeft: 75 }))).toBe('1h 15m left')
+    expect(jellyfinRemaining(jellyfin({}))).toBe('')
   })
 })
 
