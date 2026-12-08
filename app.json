@@ -2,7 +2,7 @@
   "expo": {
     "name": "Constellarr",
     "slug": "constellarr",
-    "version": "0.1.0",
+    "version": "0.5.0",
     "scheme": "constellarr",
     "orientation": "default",
     "userInterfaceStyle": "dark",
@@ -10,7 +10,7 @@
     "icon": "./assets/images/icon.png",
     "ios": {
       "bundleIdentifier": "app.constellarr.mobile",
-      "buildNumber": "2026.1208.1",
+      "buildNumber": "2026.1208.2",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false
