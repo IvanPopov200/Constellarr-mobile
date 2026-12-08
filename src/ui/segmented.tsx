@@ -20,7 +20,9 @@ export function Segmented<T extends string>({ options, value, onChange }: { opti
             style={({ pressed }) => [styles.segment, selected && styles.selected, pressed && !selected && styles.pressed]}>
             <Text variant="label" numberOfLines={1} tone={selected ? 'foreground' : 'mutedForeground'} style={styles.label}>
               {option.label}
-              {option.count !== undefined && <Text variant="label" tone="faintForeground" style={styles.count}>{`  ${option.count}`}</Text>}
+              {option.count !== undefined && (
+                <Text variant="label" tone={selected ? 'mutedForeground' : 'faintForeground'} style={styles.count}>{`  ${option.count}`}</Text>
+              )}
             </Text>
           </Pressable>
         )
@@ -30,10 +32,21 @@ export function Segmented<T extends string>({ options, value, onChange }: { opti
 }
 
 const styles = StyleSheet.create({
-  track: { flexDirection: 'row', padding: 2, borderRadius: radius.full, backgroundColor: colors.secondary },
-  segment: { flex: 1, minHeight: 32, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.full },
-  selected: { backgroundColor: colors.accent },
-  pressed: { opacity: 0.6 },
+  track: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: radius.full,
+    backgroundColor: colors.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  segment: { flex: 1, minHeight: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.full },
+  selected: {
+    backgroundColor: colors.accent,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderStrong,
+  },
+  pressed: { opacity: 0.65 },
   label: { fontWeight: '600' },
   count: { fontVariant: ['tabular-nums'] },
 })

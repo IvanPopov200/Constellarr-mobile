@@ -14,14 +14,14 @@ import { autoSearchWarning, bestFile, liveProgress, movieMonitorWarning, movieSt
 import { useLiveProgress, useMovie, useMovieHistory } from './queries'
 import { ReleaseSearch } from './release-search'
 import { SubtitlesSection } from './subtitles-section'
-import { ActionRow, Failure, FileSection, HistorySection, PlayButton, Section, SwitchRow, TitleHero } from './title-parts'
+import { ActionRow, Failure, FileSection, HistorySection, MetadataDetails, PlayButton, Section, SwitchRow, TitleHero } from './title-parts'
 
 export function MovieScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const movie = useMovie(id)
   const percents = useLiveProgress(movie.data ? [movie.data] : undefined, movie.dataUpdatedAt)
   return (
-    <Screen onRefresh={movie.refetch}>
+    <Screen onRefresh={movie.refetch} bleedTop={Boolean(movie.data)}>
       <Stack.Screen options={{ title: movie.data?.metadata.title ?? '', headerLargeTitle: false }} />
       <QueryView query={movie}>{(data) => <MovieDetail movie={data} progress={liveProgress(data, percents)} />}</QueryView>
     </Screen>
@@ -78,12 +78,15 @@ function MovieDetail({ movie, progress }: { movie: Movie; progress?: number }) {
         poster={movie.metadata.poster}
         kind="movie"
         title={title}
-        facts={[year > 0 && String(year), runtime > 0 && formatDuration(runtime * 60), certification !== 'N/A' && certification, (rating ?? 0) > 0 && `IMDb ${rating?.toFixed(1)}`]}
+        facts={[year > 0 && String(year), runtime > 0 && formatDuration(runtime * 60)]}
+        certification={certification}
+        rating={rating}
         status={movieStatus({ ...movie, progress })}
         progress={movie.status === 'downloading' ? progress : undefined}
       />
       {best && <PlayButton target={{ kind: 'movie', id: movie.id }} title={title} />}
-      {movie.metadata.plot ? <Text>{movie.metadata.plot}</Text> : null}
+      {movie.metadata.plot ? <Text style={{ color: 'rgba(245,245,247,0.88)', lineHeight: 23 }}>{movie.metadata.plot}</Text> : null}
+      <MetadataDetails metadata={movie.metadata} />
       {write && (
         <List>
           <SwitchRow title="Monitored" subtitle={movie.monitored ? 'Constellarr looks for it and its upgrades' : 'Constellarr leaves it alone'} value={movie.monitored} onChange={setMonitored} />
@@ -114,7 +117,7 @@ function MovieDetail({ movie, progress }: { movie: Movie; progress?: number }) {
       {write && (
         <List>
           <ListRow title="Remove from library" onPress={() => remove(false)} />
-          {usable.length > 0 && <ListRow title="Remove and delete files" onPress={() => remove(true)} />}
+          {usable.length > 0 && <ListRow title="Remove and delete files" tone="destructive" onPress={() => remove(true)} />}
         </List>
       )}
     </>

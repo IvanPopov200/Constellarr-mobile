@@ -1,6 +1,7 @@
 import type { Alert } from '@/api/alerts'
 import type { Permission } from '@/api/auth'
 import type { CalendarEntry } from '@/api/calendar'
+import type { ExploreCard } from '@/api/discovery'
 import type { Job, TorrentJob } from '@/api/downloads'
 import type { JellyfinItem } from '@/api/home'
 import type { Movie } from '@/api/movies'
@@ -388,5 +389,22 @@ describe('Home when a source fails', () => {
     const view = homeView(everything, { ...quiet, policy: failed() }, '2026-12-07')
     expect(view.transfers).toMatchObject({ rows: [], error: expect.any(ApiError) })
     expect(view.nothing).toBe(false)
+  })
+
+  it('prefers an Explore card with a backdrop for the spotlight and drops it when library.read is revoked', () => {
+    const plain: ExploreCard = { mediaType: 'movie', tmdbId: 1, title: 'Plain', overview: '', poster: '/p.jpg', backdrop: '', rating: 7.2 }
+    const hero: ExploreCard = { mediaType: 'tv', tmdbId: 2, title: 'Dune', overview: 'Desert', poster: '/d.jpg', backdrop: 'https://img/dune.jpg', rating: 8.6 }
+    const withExplore = queries({ explore: answered({ region: 'US', permissions: { approve: false, requestsWrite: false, libraryWrite: true }, rows: [{ id: 'trending', title: 'Trending this week', cards: [plain, hero] }] }) })
+    expect(homeView(everything, withExplore, '2026-12-07').spotlight).toEqual({ kind: 'explore', card: hero, rowTitle: 'Trending this week' })
+    expect(homeView(account('requests.read'), withExplore, '2026-12-07').spotlight).toBeNull()
+    expect(homeView(account('requests.read'), withExplore, '2026-12-07').explore).toBeNull()
+  })
+
+  it('keeps Home loading or shows a failure while Explore is pending or fails, while ignoring 503 setup', () => {
+    const empty = queries({ jellyfin: answered({ continueWatching: [], nextUp: [] }), alerts: answered([]), usenet: answered([]), torrents: answered([]), movies: answered([]), series: answered([]), comingUp: answered({ entries: [], sources: [], from: '', to: '' }), requests: answered({ requests: [], canApprove: false, permissions: {} as never }) })
+    expect(homeView(everything, { ...empty, explore: waiting }, '2026-12-07')).toMatchObject({ nothing: false, exploreLoading: true })
+    expect(homeView(everything, { ...empty, explore: failed() }, '2026-12-07')).toMatchObject({ nothing: false, exploreError: expect.any(ApiError) })
+    const notConfigured = { data: undefined, error: new ApiError('server', 'No TMDB key.', 503), isError: true, isPending: false }
+    expect(homeView(everything, { ...empty, explore: notConfigured }, '2026-12-07')).toMatchObject({ nothing: true, exploreError: undefined })
   })
 })

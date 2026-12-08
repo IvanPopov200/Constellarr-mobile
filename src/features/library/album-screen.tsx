@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Pressable, StyleSheet, Switch, View } from 'react-native'
+import { Pressable, StyleSheet, Switch, View, useWindowDimensions } from 'react-native'
 
 import { errorIndexerFailures } from '@/api/movies'
 import { album as loadAlbum, coverPath, grabRelease, monitorAlbum, refreshAlbum, searchAlbum, searchAlbumAutomatically, type Album, type MusicRelease } from '@/api/music'
@@ -11,9 +11,10 @@ import { libraryPoll } from '@/features/library/queries'
 import { AutoSearchOutcome } from '@/features/library/release-search'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
-import { colors, space } from '@/theme/tokens'
+import { colors, radius, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
+import { BackdropArtwork } from '@/ui/cinematic'
 import { confirm } from '@/ui/confirm'
 import { EmptyState } from '@/ui/empty-state'
 import { formatBytes, formatDuration } from '@/ui/format'
@@ -191,6 +192,7 @@ function Actions({ album }: { album: Album }) {
 function AlbumView({ album }: { album: Album }) {
   const { can } = useSession()
   const router = useRouter()
+  const { width } = useWindowDimensions()
   const rows = trackRows(album)
   const seconds = rows.reduce((total, row) => total + row.duration, 0)
   const facts = [
@@ -203,28 +205,33 @@ function AlbumView({ album }: { album: Album }) {
   return (
     <>
       <View style={styles.hero}>
-        <Poster src={coverPath(album)} title={album.title} kind="music" width={200} />
-        <View style={styles.heading}>
-          <Text variant="label" tone="mutedForeground">
-            {[typeLabel(album.type), album.year || ''].filter(Boolean).join(' · ')}
-          </Text>
-          <Text variant="mediaTitle" accessibilityRole="header">
-            {album.title}
-          </Text>
-          <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push(routes.artist(album.artistId))} style={styles.artist}>
-            <Text tone="mutedForeground">{album.artistName}</Text>
-          </Pressable>
-          {facts !== '' && (
-            <Text variant="label" tone="mutedForeground">
-              {facts}
+        <BackdropArtwork poster={coverPath(album)} width={width} />
+        <View style={styles.heroInner}>
+          <Poster src={coverPath(album)} title={album.title} kind="music" width={212} elevated rounded={radius.xl} />
+          <View style={styles.heading}>
+            <Text variant="label" tone="mutedForeground" style={styles.centered}>
+              {[typeLabel(album.type), album.year || ''].filter(Boolean).join(' · ')}
             </Text>
-          )}
-          <StatusLabel status={albumStatus(album)} wrap />
-          {!can('library.write') && (
-            <Text variant="label" tone="mutedForeground">
-              {album.monitored ? 'Monitored' : 'Not monitored'}
+            <Text variant="mediaTitle" accessibilityRole="header" style={styles.centered}>
+              {album.title}
             </Text>
-          )}
+            <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push(routes.artist(album.artistId))} style={styles.artist}>
+              <Text tone="mutedForeground" style={styles.artistName}>
+                {album.artistName}
+              </Text>
+            </Pressable>
+            {facts !== '' && (
+              <Text variant="label" tone="faintForeground" style={styles.centered}>
+                {facts}
+              </Text>
+            )}
+            <StatusLabel status={albumStatus(album)} wrap />
+            {!can('library.write') && (
+              <Text variant="label" tone="mutedForeground">
+                {album.monitored ? 'Monitored' : 'Not monitored'}
+              </Text>
+            )}
+          </View>
         </View>
       </View>
       {can('library.write') && <Actions album={album} />}
@@ -238,7 +245,7 @@ export function AlbumScreen() {
   const client = useApi()
   const query = useQuery({ queryKey: ['music', 'album', id], queryFn: ({ signal }) => loadAlbum(client, id, signal), refetchInterval: usePollInterval(libraryPoll) })
   return (
-    <Screen onRefresh={query.refetch}>
+    <Screen onRefresh={query.refetch} bleedTop={Boolean(query.data)}>
       <Stack.Screen options={{ title: query.data?.title ?? '', headerLargeTitle: false }} />
       <QueryView query={query}>{(album) => <AlbumView album={album} />}</QueryView>
     </Screen>
@@ -246,9 +253,19 @@ export function AlbumScreen() {
 }
 
 const styles = StyleSheet.create({
-  hero: { gap: space.lg },
-  heading: { gap: space.xs },
-  artist: { alignSelf: 'flex-start' },
+  hero: {
+    marginHorizontal: -space.lg,
+    paddingHorizontal: space.lg,
+    paddingTop: space.xl,
+    paddingBottom: space.lg,
+    overflow: 'hidden',
+    backgroundColor: colors.card,
+  },
+  heroInner: { alignItems: 'center', gap: space.lg, zIndex: 2 },
+  heading: { alignItems: 'center', gap: space.xs },
+  centered: { textAlign: 'center' },
+  artist: { alignSelf: 'center' },
+  artistName: { fontWeight: '600' },
   block: { gap: space.md },
   number: { width: 22, textAlign: 'right', fontVariant: ['tabular-nums'] },
   trailing: { flexDirection: 'row', alignItems: 'center', gap: space.md },

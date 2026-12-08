@@ -10,13 +10,13 @@ import { useSession } from '@/session/session'
 import { refreshQueries } from '@/session/watch'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
+import { ChipRow } from '@/ui/cinematic'
 import { EmptyState } from '@/ui/empty-state'
 import { formatDate } from '@/ui/format'
 import { List, ListRow } from '@/ui/list'
 import { Poster } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
 import { Screen } from '@/ui/screen'
-import { Segmented } from '@/ui/segmented'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 
@@ -96,13 +96,17 @@ export function CalendarScreen() {
           list.current?.getScrollResponder()?.scrollTo({ y: index * averageItemLength, animated: false })
           if (retry.current) setTimeout(() => jumpToToday(false), 100)
         }}
-        renderSectionHeader={({ section }) => (
-          <View style={styles.dayHeader}>
-            <Text variant="section" accessibilityRole="header" numberOfLines={1}>
-              {dayLabel(section.day, today)}
-            </Text>
-          </View>
-        )}
+        renderSectionHeader={({ section }) => {
+          const isToday = section.day === today
+          return (
+            <View style={styles.dayHeader}>
+              {isToday && <View style={styles.todayDot} />}
+              <Text variant="heading" tone={isToday ? 'signal' : 'foreground'} accessibilityRole="header" numberOfLines={1}>
+                {dayLabel(section.day, today)}
+              </Text>
+            </View>
+          )
+        }}
         renderItem={({ item }) =>
           item.length > 0 ? (
             <List>
@@ -116,7 +120,7 @@ export function CalendarScreen() {
         }
         ListHeaderComponent={
           <View style={styles.block}>
-            {options.length > 2 && <Segmented options={options} value={kind} onChange={setKind} />}
+            {options.length > 2 && <ChipRow options={options} value={kind} onChange={setKind} />}
             {/* Keeps a failed refresh visible above rows that are still shown; the empty and loading cases are below. */}
             {sections.length > 0 && <QueryView query={query}>{() => null}</QueryView>}
             {range && (
@@ -172,7 +176,8 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: space.lg, paddingBottom: space.xl },
   block: { gap: space.md, paddingVertical: space.md },
   today: { color: colors.foreground, fontWeight: '600' },
-  dayHeader: { backgroundColor: colors.background, paddingTop: space.md, paddingBottom: space.sm },
+  dayHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: colors.background, paddingTop: space.lg, paddingBottom: space.sm },
+  todayDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.signal },
   detail: { flexDirection: 'row', alignItems: 'center', gap: space.xs + 2, minWidth: 0 },
   dot: { width: 6, height: 6, borderRadius: 3 },
   detailText: { flexShrink: 1, fontVariant: ['tabular-nums'] },

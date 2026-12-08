@@ -14,13 +14,13 @@ import { Text } from '@/ui/text'
 import { autoSearchWarning, episodesMonitorWarning, refreshWarning, removalMessage, seasonLabel, seasonState, seasons, seriesStatus, statusFor, usableFiles } from './library-model'
 import { useSeries, useSeriesHistory } from './queries'
 import { ReleaseSearch } from './release-search'
-import { ActionRow, Failure, HistorySection, Section, SwitchRow, TitleHero } from './title-parts'
+import { ActionRow, Failure, HistorySection, MetadataDetails, Section, SwitchRow, TitleHero } from './title-parts'
 
 export function SeriesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const series = useSeries(id)
   return (
-    <Screen onRefresh={series.refetch}>
+    <Screen onRefresh={series.refetch} bleedTop={Boolean(series.data)}>
       <Stack.Screen options={{ title: series.data?.metadata.title ?? '', headerLargeTitle: false }} />
       <QueryView query={series}>{(data) => <SeriesDetail series={data} />}</QueryView>
     </Screen>
@@ -83,10 +83,13 @@ function SeriesDetail({ series }: { series: Series }) {
         poster={series.metadata.poster}
         kind="tv"
         title={title}
-        facts={[year > 0 && String(year), regular > 0 && `${regular} ${regular === 1 ? 'season' : 'seasons'}`, `${series.downloaded} of ${series.total} episodes`, (rating ?? 0) > 0 && `IMDb ${rating?.toFixed(1)}`]}
+        facts={[year > 0 && String(year), regular > 0 && `${regular} ${regular === 1 ? 'season' : 'seasons'}`, `${series.downloaded} of ${series.total} episodes`]}
+        certification={series.metadata.certification}
+        rating={rating}
         status={seriesStatus(series)}
       />
-      {series.metadata.plot ? <Text>{series.metadata.plot}</Text> : null}
+      {series.metadata.plot ? <Text style={{ color: 'rgba(245,245,247,0.88)', lineHeight: 23 }}>{series.metadata.plot}</Text> : null}
+      <MetadataDetails metadata={series.metadata} />
       {write && (
         <List>
           <SwitchRow title="Monitored" subtitle={series.monitored ? 'Constellarr looks for the episodes it monitors' : 'Constellarr leaves it alone'} value={series.monitored} onChange={setMonitored} />
@@ -133,7 +136,7 @@ function SeriesDetail({ series }: { series: Series }) {
       {write && (
         <List>
           <ListRow title="Remove from library" onPress={() => remove(false)} />
-          {files.length > 0 && <ListRow title="Remove and delete files" onPress={() => remove(true)} />}
+          {files.length > 0 && <ListRow title="Remove and delete files" tone="destructive" onPress={() => remove(true)} />}
         </List>
       )}
     </>

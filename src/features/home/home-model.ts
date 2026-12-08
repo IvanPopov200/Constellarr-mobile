@@ -2,7 +2,9 @@ import type { Href } from 'expo-router'
 
 import type { Alert } from '@/api/alerts'
 import type { Permission } from '@/api/auth'
+import { ApiError } from '@/api/client'
 import type { CalendarEntry, CalendarView } from '@/api/calendar'
+import type { Explore, ExploreCard, ExploreRow } from '@/api/discovery'
 import type { Job, JobLink, TorrentJob, TransferPolicy } from '@/api/downloads'
 import type { JellyfinItem, JellyfinRows } from '@/api/home'
 import type { Movie } from '@/api/movies'
@@ -244,7 +246,7 @@ export function recentlyAdded(movies: Movie[] = [], series: Series[] = [], limit
 
 // Coming up
 
-export type UpcomingRow = { key: string; title: string; detail: string; poster: string; kind: MediaKind; href?: Href }
+export type UpcomingRow = { key: string; title: string; day: string; isToday: boolean; what: string; detail: string; poster: string; kind: MediaKind; href?: Href }
 
 // A local calendar day as "2026-12-08".
 export function isoDay(date: Date) {
@@ -282,13 +284,14 @@ export function comingUp(entries: CalendarEntry[] = [], today: string, limit = s
     .sort((a, b) => a.day.localeCompare(b.day) || a.at - b.at || a.entry.id.localeCompare(b.entry.id))
     .slice(0, limit)
     .map(({ entry, day }) => {
+      const when = dayName(day, today)
       const what =
         entry.mediaType === 'tv'
           ? [entry.episode ? code(entry.season, entry.episode) : '', entry.subtitle.replace(/^S\d+E\d+\s*/, '')].filter(Boolean).join(' ')
           : entry.mediaType === 'music'
             ? entry.artist || entry.subtitle
             : 'Movie'
-      return { key: entry.id, title: entry.title, detail: [dayName(day, today), what].filter(Boolean).join(' · '), poster: entry.poster, kind: entry.mediaType, href: entryHref(entry) }
+      return { key: entry.id, title: entry.title, day: when, isToday: day === today, what, detail: [when, what].filter(Boolean).join(' · '), poster: entry.poster, kind: entry.mediaType, href: entryHref(entry) }
     })
 }
 
@@ -309,6 +312,7 @@ type Source<T> = { data: T | undefined; error: unknown; isError: boolean; isPend
 
 export type HomeQueries = {
   jellyfin: Source<JellyfinRows>
+  explore?: Source<Explore>
   alerts: Source<Alert[]>
   usenet: Source<Job[]>
   torrents: Source<TorrentJob[]>
@@ -323,12 +327,30 @@ export type HomeQueries = {
 export type Part<T> = { rows: T[]; error?: unknown; loading: boolean }
 
 // Data the account may read now and the query has not since failed on; a disabled query still holds what it loaded before.
-const usable = <T>(allowed: boolean, source: Source<T>) => (allowed && !source.isError ? source.data : undefined)
+const usable = <T>(allowed: boolean, source: Source<T> | undefined) => (allowed && source && !source.isError ? source.data : undefined)
 
 function part<T>(allowed: boolean, sources: Source<unknown>[], rows: () => T[]): Part<T> {
   if (!allowed) return { rows: [], loading: false }
   return { rows: rows(), error: sources.find((source) => source.isError)?.error, loading: sources.some((source) => source.isPending) }
 }
+
+// Top spotlight candidate for Home's billboard: Explore trending with a backdrop first, else Continue watching, else Recently added.
+export type Spotlight =
+  | { kind: 'explore'; card: ExploreCard; rowTitle: string }
+  | { kind: 'resume'; item: JellyfinItem }
+  | { kind: 'recent'; card: RecentCard }
+
+function pickSpotlight(rows: ExploreRow[], continueWatching: JellyfinItem[], recent: RecentCard[]): Spotlight | null {
+  const firstRow = rows.find((row) => row.cards.length > 0)
+  const featured = firstRow?.cards.find((card) => Boolean(card.backdrop)) ?? firstRow?.cards[0]
+  if (featured && firstRow) return { kind: 'explore', card: featured, rowTitle: firstRow.title }
+  if (continueWatching[0]) return { kind: 'resume', item: continueWatching[0] }
+  if (recent[0]) return { kind: 'recent', card: recent[0] }
+  return null
+}
+
+// 503 means TMDB/metadata proxy is not configured yet (setup, not a load failure).
+const isExploreFailure = (error: unknown) => !(error instanceof ApiError && error.status === 503)
 
 // Everything Home shows, from only what the account may read now; nothing is true only when every section answered empty.
 export function homeView(sections: Sections, queries: HomeQueries, today: string) {
@@ -337,14 +359,23 @@ export function homeView(sections: Sections, queries: HomeQueries, today: string
   const torrents = usable(downloads, queries.torrents)
   const effective = usable(downloads, queries.policy)?.effective
   const jellyfin = usable(sections.jellyfin, queries.jellyfin)
+  const exploreRows = usable(recent, queries.explore)?.rows.filter((row) => row.cards.length > 0) ?? []
+  const exploreLoading = Boolean(recent && queries.explore?.isPending)
+  const exploreError = recent && queries.explore?.isError && isExploreFailure(queries.explore.error) ? queries.explore.error : undefined
+  const continueWatching = jellyfin?.continueWatching ?? []
+  const recentPart = part(recent, [queries.movies, queries.series], () => recentlyAdded(usable(recent, queries.movies), usable(recent, queries.series)))
   const view = {
-    continueWatching: jellyfin?.continueWatching ?? [],
+    continueWatching,
     nextUp: jellyfin?.nextUp ?? [],
+    explore: exploreRows[0] ?? null,
+    exploreLoading,
+    exploreError,
+    spotlight: pickSpotlight(exploreRows, continueWatching, recentPart.rows),
     attention: attentionItems({ alerts: usable(sections.alerts, queries.alerts), jobs, torrents, diskHold: effective?.held ? effective.reason : undefined, downloads }),
     alertsError: sections.alerts && queries.alerts.isError ? queries.alerts.error : undefined,
     // The policy says whether transfers are paused or held, so its failure is the section's too.
     transfers: part(downloads, [queries.usenet, queries.torrents, queries.policy], () => activeTransfers(jobs, torrents, effective?.paused)),
-    recent: part(recent, [queries.movies, queries.series], () => recentlyAdded(usable(recent, queries.movies), usable(recent, queries.series))),
+    recent: recentPart,
     comingUp: part(sections.comingUp, [queries.comingUp], () => comingUp(usable(sections.comingUp, queries.comingUp)?.entries, today)),
     requests: part(sections.requests, [queries.requests], () => myRequests(usable(sections.requests, queries.requests)?.requests)),
   }
@@ -352,7 +383,10 @@ export function homeView(sections: Sections, queries: HomeQueries, today: string
   const nothing =
     !(sections.jellyfin && queries.jellyfin.isPending) &&
     !(sections.alerts && (queries.alerts.isPending || queries.alerts.isError)) &&
+    !view.exploreLoading &&
+    !view.exploreError &&
     parts.every((section) => !section.loading && !section.error && section.rows.length === 0) &&
-    [view.continueWatching, view.nextUp, view.attention].every((list) => list.length === 0)
+    [view.continueWatching, view.nextUp, view.attention].every((list) => list.length === 0) &&
+    view.explore === null
   return { ...view, nothing }
 }

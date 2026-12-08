@@ -2,13 +2,17 @@ import { NativeTabs } from 'expo-router/native-tabs'
 
 import { colors } from '@/theme/tokens'
 
-// The same five destinations as the web app's phone tab bar; Explore and Requests sit under More, as they do there.
+// Five primary destinations: Home, Explore, Library, Downloads, and More (Calendar, Requests, Account).
 export default function TabsLayout() {
   return (
     <NativeTabs backgroundColor={colors.background} tintColor={colors.foreground} labelStyle={{ color: colors.mutedForeground }}>
       <NativeTabs.Trigger name="(home)">
         <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="house" md="home" />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="(explore)">
+        <NativeTabs.Trigger.Label>Explore</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="safari" md="explore" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="(library)">
         <NativeTabs.Trigger.Label>Library</NativeTabs.Trigger.Label>
@@ -17,10 +21,6 @@ export default function TabsLayout() {
       <NativeTabs.Trigger name="(downloads)">
         <NativeTabs.Trigger.Label>Downloads</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="arrow.down.circle" md="download" />
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="(calendar)">
-        <NativeTabs.Trigger.Label>Calendar</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="calendar" md="calendar_month" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="(more)">
         <NativeTabs.Trigger.Label>More</NativeTabs.Trigger.Label>

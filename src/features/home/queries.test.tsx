@@ -21,13 +21,16 @@ it('drops what a section read from the cache once the account loses its permissi
   queries.setQueryData(keys.alerts, [{ name: 'job_stuck' }])
   queries.setQueryData(keys.usenet, [{ id: 'u1' }])
   queries.setQueryData(keys.jellyfin, { continueWatching: [], nextUp: [] })
+  queries.setQueryData(keys.explore, { rows: [], region: 'US', permissions: { approve: false, requestsWrite: false, libraryWrite: false } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queries}>{children}</QueryClientProvider>
   const { rerender, unmount } = await renderHook((sections: Sections) => useHome(sections, '2026-12-07'), { wrapper, initialProps: all })
   expect(queries.getQueryData(keys.alerts)).toBeDefined()
+  expect(queries.getQueryData(keys.explore)).toBeDefined()
 
-  await rerender({ ...all, alerts: false, downloads: false })
+  await rerender({ ...all, alerts: false, downloads: false, recent: false })
   expect(queries.getQueryData(keys.alerts)).toBeUndefined()
   expect(queries.getQueryData(keys.usenet)).toBeUndefined()
+  expect(queries.getQueryData(keys.explore)).toBeUndefined()
   expect(queries.getQueryData(keys.jellyfin)).toBeDefined()
   await unmount()
   queries.clear()

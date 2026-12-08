@@ -113,8 +113,9 @@ every 20 s), is dropped and retried, so polling takes over.
 ## Routes
 
 Each tab's root lives only in its own group, `src/app/(tabs)/(home)/index.tsx`,
-`(library)/library/index.tsx`, and so on, so `/library` always selects Library.
-The detail routes live once in `src/app/(tabs)/(home,library,downloads,calendar,more)/`,
+`(explore)/explore/index.tsx`, `(library)/library/index.tsx`, and so on, so `/explore`
+and `/library` always select their tabs.
+The detail routes live once in `src/app/(tabs)/(home,explore,library,downloads,more)/`,
 whose `_layout.tsx` is every tab's stack, anchored at that tab's root; a detail
 route opens inside whichever tab pushed it. Link to shared screens only through
 `routes` in `src/ui/routes.ts`. `src/ui/routes.test.tsx` holds the tab and stack
@@ -123,6 +124,8 @@ each cold link and push must land in.
 | URL | Screen | Owner |
 | --- | --- | --- |
 | `/` | Home tab | Home |
+| `/explore` | Explore tab | Requests and Explore |
+| `/explore/[type]/[tmdbId]` | `routes.exploreTitle('movie' \| 'tv', tmdbId)` | Requests and Explore |
 | `/library` | Library tab | Library |
 | `/movies/[id]` | `routes.movie(id)` | Library |
 | `/tv/[id]` | `routes.series(id)` | Library |
@@ -132,20 +135,19 @@ each cold link and push must land in.
 | `/music/albums/[id]` | `routes.album(id)` | Library |
 | `/downloads` | Downloads tab | Downloads |
 | `/downloads/[protocol]/[id]` | one Usenet job or torrent, `usenet` or `torrent` | Downloads |
-| `/calendar` | Calendar tab | Calendar |
-| `/more` | More tab, links to Explore and Requests | shared |
-| `/explore` | `routes.explore` | Requests and Explore |
-| `/explore/[type]/[tmdbId]` | `routes.exploreTitle('movie' \| 'tv', tmdbId)` | Requests and Explore |
+| `/more` | More tab, links to Calendar and Requests | shared |
+| `/calendar` | `routes.calendar` | Calendar |
 | `/requests` | `routes.requests` | Requests and Explore |
 | `/requests/[id]` | `routes.request(id)` | Requests and Explore |
 | `/player` | full-screen player, outside the tabs | Player |
 | `/connect` | sign-in while signed out; `constellarr://connect?server=…&code=…` from the web app's Connect a phone can only pair, with the server it names shown in full | Onboarding |
 
-Explore and Requests sit under More, as in the web app's phone navigation.
-Requesting happens on Explore and title pages; Requests is the administrator's
-view (backlog #25, #26). A link from outside the app has no current tab, so
-`src/app/+native-intent.ts` sends a shared URL to the tab that owns it: movies,
-TV, and music to Library, Explore and Requests to More, transfers to Downloads.
+Explore is a top-level tab; Calendar and Requests sit under More (with Calendar also
+linked from Home's Coming up rail). Requesting happens on Explore and title pages;
+Requests is the administrator's view (backlog #25, #26). A link from outside the app
+has no current tab, so `src/app/+native-intent.ts` sends a shared URL to the tab that
+owns it: movies, TV, and music to Library, Explore to Explore, Calendar and Requests
+to More, transfers to Downloads.
 A link that already names a group (`/(calendar)/movies/7`) is left alone. It first
 unwraps a development launcher's link (`?url=` or `__expo_url=`), and turns a
 Connect link into an internal `/connect` path whose query stays encoded, so an

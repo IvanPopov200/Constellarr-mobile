@@ -1,47 +1,55 @@
+import { Image } from 'expo-image'
 import { useRouter, type Href } from 'expo-router'
 import type { ReactNode } from 'react'
-import { FlatList, Linking, Pressable, StyleSheet, View } from 'react-native'
+import { Linking, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 
+import type { ExploreRow } from '@/api/discovery'
 import type { JellyfinItem } from '@/api/home'
 import type { MediaRequest } from '@/api/requests'
 import { playerHref } from '@/player'
+import { useApi } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
+import { Button } from '@/ui/button'
+import { Callout } from '@/ui/callout'
+import { Billboard, GlassPill, MediaRail, PosterTile } from '@/ui/cinematic'
+import { describeError } from '@/ui/errors'
 import { formatDuration, formatSpeed } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
-import { Poster } from '@/ui/poster'
+import { artworkSource, Poster } from '@/ui/poster'
 import { ProgressBar } from '@/ui/progress'
-import { Callout } from '@/ui/callout'
-import { describeError } from '@/ui/errors'
 import { ErrorState } from '@/ui/query-view'
-import { routes } from '@/ui/routes'
-import { SectionHeader } from '@/ui/section-header'
+import { requestState } from '@/ui/request-status'
+import { exploreCardHref, routes } from '@/ui/routes'
+import { SectionHeader, SectionLink } from '@/ui/section-header'
 import { SkeletonPosters, SkeletonRows } from '@/ui/skeleton'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
-import { requestState } from '@/ui/request-status'
-import { calendarHref, downloadsHref, jellyfinLabel, jellyfinTarget, watchedPercent, type ActiveTransfer, type AttentionItem, type Part, type RecentCard, type UpcomingRow } from '@/features/home/home-model'
+import { exploreCardStatus } from '@/ui/title-status'
+import {
+  calendarHref,
+  downloadsHref,
+  jellyfinLabel,
+  jellyfinTarget,
+  watchedPercent,
+  type ActiveTransfer,
+  type AttentionItem,
+  type Part,
+  type RecentCard,
+  type Spotlight,
+  type UpcomingRow,
+} from '@/features/home/home-model'
 
-const posterWidth = 112
-
-// One trailing link in a section header, such as "All downloads".
-function SeeAll({ label, href }: { label: string; href: Href }) {
-  const router = useRouter()
-  return (
-    <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push(href)} style={({ pressed }) => pressed && styles.pressed}>
-      <Text variant="label" tone="mutedForeground">
-        {label}
-      </Text>
-    </Pressable>
-  )
-}
+const libraryHref = '/library' as Href
+const watchCardWidth = 276
+const upcomingWidth = 128
 
 type SectionProps = { title: string; action?: { label: string; href: Href }; children: ReactNode }
 
 export function Section({ title, action, children }: SectionProps) {
   return (
     <View style={styles.section}>
-      <SectionHeader title={title} action={action && <SeeAll {...action} />} />
+      <SectionHeader title={title} action={action && <SectionLink label={action.label} href={action.href} />} />
       {children}
     </View>
   )
@@ -75,78 +83,214 @@ export function PartView<T>({ title, part, onRetry, posters, quiet, children }: 
   return null
 }
 
-// A titled horizontal rail of posters, bleeding to the screen edges inside the standard gutter.
-function Rail<T>({ title, items, keyOf, render }: { title: string; items: T[]; keyOf: (item: T) => string; render: (item: T) => ReactNode }) {
-  return (
-    <View style={styles.section}>
-      <SectionHeader title={title} />
-      <FlatList
-        horizontal
-        data={items}
-        keyExtractor={keyOf}
-        renderItem={({ item }) => <>{render(item)}</>}
-        showsHorizontalScrollIndicator={false}
-        style={styles.rail}
-        contentContainerStyle={styles.railContent}
-      />
-    </View>
-  )
-}
-
-// Artwork, the title, then one line of state, as the library grid shows a title.
-function Card({ art, title, label, onPress, children }: { art: ReactNode; title: string; label: string; onPress?: () => void; children: ReactNode }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={!onPress} onPress={onPress} style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
-      {art}
-      <Text variant="label" numberOfLines={1} style={styles.cardTitle}>
-        {title}
-      </Text>
-      {children}
-    </Pressable>
-  )
-}
-
-// Matched titles play here from where the person stopped; the rest open in Jellyfin.
-function JellyfinCard({ item, resume }: { item: JellyfinItem; resume: boolean }) {
+// Full-bleed Spotlight Hero at the top of Home: leads with Explore trending, or resumes active playback, or showcases the latest library addition.
+export function HomeSpotlight({ spotlight }: { spotlight: Spotlight }) {
   const router = useRouter()
+  const { width } = useWindowDimensions()
+  const height = Math.min(430, Math.max(356, Math.round(width * 0.96)))
+
+  if (spotlight.kind === 'explore') {
+    const { card, rowTitle } = spotlight
+    const href = exploreCardHref(card)
+    const status = exploreCardStatus(card)
+    const meta = [card.year ? String(card.year) : null, card.mediaType === 'movie' ? 'Movie' : 'Series'].filter(Boolean).join(' · ')
+    return (
+      <Billboard
+        eyebrow={rowTitle}
+        title={card.title}
+        meta={meta}
+        summary={card.overview}
+        backdrop={card.backdrop}
+        poster={card.poster}
+        kind={card.mediaType}
+        rating={card.rating}
+        status={status}
+        width={width}
+        height={height}
+        onPress={() => router.push(href)}
+        actions={
+          <>
+            <View style={styles.heroPrimary}>
+              <Button
+                label={card.libraryId ? 'Open in library' : 'View title'}
+                size="sm"
+                pill
+                icon={<Icon ios={card.libraryId ? 'play.fill' : 'sparkles'} android={card.libraryId ? 'play_arrow' : 'auto_awesome'} size={14} tone="primaryForeground" />}
+                onPress={() => router.push(href)}
+              />
+            </View>
+            <Button
+              label="Explore"
+              variant="glass"
+              size="sm"
+              pill
+              icon={<Icon ios="safari" android="explore" size={14} tone="foreground" />}
+              onPress={() => router.navigate(routes.explore)}
+            />
+          </>
+        }
+      />
+    )
+  }
+
+  if (spotlight.kind === 'resume') {
+    const { item } = spotlight
+    const target = jellyfinTarget(item)
+    const { title, detail } = jellyfinLabel(item)
+    const left = item.duration > item.position ? `${formatDuration(item.duration - item.position)} left` : ''
+    const open = target ? () => router.push(playerHref(target)) : item.jellyfinURL ? () => Linking.openURL(item.jellyfinURL!) : undefined
+    return (
+      <Billboard
+        eyebrow="Continue watching"
+        title={title}
+        meta={[detail, left].filter(Boolean).join(' · ')}
+        poster={item.poster}
+        kind={item.kind === 'movie' ? 'movie' : 'tv'}
+        progress={watchedPercent(item)}
+        width={width}
+        height={Math.min(390, height)}
+        onPress={open}
+        actions={
+          open ? (
+            <View style={styles.heroPrimary}>
+              <Button
+                label={target ? 'Resume' : 'Open in Jellyfin'}
+                size="sm"
+                pill
+                icon={<Icon ios="play.fill" android="play_arrow" size={14} tone="primaryForeground" />}
+                onPress={open}
+              />
+            </View>
+          ) : undefined
+        }
+      />
+    )
+  }
+
+  const { card } = spotlight
+  return (
+    <Billboard
+      eyebrow="Recently added"
+      title={card.title}
+      meta={[card.meta, card.kind === 'movie' ? 'Movie' : 'Series'].filter(Boolean).join(' · ')}
+      poster={card.poster}
+      kind={card.kind}
+      status={card.status}
+      width={width}
+      height={Math.min(390, height)}
+      onPress={() => router.push(card.href)}
+      actions={
+        <View style={styles.heroPrimary}>
+          <Button
+            label="View title"
+            size="sm"
+            pill
+            icon={<Icon ios="play.fill" android="play_arrow" size={14} tone="primaryForeground" />}
+            onPress={() => router.push(card.href)}
+          />
+        </View>
+      }
+    />
+  )
+}
+
+// Wide horizontal watch card: atmospheric blurred backdrop + crisp portrait poster + play badge + flush progress bar.
+function WatchCard({ item, resume }: { item: JellyfinItem; resume: boolean }) {
+  const router = useRouter()
+  const { authorized } = useApi()
   const target = jellyfinTarget(item)
   const { title, detail } = jellyfinLabel(item)
   const url = item.jellyfinURL
   const left = item.duration > item.position ? `${formatDuration(item.duration - item.position)} left` : ''
   const open = target ? () => router.push(playerHref(target)) : url ? () => Linking.openURL(url) : undefined
+  const ambiance = artworkSource(authorized, item.poster, 96)
+
   return (
-    <Card
-      title={title}
-      label={[title, detail, resume && left].filter(Boolean).join(', ')}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[title, detail, resume && left].filter(Boolean).join(', ')}
+      disabled={!open}
       onPress={open}
-      art={
-        <>
-          <Poster src={item.poster} title={title} kind={item.kind === 'movie' ? 'movie' : 'tv'} width={posterWidth} />
-          {resume && <ProgressBar percent={watchedPercent(item)} active={false} label={`${title} watched`} />}
-        </>
-      }>
-      <Text variant="label" tone="faintForeground" numberOfLines={1}>
-        {detail || (resume ? left : target ? 'Play' : 'Open in Jellyfin')}
-      </Text>
-    </Card>
+      style={({ pressed }) => [styles.watchCard, pressed && styles.cardPressed]}>
+      {ambiance && <Image source={ambiance} style={[StyleSheet.absoluteFill, styles.watchBlur]} contentFit="cover" blurRadius={24} />}
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.watchScrim]} />
+      <View style={styles.watchBody}>
+        <Poster src={item.poster} title={title} kind={item.kind === 'movie' ? 'movie' : 'tv'} width={62} rounded={radius.md} />
+        <View style={styles.watchInfo}>
+          <Text variant="section" numberOfLines={2} style={styles.watchTitle}>
+            {title}
+          </Text>
+          {detail ? (
+            <Text variant="label" tone="mutedForeground" numberOfLines={1}>
+              {detail}
+            </Text>
+          ) : null}
+          <Text variant="caption" tone="faintForeground" numberOfLines={1} style={styles.tabular}>
+            {resume ? left || 'In progress' : target ? 'Ready to play' : 'Open in Jellyfin'}
+          </Text>
+        </View>
+        <View style={styles.playPill}>
+          <Icon ios="play.fill" android="play_arrow" size={13} tone="primaryForeground" />
+        </View>
+      </View>
+      {resume && (
+        <View style={styles.watchProgress}>
+          <ProgressBar percent={watchedPercent(item)} active flush label={`${title} watched`} />
+        </View>
+      )}
+    </Pressable>
   )
 }
 
 export function JellyfinRail({ title, items, resume }: { title: string; items: JellyfinItem[]; resume: boolean }) {
-  return <Rail title={title} items={items} keyOf={(item) => item.id} render={(item) => <JellyfinCard item={item} resume={resume} />} />
+  return <MediaRail title={title} items={items} keyOf={(item) => item.id} render={(item) => <WatchCard item={item} resume={resume} />} />
+}
+
+export function ExploreHomeRail({ row }: { row: ExploreRow }) {
+  const router = useRouter()
+  return (
+    <MediaRail
+      title={row.title}
+      action={<SectionLink label="Explore" onPress={() => router.navigate(routes.explore)} />}
+      items={row.cards}
+      keyOf={(card) => `${card.mediaType}-${card.tmdbId}`}
+      render={(card) => {
+        const status = exploreCardStatus(card)
+        return (
+          <PosterTile
+            title={card.title}
+            subtitle={card.year ? String(card.year) : card.mediaType === 'movie' ? 'Movie' : 'Series'}
+            poster={card.poster}
+            kind={card.mediaType}
+            status={status}
+            inLibrary={card.libraryStatus === 'available'}
+            rating={card.rating}
+            progress={card.libraryStatus === 'downloading' ? card.progress : undefined}
+            onPress={() => router.push(exploreCardHref(card))}
+          />
+        )
+      }}
+    />
+  )
 }
 
 export function RecentRail({ cards }: { cards: RecentCard[] }) {
   const router = useRouter()
   return (
-    <Rail
+    <MediaRail
       title="Recently added"
+      action={<SectionLink label="Library" onPress={() => router.navigate(libraryHref)} />}
       items={cards}
       keyOf={(card) => card.key}
       render={(card) => (
-        <Card title={card.title} label={[card.title, card.status?.label].filter(Boolean).join(', ')} onPress={() => router.push(card.href)} art={<Poster src={card.poster} title={card.title} kind={card.kind} width={posterWidth} />}>
-          {card.status ? <StatusLabel status={card.status} /> : <Text variant="label" tone="faintForeground">{card.meta}</Text>}
-        </Card>
+        <PosterTile
+          title={card.title}
+          subtitle={card.meta}
+          poster={card.poster}
+          kind={card.kind}
+          status={card.status}
+          onPress={() => router.push(card.href)}
+        />
       )}
     />
   )
@@ -154,8 +298,8 @@ export function RecentRail({ cards }: { cards: RecentCard[] }) {
 
 function Mark({ tone }: { tone: AttentionItem['tone'] }) {
   return (
-    <View style={styles.mark}>
-      <Icon ios="exclamationmark.triangle" android="warning" tone={tone} />
+    <View style={[styles.mark, tone === 'destructive' ? styles.markDanger : styles.markSignal]}>
+      <Icon ios="exclamationmark.triangle.fill" android="warning" size={16} tone={tone} />
     </View>
   )
 }
@@ -170,7 +314,7 @@ export function Attention({ items }: { items: AttentionItem[] }) {
             title={item.title}
             subtitle={item.detail}
             wrap
-            leading={item.kind ? <Poster src={item.poster} title={item.title} kind={item.kind} width={36} /> : <Mark tone={item.tone} />}
+            leading={item.kind ? <Poster src={item.poster} title={item.title} kind={item.kind} width={38} /> : <Mark tone={item.tone} />}
             href={item.href}
             chevron={Boolean(item.href)}
           />
@@ -191,7 +335,7 @@ export function Downloading({ transfers, shown }: { transfers: ActiveTransfer[];
             <ListRow
               key={transfer.key}
               title={transfer.title}
-              leading={transfer.kind ? <Poster src={transfer.poster} title={transfer.title} kind={transfer.kind} width={36} /> : <DownloadMark />}
+              leading={transfer.kind ? <Poster src={transfer.poster} title={transfer.title} kind={transfer.kind} width={38} /> : <DownloadMark />}
               subtitle={
                 <View style={styles.transfer}>
                   <ProgressBar percent={transfer.percent} active={transfer.status.live ?? false} label={`${transfer.title} progress`} />
@@ -225,15 +369,41 @@ function DownloadMark() {
   )
 }
 
+// Visual upcoming poster rail, highlighting Today in signal orange, mirroring Constellarr web.
 export function ComingUp({ rows }: { rows: UpcomingRow[] }) {
+  const router = useRouter()
   return (
-    <Section title="Coming up" action={{ label: 'Calendar', href: calendarHref }}>
-      <List>
-        {rows.map((row) => (
-          <ListRow key={row.key} title={row.title} subtitle={row.detail} leading={<Poster src={row.poster} title={row.title} kind={row.kind} width={32} />} href={row.href} chevron={Boolean(row.href)} />
-        ))}
-      </List>
-    </Section>
+    <MediaRail
+      title="Coming up"
+      action={<SectionLink label="Calendar" href={calendarHref} />}
+      items={rows}
+      keyOf={(row) => row.key}
+      render={(row) => (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${row.title}, ${row.detail}`}
+          disabled={!row.href}
+          onPress={row.href ? () => router.push(row.href!) : undefined}
+          style={({ pressed }) => [styles.upcomingCard, pressed && row.href && styles.cardPressed]}>
+          <View style={styles.upcomingArt}>
+            <Poster src={row.poster} title={row.title} kind={row.kind} width={upcomingWidth} rounded={radius.lg} />
+            <View pointerEvents="none" style={styles.dayOverlay}>
+              <GlassPill>
+                <Text variant="caption" tone={row.isToday ? 'signal' : 'foreground'} style={styles.dayBadgeText}>
+                  {row.day}
+                </Text>
+              </GlassPill>
+            </View>
+          </View>
+          <Text variant="label" numberOfLines={1} style={styles.upcomingTitle}>
+            {row.title}
+          </Text>
+          <Text variant="caption" tone="faintForeground" numberOfLines={1}>
+            {row.what}
+          </Text>
+        </Pressable>
+      )}
+    />
   )
 }
 
@@ -246,7 +416,7 @@ export function YourRequests({ requests }: { requests: MediaRequest[] }) {
             key={request.id}
             title={request.title}
             subtitle={<StatusLabel status={requestState(request, false)} />}
-            leading={<Poster src={request.poster} title={request.title} kind={request.mediaType} width={32} />}
+            leading={<Poster src={request.poster} title={request.title} kind={request.mediaType} width={38} />}
             href={routes.request(request.id)}
             chevron
           />
@@ -257,16 +427,44 @@ export function YourRequests({ requests }: { requests: MediaRequest[] }) {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: space.sm },
-  rail: { marginHorizontal: -space.lg },
-  railContent: { paddingHorizontal: space.lg, gap: space.md },
-  card: { width: posterWidth, gap: space.xs },
-  cardTitle: { fontWeight: '600', marginTop: space.xs },
-  pressed: { opacity: 0.7 },
-  mark: { width: 36, alignItems: 'center' },
-  download: { height: 36, borderRadius: radius.md, backgroundColor: colors.raised, justifyContent: 'center' },
+  section: { gap: space.md },
+  heroPrimary: { flex: 1 },
+  watchCard: {
+    width: watchCardWidth,
+    borderRadius: radius.xl,
+    overflow: 'hidden',
+    backgroundColor: colors.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderStrong,
+    boxShadow: '0 10px 24px rgba(0, 0, 0, 0.45)',
+  },
+  watchBlur: { opacity: 0.45, transform: [{ scale: 1.2 }] },
+  watchScrim: { backgroundImage: 'linear-gradient(90deg, rgba(10,10,11,0.55) 0%, rgba(10,10,11,0.86) 55%, rgba(10,10,11,0.92) 100%)' },
+  watchBody: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md },
+  watchInfo: { flex: 1, minWidth: 0, gap: 3 },
+  watchTitle: { fontWeight: '700' },
+  playPill: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  watchProgress: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  cardPressed: { opacity: 0.84, transform: [{ scale: 0.97 }] },
+  mark: { width: 38, height: 38, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  markDanger: { backgroundColor: 'rgba(255,69,58,0.14)' },
+  markSignal: { backgroundColor: 'rgba(255,159,10,0.14)' },
+  download: { backgroundColor: colors.raised },
   transfer: { gap: space.xs + 2, paddingTop: 2 },
   meta: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
   status: { flexShrink: 1 },
+  tabular: { fontVariant: ['tabular-nums'] },
   figures: { flexShrink: 0, marginLeft: 'auto', fontVariant: ['tabular-nums'] },
+  upcomingCard: { width: upcomingWidth, gap: space.xs },
+  upcomingArt: { position: 'relative' },
+  dayOverlay: { position: 'absolute', top: 6, left: 6, right: 6, flexDirection: 'row' },
+  dayBadgeText: { fontWeight: '700' },
+  upcomingTitle: { fontWeight: '600', marginTop: 2 },
 })

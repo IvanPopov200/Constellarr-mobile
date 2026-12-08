@@ -5,39 +5,11 @@ import { ApiError } from '@/api/client'
 import type { AddChoice, ExploreCard, SeriesMonitor, TitleType } from '@/api/discovery'
 import type { ApprovalState, ApproveInput, MediaRequest, RequestStatus } from '@/api/requests'
 import { routes } from '@/ui/routes'
-import { statuses, type Status } from '@/ui/status'
+import { exploreCardStatus } from '@/ui/title-status'
 
-// A request's state is shared with Home.
+// A request's state and Explore card state are shared with Home.
 export { requestState, type RequestState } from '@/ui/request-status'
-
-// A library title in the shared status vocabulary, else the caller's own request; null for a title nobody asked for.
-export function cardStatus(card: Pick<ExploreCard, 'libraryStatus' | 'progress' | 'requestStatus'>): Status | null {
-  switch (card.libraryStatus) {
-    case undefined:
-    case '':
-      break
-    case 'available':
-      return statuses.downloaded
-    case 'cutoff-unmet':
-      return statuses.upgradeWanted
-    case 'downloading':
-    case 'queued':
-      return statuses.downloading(card.progress)
-    case 'importing':
-      return statuses.importing
-    case 'paused':
-      return statuses.paused
-    case 'failed':
-    case 'import-failed':
-      return statuses.failed()
-    case 'unmonitored':
-      return statuses.unmonitored
-    default:
-      return statuses.missing
-  }
-  if (card.requestStatus === 'approving' || card.requestStatus === 'approved') return { label: 'Approved', tone: 'info' }
-  return card.requestStatus === 'pending' ? { label: 'Requested', tone: 'neutral' } : null
-}
+export const cardStatus = exploreCardStatus
 
 // The library page a request leads to; none for music or once the title was removed from the library.
 export function requestLibraryHref(request: Pick<MediaRequest, 'mediaType' | 'libraryId' | 'delivery'>): Href | undefined {

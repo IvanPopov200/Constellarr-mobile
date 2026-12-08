@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react'
 
 import { firingAlerts } from '@/api/alerts'
 import { getCalendar } from '@/api/calendar'
+import { deviceRegion, getExplore } from '@/api/discovery'
 import type { ServerEvent } from '@/api/events'
 import { getJellyfinRows } from '@/api/home'
 import { listMovies } from '@/api/movies'
@@ -14,9 +15,12 @@ import { usePollInterval, useServerEvents } from '@/session/live'
 import { useApi } from '@/session/session'
 import { addDays, upcomingDays, type Sections } from '@/features/home/home-model'
 
+const region = deviceRegion()
+
 // Lists another tab also reads share its key and loader, so both read one cache; the rest start with 'home'.
 export const keys = {
   jellyfin: ['home', 'jellyfin'] as const,
+  explore: ['explore', 'rows', region] as const,
   alerts: ['alerts', 'firing'] as const,
   ...transferKeys,
   movies: ['movies', 'list'] as const,
@@ -30,7 +34,7 @@ const readBy: Record<keyof Sections, QueryKey[]> = {
   jellyfin: [keys.jellyfin],
   alerts: [keys.alerts],
   downloads: [keys.usenet, keys.torrents, keys.policy],
-  recent: [keys.movies, keys.series],
+  recent: [keys.movies, keys.series, ['explore']],
   comingUp: [['home', 'coming-up']],
   requests: [keys.requests],
 }
@@ -50,6 +54,8 @@ export function useHome(sections: Sections, today: string) {
   }, [queries, revoked])
 
   const jellyfin = useQuery({ queryKey: keys.jellyfin, queryFn: ({ signal }) => getJellyfinRows(client, signal), enabled: sections.jellyfin })
+  // Shares the Explore tab's cache key so Home's spotlight and Trending rail cost no extra request.
+  const explore = useQuery({ queryKey: keys.explore, queryFn: ({ signal }) => getExplore(client, region, signal), enabled: sections.recent })
   const alerts = useQuery({ queryKey: keys.alerts, queryFn: ({ signal }) => firingAlerts(client, signal), enabled: sections.alerts, refetchInterval: slowPoll })
   const usenet = useQuery({ queryKey: keys.usenet, queryFn: ({ signal }) => transferLoaders.usenet(client, signal), enabled: sections.downloads, refetchInterval: downloadsPoll })
   const torrents = useQuery({ queryKey: keys.torrents, queryFn: ({ signal }) => transferLoaders.torrents(client, signal), enabled: sections.downloads, refetchInterval: downloadsPoll })
@@ -73,7 +79,7 @@ export function useHome(sections: Sections, today: string) {
     }, [queries, sections.jellyfin]),
   )
 
-  const all = { jellyfin, alerts, usenet, torrents, policy, movies, series, comingUp, requests }
+  const all = { jellyfin, explore, alerts, usenet, torrents, policy, movies, series, comingUp, requests }
   const refresh = () => Promise.all(Object.values(all).filter((query) => query.isEnabled).map((query) => query.refetch()))
   return { ...all, refresh }
 }

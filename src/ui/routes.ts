@@ -10,6 +10,11 @@ export const routes = {
   album: (id: string): Href => ({ pathname: '/music/albums/[id]', params: { id } }),
   explore: '/explore' as Href,
   exploreTitle: (type: 'movie' | 'tv', tmdbId: number): Href => ({ pathname: '/explore/[type]/[tmdbId]', params: { type, tmdbId: String(tmdbId) } }),
+  calendar: '/calendar' as Href,
   requests: '/requests' as Href,
   request: (id: string): Href => ({ pathname: '/requests/[id]', params: { id } }),
 }
+
+// A card from Explore opens its library page when already owned, else its Explore title page.
+export const exploreCardHref = (card: { libraryId?: string; mediaType: 'movie' | 'tv'; tmdbId: number }): Href =>
+  card.libraryId ? (card.mediaType === 'movie' ? routes.movie(card.libraryId) : routes.series(card.libraryId)) : routes.exploreTitle(card.mediaType, card.tmdbId)
