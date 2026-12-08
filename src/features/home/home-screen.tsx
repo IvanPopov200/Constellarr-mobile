@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router'
+import { Stack, useRouter } from 'expo-router'
 
 import { ApiError } from '@/api/client'
 import { useSession } from '@/session/session'
@@ -12,7 +12,7 @@ import { Screen } from '@/ui/screen'
 import { SkeletonRows } from '@/ui/skeleton'
 import { homeSections, homeView, isoDay, type Sections } from '@/features/home/home-model'
 import { useHome } from '@/features/home/queries'
-import { Attention, ComingUp, Downloading, JellyfinRail, PartView, RecentRail, YourRequests } from '@/features/home/sections'
+import { Attention, ComingUp, Downloading, ExploreHomeRail, HomeSpotlight, JellyfinRail, PartView, RecentRail, SectionState, YourRequests } from '@/features/home/sections'
 
 const shownTransfers = 5
 
@@ -45,14 +45,16 @@ function Home({ sections }: { sections: Sections }) {
         <EmptyState
           title="Nothing here yet"
           note="What you watch, download, and ask for shows up here."
-          action={sections.recent && <Button label="Explore" variant="outline" onPress={() => router.push(routes.explore)} />}
+          action={sections.recent && <Button label="Explore" onPress={() => router.navigate(routes.explore)} />}
         />
       </Screen>
     )
   }
 
   return (
-    <Screen onRefresh={home.refresh}>
+    <Screen onRefresh={home.refresh} bleedTop={view.spotlight !== null}>
+      <Stack.Screen options={{ title: 'Home', headerLargeTitle: view.spotlight === null }} />
+      {view.spotlight && <HomeSpotlight spotlight={view.spotlight} />}
       {view.continueWatching.length > 0 && <JellyfinRail title="Continue watching" items={view.continueWatching} resume />}
       {view.nextUp.length > 0 && <JellyfinRail title="Next up" items={view.nextUp} resume={false} />}
 
@@ -66,10 +68,17 @@ function Home({ sections }: { sections: Sections }) {
       <PartView title="Downloading now" part={view.transfers} onRetry={() => Promise.all([home.usenet.refetch(), home.torrents.refetch(), home.policy.refetch()])} quiet>
         {(rows) => <Downloading transfers={rows} shown={shownTransfers} />}
       </PartView>
+
+      {view.explore ? (
+        <ExploreHomeRail row={view.explore} />
+      ) : view.exploreLoading || view.exploreError ? (
+        <SectionState title="Explore" error={view.exploreError} onRetry={() => void home.explore.refetch()} posters />
+      ) : null}
+
       <PartView title="Recently added" part={view.recent} onRetry={() => Promise.all([home.movies.refetch(), home.series.refetch()])} posters>
         {(cards) => <RecentRail cards={cards} />}
       </PartView>
-      <PartView title="Coming up" part={view.comingUp} onRetry={home.comingUp.refetch}>
+      <PartView title="Coming up" part={view.comingUp} onRetry={home.comingUp.refetch} posters>
         {(rows) => <ComingUp rows={rows} />}
       </PartView>
       <PartView title="Your requests" part={view.requests} onRetry={home.requests.refetch}>

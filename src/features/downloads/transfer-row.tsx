@@ -32,10 +32,12 @@ export function TransferArt({ transfer, width }: { transfer: Transfer; width: nu
 // Fixed lines per row: the bar stays while a transfer is in the queue and the figures are tabular, so ticks never move the layout.
 export function TransferRow({ transfer }: { transfer: Transfer }) {
   const figures = liveFigures(transfer)
+  const size = transfer.bytesTotal > 0 ? formatBytes(transfer.bytesTotal) : ''
+  const rightMeta = figures || size
   return (
     <ListRow
       title={transfer.title}
-      leading={<TransferArt transfer={transfer} width={36} />}
+      leading={<TransferArt transfer={transfer} width={38} />}
       subtitle={
         <View style={styles.body}>
           {transfer.percent !== null && <ProgressBar percent={transfer.percent} active={transfer.status.live ?? false} label={`${transfer.title} progress`} />}
@@ -43,20 +45,13 @@ export function TransferRow({ transfer }: { transfer: Transfer }) {
             <View style={styles.status}>
               <StatusLabel status={transfer.status} wrap={transfer.group === 'attention'} />
             </View>
-            {figures ? (
+            {rightMeta ? (
               <Text variant="label" tone="mutedForeground" numberOfLines={1} style={styles.figures}>
-                {figures}
+                {rightMeta}
               </Text>
             ) : null}
           </View>
         </View>
-      }
-      trailing={
-        transfer.bytesTotal > 0 ? (
-          <Text variant="label" tone="mutedForeground" style={styles.size}>
-            {formatBytes(transfer.bytesTotal)}
-          </Text>
-        ) : undefined
       }
       href={transferHref(transfer)}
       chevron
@@ -70,5 +65,4 @@ const styles = StyleSheet.create({
   meta: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
   status: { flexShrink: 1 },
   figures: { flexShrink: 0, marginLeft: 'auto', fontVariant: ['tabular-nums'] },
-  size: { fontVariant: ['tabular-nums'] },
 })

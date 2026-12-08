@@ -12,7 +12,7 @@ import { AlbumScreen } from './album-screen'
 let mockCanWrite = true
 
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
-jest.mock('@/ui/poster', () => ({ Poster: () => null }))
+jest.mock('@/ui/poster', () => ({ Poster: () => null, artworkSource: () => null }))
 jest.mock('@/ui/screen', () => ({ Screen: ({ children }: { children: ReactNode }) => children }))
 jest.mock('@/session/live', () => ({ usePollInterval: () => false }))
 jest.mock('@/session/session', () => ({ useApi: () => ({}), useSession: () => ({ can: (perm: string) => perm !== 'library.write' || mockCanWrite }) }))

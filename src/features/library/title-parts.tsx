@@ -1,21 +1,20 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import { Image } from 'expo-image'
 import { useRouter } from 'expo-router'
 import type { ReactNode } from 'react'
-import { ActivityIndicator, Pressable, StyleSheet, Switch, View } from 'react-native'
+import { ActivityIndicator, Pressable, StyleSheet, Switch, View, useWindowDimensions } from 'react-native'
 
-import type { HistoryEntry, MediaFile } from '@/api/movies'
+import type { HistoryEntry, MediaFile, Title } from '@/api/movies'
 import type { VideoKind } from '@/api/subtitles'
 import { playerHref } from '@/player'
-import { useApi } from '@/session/session'
-import { colors, space } from '@/theme/tokens'
+import { colors, radius, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
+import { BackdropArtwork, RatingBadge, TagPill } from '@/ui/cinematic'
 import { describeError } from '@/ui/errors'
 import { formatBytes, formatDate, formatRelative } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
-import { Poster, artworkSource } from '@/ui/poster'
+import { Poster } from '@/ui/poster'
 import { ProgressBar } from '@/ui/progress'
 import { QueryView } from '@/ui/query-view'
 import { SectionHeader } from '@/ui/section-header'
@@ -26,25 +25,83 @@ import { Text } from '@/ui/text'
 import { fileName, sentence, streamSummary } from './library-model'
 import { usePlaybackSupported, useStreams, useSubtitles } from './queries'
 
-// The poster over a blurred copy of itself, with the title, its facts, and its library state.
-export function TitleHero({ poster, kind, title, facts, status, progress }: { poster: string; kind: 'movie' | 'tv'; title: string; facts: (string | false | null | undefined)[]; status: Status; progress?: number }) {
-  const { authorized } = useApi()
-  const backdrop = artworkSource(authorized, poster, 96)
+// Full-bleed atmospheric hero with blurred artwork fading into the dark canvas, elevated poster, facts, rating, and status.
+export function TitleHero({
+  poster,
+  kind,
+  title,
+  facts,
+  certification,
+  rating,
+  status,
+  progress,
+}: {
+  poster: string
+  kind: 'movie' | 'tv'
+  title: string
+  facts: (string | false | null | undefined)[]
+  certification?: string | null
+  rating?: number | null
+  status: Status
+  progress?: number
+}) {
+  const { width } = useWindowDimensions()
+  const cleanCert = certification && certification !== 'N/A' ? certification : ''
   return (
     <View style={styles.hero}>
-      {backdrop && <Image source={backdrop} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={24} />}
-      <View style={[StyleSheet.absoluteFill, styles.scrim]} />
-      <Poster src={poster} title={title} kind={kind} width={112} />
-      <View style={styles.heroText}>
-        <Text variant="mediaTitle" numberOfLines={3} accessibilityRole="header">
-          {title}
-        </Text>
-        <Text variant="label" tone="mutedForeground">
-          {facts.filter(Boolean).join(' · ')}
-        </Text>
-        <StatusLabel status={status} wrap />
-        {progress !== undefined && <ProgressBar percent={progress} label="Download progress" />}
+      <BackdropArtwork poster={poster} width={width} />
+      <View style={styles.heroRow}>
+        <Poster src={poster} title={title} kind={kind} width={118} elevated rounded={radius.lg} />
+        <View style={styles.heroText}>
+          <Text variant="mediaTitle" numberOfLines={3} accessibilityRole="header" style={styles.titleShadow}>
+            {title}
+          </Text>
+          {facts.some(Boolean) && (
+            <Text variant="label" tone="mutedForeground" style={styles.figures}>
+              {facts.filter(Boolean).join(' · ')}
+            </Text>
+          )}
+          {(cleanCert !== '' || (rating ?? 0) > 0) && (
+            <View style={styles.pills}>
+              {cleanCert !== '' && (
+                <View style={styles.certBadge}>
+                  <Text variant="caption" tone="foreground" style={styles.certText}>
+                    {cleanCert}
+                  </Text>
+                </View>
+              )}
+              {(rating ?? 0) > 0 && <RatingBadge rating={rating!} />}
+            </View>
+          )}
+          <StatusLabel status={status} wrap />
+          {progress !== undefined && <ProgressBar percent={progress} label="Download progress" />}
+        </View>
       </View>
+    </View>
+  )
+}
+
+// Genres and credits from title metadata, shown when present.
+export function MetadataDetails({ metadata }: { metadata: Pick<Title, 'genres' | 'directors' | 'cast'> }) {
+  const genres = (metadata.genres ?? []).filter(Boolean)
+  const directors = (metadata.directors ?? []).filter(Boolean)
+  const cast = (metadata.cast ?? []).filter(Boolean)
+  if (genres.length === 0 && directors.length === 0 && cast.length === 0) return null
+  return (
+    <View style={styles.metaDetails}>
+      {genres.length > 0 && (
+        <View style={styles.tags}>
+          {genres.slice(0, 6).map((genre) => (
+            <TagPill key={genre} label={genre} />
+          ))}
+        </View>
+      )}
+      {(directors.length > 0 || cast.length > 0) && (
+        <List>
+          {directors.length > 0 && <ListRow title="Directed by" subtitle={directors.join(', ')} wrap />}
+          {cast.length > 0 && <ListRow title="Starring" subtitle={cast.slice(0, 5).join(', ')} wrap />}
+        </List>
+      )}
     </View>
   )
 }
@@ -54,7 +111,14 @@ export function PlayButton({ target, title }: { target: Parameters<typeof player
   const supported = usePlaybackSupported()
   return (
     <View style={styles.play}>
-      <Button label="Play" accessibilityLabel={`Play ${title}`} busy={supported === undefined} disabled={supported !== 'supported'} onPress={() => router.push(playerHref(target))} />
+      <Button
+        label="Play"
+        accessibilityLabel={`Play ${title}`}
+        icon={<Icon ios="play.fill" android="play_arrow" size={15} tone="primaryForeground" />}
+        busy={supported === undefined}
+        disabled={supported !== 'supported'}
+        onPress={() => router.push(playerHref(target))}
+      />
       {supported && supported !== 'supported' && (
         <Text variant="label" tone="mutedForeground">
           {supported === 'denied'
@@ -73,8 +137,8 @@ export function PlayIcon({ target, title }: { target: Parameters<typeof playerHr
   const router = useRouter()
   if (usePlaybackSupported() !== 'supported') return null
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Play ${title}`} hitSlop={10} onPress={() => router.push(playerHref(target))} style={({ pressed }) => pressed && styles.pressed}>
-      <Icon ios="play.circle.fill" android="play_circle" size={26} />
+    <Pressable accessibilityRole="button" accessibilityLabel={`Play ${title}`} hitSlop={10} onPress={() => router.push(playerHref(target))} style={({ pressed }) => [styles.playIcon, pressed && styles.pressed]}>
+      <Icon ios="play.fill" android="play_arrow" size={13} tone="primaryForeground" />
     </Pressable>
   )
 }
@@ -163,17 +227,41 @@ export function HistorySection({ query, only }: { query: UseQueryResult<HistoryE
 const styles = StyleSheet.create({
   hero: {
     marginHorizontal: -space.lg,
-    marginTop: -space.lg,
-    padding: space.lg,
-    paddingTop: space.xl,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: space.lg,
+    paddingHorizontal: space.lg,
+    paddingTop: space.xxl + space.sm,
+    paddingBottom: space.lg,
     overflow: 'hidden',
+    backgroundColor: colors.card,
   },
-  scrim: { backgroundColor: colors.background, opacity: 0.6 },
-  heroText: { flex: 1, minWidth: 0, gap: space.xs },
-  section: { gap: space.sm },
+  heroRow: { flexDirection: 'row', alignItems: 'flex-end', gap: space.lg, zIndex: 2 },
+  heroText: { flex: 1, minWidth: 0, gap: space.xs + 2 },
+  titleShadow: {
+    textShadowColor: 'rgba(0,0,0,0.65)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 8,
+  },
+  figures: { fontVariant: ['tabular-nums'] },
+  pills: { flexDirection: 'row', alignItems: 'center', gap: space.xs + 2, flexWrap: 'wrap' },
+  certBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: 'rgba(10,10,11,0.55)',
+  },
+  certText: { fontWeight: '700' },
+  metaDetails: { gap: space.md },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs + 2 },
+  section: { gap: space.md },
   play: { gap: space.xs },
-  pressed: { opacity: 0.6 },
+  playIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pressed: { opacity: 0.7, transform: [{ scale: 0.94 }] },
 })

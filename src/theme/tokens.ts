@@ -28,16 +28,18 @@ export type ColorToken = keyof typeof colors
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const
 
-export const radius = { sm: 5, md: 8, lg: 10, xl: 14, full: 999 } as const
+export const radius = { sm: 5, md: 8, lg: 10, xl: 14, xxl: 18, full: 999 } as const
 
 // Sizes follow docs/DESIGN.md; the system font is SF Pro on iOS and Roboto on Android.
 export const type = {
-  pageTitle: { fontSize: 30, lineHeight: 36, fontWeight: '700' },
-  mediaTitle: { fontSize: 26, lineHeight: 32, fontWeight: '700' },
-  heading: { fontSize: 17, lineHeight: 22, fontWeight: '600' },
-  section: { fontSize: 14, lineHeight: 20, fontWeight: '600' },
-  body: { fontSize: 15, lineHeight: 21, fontWeight: '400' },
+  heroTitle: { fontSize: 32, lineHeight: 36, fontWeight: '800', letterSpacing: -0.8 },
+  pageTitle: { fontSize: 30, lineHeight: 36, fontWeight: '700', letterSpacing: -0.6 },
+  mediaTitle: { fontSize: 26, lineHeight: 31, fontWeight: '700', letterSpacing: -0.5 },
+  heading: { fontSize: 18, lineHeight: 23, fontWeight: '700', letterSpacing: -0.35 },
+  section: { fontSize: 15, lineHeight: 20, fontWeight: '600', letterSpacing: -0.2 },
+  body: { fontSize: 15, lineHeight: 22, fontWeight: '400' },
   label: { fontSize: 12, lineHeight: 16, fontWeight: '400' },
+  caption: { fontSize: 11, lineHeight: 15, fontWeight: '500' },
 } as const
 
 export type TypeToken = keyof typeof type

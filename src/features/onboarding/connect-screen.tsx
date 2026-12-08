@@ -14,9 +14,10 @@ import { UndoFailed } from '@/session/credentials'
 import { useSession } from '@/session/session'
 import { deviceName, normalizeCode, normalizeServerURL, parseLink, parseToken } from '@/session/setup'
 import type { Saved } from '@/session/storage'
-import { colors, space } from '@/theme/tokens'
+import { colors, radius, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
+import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
 import { Segmented } from '@/ui/segmented'
 import { Text } from '@/ui/text'
@@ -133,8 +134,12 @@ function Connect({ link, linkError, undoFailed, onUndoFailed }: { link: Link | n
 
   return (
     <SafeAreaView style={styles.screen}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.screen}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.ambient]} />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <View style={styles.mark}>
+            <Icon ios="sparkles" android="auto_awesome" size={24} tone="foreground" />
+          </View>
           {undoFailed ? <Callout tone="warning" title="Cancelled sign-in kept">{undoFailed}</Callout> : null}
           {savedProblem ? <Callout tone="warning" title="Signed out">{savedProblem}</Callout> : null}
           {linked ? (
@@ -228,6 +233,18 @@ function Connect({ link, linkError, undoFailed, onUndoFailed }: { link: Link | n
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
+  flex: { flex: 1 },
+  ambient: { backgroundImage: 'radial-gradient(ellipse 75% 45% at 50% 0%, rgba(255,255,255,0.08) 0%, rgba(10,10,11,0) 70%)' },
   content: { flexGrow: 1, justifyContent: 'center', padding: space.xl, gap: space.lg },
-  heading: { gap: space.sm, marginBottom: space.sm },
+  mark: {
+    width: 52,
+    height: 52,
+    borderRadius: radius.xl,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heading: { gap: space.sm, marginBottom: space.xs },
 })

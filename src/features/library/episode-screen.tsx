@@ -21,7 +21,7 @@ export function EpisodeScreen() {
   const series = useSeries(id)
   const episode = series.data?.episodes?.find((item) => item.id === episodeId)
   return (
-    <Screen onRefresh={series.refetch}>
+    <Screen onRefresh={series.refetch} bleedTop={Boolean(episode)}>
       <Stack.Screen options={{ title: episode ? episodeCode(episode) : '', headerLargeTitle: false }} />
       <QueryView query={series}>
         {(data) => (episode ? <EpisodeDetail series={data} episode={episode} /> : <EmptyState title="This episode is no longer listed" note="The series may have been refreshed or removed it." />)}
@@ -60,7 +60,8 @@ function EpisodeDetail({ series, episode }: { series: Series; episode: Episode }
         poster={series.metadata.poster}
         kind="tv"
         title={title}
-        facts={[series.metadata.title, episodeCode(episode), episode.airDate && formatDate(episode.airDate), (episode.rating ?? 0) > 0 && `IMDb ${episode.rating?.toFixed(1)}`]}
+        facts={[series.metadata.title, episodeCode(episode), episode.airDate && formatDate(episode.airDate)]}
+        rating={episode.rating}
         status={episodeStatus(episode)}
       />
       {best && <PlayButton target={{ kind: 'episode', seriesId: series.id, episodeId: episode.id }} title={title} />}

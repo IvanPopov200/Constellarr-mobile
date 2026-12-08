@@ -5,7 +5,8 @@ const owners: Record<string, string> = {
   movies: '(library)',
   tv: '(library)',
   music: '(library)',
-  explore: '(more)',
+  explore: '(explore)',
+  calendar: '(more)',
   requests: '(more)',
   downloads: '(downloads)',
 }

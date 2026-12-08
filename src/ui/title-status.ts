@@ -1,3 +1,4 @@
+import type { ExploreCard } from '@/api/discovery'
 import type { MediaFile, Movie } from '@/api/movies'
 import type { Episode, Series } from '@/api/tv'
 import { parseInstant } from '@/ui/format'
@@ -125,3 +126,32 @@ export const movieStatus = (movie: Movie) => statusFor(movieState(movie), { prog
 export const seriesStatus = (series: Series) => statusFor(seriesState(series), { error: series.error })
 
 export const episodeStatus = (episode: Episode) => statusFor(episodeState(episode), { date: upcomingDay(episode.airDate), error: episode.error })
+
+// An Explore card in the shared status vocabulary, else the caller's own request; null for a title nobody asked for.
+export function exploreCardStatus(card: Pick<ExploreCard, 'libraryStatus' | 'progress' | 'requestStatus'>): Status | null {
+  switch (card.libraryStatus) {
+    case undefined:
+    case '':
+      break
+    case 'available':
+      return statuses.downloaded
+    case 'cutoff-unmet':
+      return statuses.upgradeWanted
+    case 'downloading':
+    case 'queued':
+      return statuses.downloading(card.progress)
+    case 'importing':
+      return statuses.importing
+    case 'paused':
+      return statuses.paused
+    case 'failed':
+    case 'import-failed':
+      return statuses.failed()
+    case 'unmonitored':
+      return statuses.unmonitored
+    default:
+      return statuses.missing
+  }
+  if (card.requestStatus === 'approving' || card.requestStatus === 'approved') return { label: 'Approved', tone: 'info' }
+  return card.requestStatus === 'pending' ? { label: 'Requested', tone: 'neutral' } : null
+}
