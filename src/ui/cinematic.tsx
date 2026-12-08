@@ -284,7 +284,7 @@ export function Billboard({
   onPress?: () => void
 }) {
   const { authorized } = useApi()
-  const logoSource = artworkSource(authorized, logo, 384)
+  const logoSource = artworkSource(authorized, logo, 220 * PixelRatio.get())
   const hasLandscape = Boolean(backdrop)
   return (
     <Pressable

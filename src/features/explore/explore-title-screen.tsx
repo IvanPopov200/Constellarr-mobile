@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tan
 import { Image } from 'expo-image'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { useState, type ReactNode } from 'react'
-import { Linking, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { Linking, PixelRatio, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
 
 import { addTitle, getTitle, getTitleRows, requestTitle, type AddChoice, type ExploreCard, type TitlePerson, type TitleType, type TitleView } from '@/api/discovery'
 import { latestRequestFor, listRequests } from '@/api/requests'
@@ -210,7 +210,7 @@ function TitlePage({ view, refetch }: { view: TitleView; refetch: () => Promise<
   const { card } = view
   const related = useQuery({ queryKey: ['explore', 'related', card.mediaType, card.tmdbId], queryFn: ({ signal }) => getTitleRows(client, card.mediaType, card.tmdbId, signal) })
   const status = cardStatus(card)
-  const logoSource = artworkSource(client.authorized, view.logo, 384)
+  const logoSource = artworkSource(client.authorized, view.logo, 240 * PixelRatio.get())
   const heroHeight = Math.min(400, Math.max(320, Math.round(width * 0.85)))
   const facts = [card.year ? String(card.year) : null, card.mediaType === 'movie' ? 'Movie' : 'Series', view.studio || null].filter(Boolean).join(' · ')
   const trailers = view.trailers.slice(0, 6)

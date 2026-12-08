@@ -13,6 +13,14 @@ describe('artworkSource', () => {
     expect(artworkSource(authorized, '/api/v1/music/albums/7/cover', 450)?.uri).toBe('http://nas:8080/base/api/v1/music/albums/7/cover?w=384')
   })
 
+  it('keeps pre-sized TMDB images full resolution when wider than 384 px, and thumbnails them when small', () => {
+    expect(artworkSource(authorized, '/api/v1/tmdb-image/w1280/hero.jpg', 1170)).toEqual({
+      uri: 'http://nas:8080/base/api/v1/tmdb-image/w1280/hero.jpg',
+      headers: { Authorization: 'Bearer ctlr_secret' },
+    })
+    expect(artworkSource(authorized, '/api/v1/tmdb-image/w342/poster.jpg', 240)?.uri).toBe('http://nas:8080/base/api/v1/tmdb-image/w342/poster.jpg?w=240')
+  })
+
   it('never sends the token to another host', () => {
     expect(artworkSource(authorized, 'https://image.example/poster.jpg', 192)).toEqual({ uri: 'https://image.example/poster.jpg' })
   })

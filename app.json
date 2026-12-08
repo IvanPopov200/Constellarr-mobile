@@ -10,7 +10,7 @@
     "icon": "./assets/images/icon.png",
     "ios": {
       "bundleIdentifier": "app.constellarr.mobile",
-      "buildNumber": "2026.1208.2",
+      "buildNumber": "2026.1208.3",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false

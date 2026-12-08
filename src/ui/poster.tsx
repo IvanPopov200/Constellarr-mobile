@@ -18,12 +18,18 @@ const fallbackWash: Record<MediaKind, string> = {
 
 // Server artwork ("/api/v1/…") goes with the token and asks for a thumbnail at the rendered pixel width,
 // which the server snaps to a cached 96/192/384 px copy; anything else is fetched as-is, without credentials.
-// Wider requests are capped because the server answers them with the original (backlog #27 asks for larger sizes).
+// Wider requests to local posters/covers are capped at 384 so they never download unresized originals (backlog #27),
+// while /api/v1/tmdb-image/<size>/… URLs are already sized by TMDB (w500/w780/w1280) and served as-is when larger than 384 px.
 const largestThumbnail = 384
 
 export function artworkSource(authorized: ApiClient['authorized'], src: string | null | undefined, pixels: number) {
   if (!src) return null
-  if (src.startsWith('/api/v1/')) return authorized(`${src.slice('/api/v1'.length)}${src.includes('?') ? '&' : '?'}w=${Math.min(largestThumbnail, Math.ceil(pixels))}`)
+  if (src.startsWith('/api/v1/')) {
+    const path = src.slice('/api/v1'.length)
+    const width = Math.ceil(pixels)
+    if (path.startsWith('/tmdb-image/') && width > largestThumbnail) return authorized(path)
+    return authorized(`${path}${path.includes('?') ? '&' : '?'}w=${Math.min(largestThumbnail, width)}`)
+  }
   return /^https?:\/\//.test(src) ? { uri: src } : null
 }
 
