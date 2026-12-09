@@ -23,6 +23,7 @@
     },
     "android": {
       "package": "app.constellarr.mobile",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#0a0a0b",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -67,7 +68,8 @@
       ],
       "expo-status-bar",
       "expo-image",
-      "expo-font"
+      "expo-font",
+      "./plugins/android-release-signing"
     ],
     "experiments": {
       "typedRoutes": true,
