@@ -22,7 +22,7 @@
       }
     },
     "android": {
-      "package": "app.constellarr.mobile",
+      "package": "com.constellarr.mobile",
       "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#0a0a0b",

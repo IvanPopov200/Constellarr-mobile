@@ -81,7 +81,8 @@ makes the next build incremental at the cost of a few gigabytes.
 
 ### Opening the app
 
-The package and bundle identifier is `app.constellarr.mobile`. A development
+The Android package name is `com.constellarr.mobile` and the iOS bundle
+identifier is `app.constellarr.mobile`. A development
 build opens on its launcher and connects to Metro on port 8081; this link skips
 the launcher:
 
