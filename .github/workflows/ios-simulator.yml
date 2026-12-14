@@ -1,0 +1,39 @@
+name: iOS simulator build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-simulator
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: [self-hosted, macOS, ARM64, ios]
+    timeout-minutes: 45
+    env:
+      COCOAPODS_DISABLE_STATS: "true"
+      EXPO_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the native project
+        run: |
+          npm ci --no-fund --no-audit
+          npx --no-install expo prebuild --platform ios --no-install
+          cd ios
+          pod install > "$RUNNER_TEMP/ios-pods.log" 2>&1
+
+      - name: Build for Apple silicon simulators
+        working-directory: ios
+        run: |
+          xcodebuild -quiet -workspace Constellarr.xcworkspace -scheme Constellarr \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -jobs 4 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build \
+            > "$RUNNER_TEMP/ios-build.log" 2>&1
