@@ -2,10 +2,15 @@
 
 ## What we are building
 
-The phone app for Constellarr, for Android and iOS from one codebase. It is a
-client of one Constellarr server and of the Jellyfin server behind it: browse
-and manage movies, TV, and music, follow and control downloads, handle requests,
-subtitles, and the calendar, see what needs attention, and play the library.
+The phone app for Constellarr runs on Android and iOS from one codebase. It
+connects to one Constellarr server and the Jellyfin server behind it.
+
+Mobile and TV are companion apps. People use them to find and watch media,
+request titles, review and approve requests, and monitor activity. All
+configuration and maintenance belong exclusively in the main Constellarr web
+app, even for administrators. This includes all Constellarr Cloud settings
+and individual personalization choices. Companions can show recommendations
+already enabled in the main app.
 
 The app has its own video player. People keep MKV, HEVC, AV1, DTS, TrueHD, PGS,
 and ASS in a self-hosted library, and the platform players cannot open most of
@@ -19,8 +24,7 @@ here: see Server changes below.
 ## Version 0.1
 
 Home, Library with playback, Downloads, Calendar, Requests, and Explore.
-Administration stays in the web app. Music playback, offline downloads, widgets,
-and push notifications come later.
+Music playback, offline downloads, widgets, and push notifications come later.
 
 ## Decisions
 
