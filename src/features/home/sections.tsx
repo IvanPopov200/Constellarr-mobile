@@ -419,7 +419,7 @@ export function ComingUp({ rows }: { rows: UpcomingRow[] }) {
 
 export function YourRequests({ requests }: { requests: MediaRequest[] }) {
   return (
-    <Section title="Your requests">
+    <Section title="Your requests" action={{ label: 'See all', href: routes.requests }}>
       <List>
         {requests.map((request) => (
           <ListRow

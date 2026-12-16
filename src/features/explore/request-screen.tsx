@@ -3,23 +3,8 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 
-import { getTitle, type AddChoice, type TitleType } from '@/api/discovery'
-import { getMovie } from '@/api/movies'
-import { approveRequest, commentOnRequest, declineRequest, getRequest, type ApproveInput, type MediaRequest } from '@/api/requests'
-import { getSeries } from '@/api/tv'
-import { AddChoices, chosenPlaces, useAddOptions } from '@/features/explore/add-choices'
-import {
-  approvalChoice,
-  approvePayload,
-  changedChoices,
-  decisionLabel,
-  decisions,
-  describeApproval,
-  requesterName,
-  requestLibraryHref,
-  requestState,
-  type LibraryEntry,
-} from '@/features/explore/state'
+import { approveRequest, commentOnRequest, declineRequest, getRequest, type MediaRequest } from '@/api/requests'
+import { decisionLabel, decisions, describeApproval, eventLabels, requesterName, requestLibraryHref, requestState, seasonScope } from '@/features/explore/state'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
@@ -31,88 +16,54 @@ import { formatRelative } from '@/ui/format'
 import { List, ListRow } from '@/ui/list'
 import { Poster } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
+import { routes } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
 import { SectionHeader } from '@/ui/section-header'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 import { TextField } from '@/ui/text-field'
 
-type TitleRequest = MediaRequest & { mediaType: TitleType }
-
-// The library entry an approval would change, so its confirmation says what the server will really do; unreadable
-// when the title is in the library but this account cannot read it, unknown when Explore cannot say whether it is there,
-// loading until it is known. Explore's title lookup needs library.read too, so without it only the request can tell.
-export function useLibraryEntry(request: TitleRequest): { loading: boolean; entry?: LibraryEntry | null | 'unreadable' } {
-  const client = useApi()
-  const readable = useSession().can('library.read')
-  const title = useQuery({
-    queryKey: ['explore', 'title', request.mediaType, request.providerId],
-    queryFn: ({ signal }) => getTitle(client, request.mediaType, { imdb: request.providerId }, signal),
-    enabled: readable,
-  })
-  const id = title.data?.card.libraryId
-  // A library ID still cached from before library.read was revoked must not be read.
-  const movie = useQuery({ queryKey: ['movies', 'detail', id], queryFn: ({ signal }) => getMovie(client, id!, signal), enabled: readable && !!id && request.mediaType === 'movie' })
-  const series = useQuery({ queryKey: ['tv', 'detail', id], queryFn: ({ signal }) => getSeries(client, id!, signal), enabled: readable && !!id && request.mediaType === 'tv' })
-  const item = request.mediaType === 'movie' ? movie : series
-  if (!readable) return { loading: false, entry: request.libraryId ? 'unreadable' : undefined }
-  if (title.isPending || (id && item.isPending)) return { loading: true }
-  if (!title.data) return { loading: false }
-  if (!id) return { loading: false, entry: null }
-  if (!item.data) return { loading: false, entry: 'unreadable' }
-  // Series without autoDownload come from servers on which every series downloads automatically.
-  const hasFiles = request.mediaType === 'movie' ? !!movie.data?.files?.length : !!series.data?.downloaded
-  const entry = { monitored: item.data.monitored, autoDownload: item.data.autoDownload !== false, complete: item.data.status === 'available', hasFiles, profileId: item.data.profileId }
-  return { loading: false, entry }
-}
-
-// Monitoring, quality, and folder for a movie or series: the approver's edits over the latest saved approval, so the
-// confirmation describes, and the approval sends, only what the approver chose and what the server will keep.
-function TitleApproval({ request, busy, disabled, onApprove }: { request: TitleRequest; busy: boolean; disabled: boolean; onApprove: (message: string, input: ApproveInput) => void }) {
-  const options = useAddOptions(request.mediaType)
-  const [edits, setEdits] = useState<Partial<AddChoice>>({})
-  const choice = { ...approvalChoice(request.mediaType, request.delivery.approval), ...edits } as AddChoice
-  const library = useLibraryEntry(request)
-  const change = (next: AddChoice) => setEdits({ ...edits, ...changedChoices(choice, next) })
-  return (
-    <>
-      <AddChoices choice={choice} onChange={change} options={options} />
-      <Button
-        label="Approve"
-        busy={busy || library.loading}
-        disabled={disabled || library.loading}
-        onPress={() => onApprove(describeApproval(request.title, choice, library.entry, chosenPlaces(choice, options, !library.entry)), approvePayload(edits))}
-      />
-    </>
-  )
-}
-
-// Approve, with the title page's choices for movies and series, or decline a pending request with a reason the requester will read.
-// reload is set while the request's last load failed: what it shows may be out of date, such as after a failed approval that
-// saved its choices, so nothing is decided from it until it loads again.
+// A failed approval can save choices. Always reload and confirm again before retrying.
 function Decision({ request, reload }: { request: MediaRequest; reload?: { retry: () => void; retrying: boolean } }) {
   const client = useApi()
   const queries = useQueryClient()
+  const router = useRouter()
+  const { can } = useSession()
+  const chooseRelease = request.mediaType !== 'music' && can('library.read') && can('library.write')
+  const savedManual = !!request.delivery.approval?.manual
   const [declining, setDeclining] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const held = busy || !!reload
   // Writes go through the mutation cache, so a 401 or 403 makes the session check the account again.
-  const write = useMutation({ mutationFn: (act: () => Promise<unknown>) => act() }).mutateAsync
+  const approveAction = useMutation({ mutationFn: (manual: boolean) => approveRequest(client, request, manual) })
+  const declineAction = useMutation({ mutationFn: () => declineRequest(client, request.id, reason) })
   const decide = async (title: string, message: string, label: string, destructive: boolean, act: () => Promise<unknown>) => {
     setBusy(true)
     await confirm({ title, message, confirmLabel: label, destructive, action: act })
     setBusy(false)
   }
   const done = () => queries.invalidateQueries({ queryKey: ['requests'] })
-  // The message describes this render's saved approval, so a failure is never retried with it: the server may have saved the
-  // choices before failing. The request reloads, and the form, showing what is saved now, asks for a new confirmation.
-  const approve = (message: string, input: ApproveInput) =>
-    decide(`Approve ${request.title}?`, message, 'Approve', false, () =>
-      write(() => approveRequest(client, request.id, input, request.delivery.approval))
-        .catch((error: unknown) => notify('Approve failed', describeError(error).note))
-        .finally(done),
-    )
+  const approve = (manual = false) =>
+    decide(`Approve ${request.title}?`, describeApproval(request, manual), 'Approve', false, async () => {
+      try {
+        const approved = await approveAction.mutateAsync(manual)
+        void queries.invalidateQueries({ queryKey: ['explore'] })
+        void queries.invalidateQueries({ queryKey: [request.mediaType === 'movie' ? 'movies' : request.mediaType] })
+        if (approved.deferredSeasons?.length) {
+          notify('Approved', `${seasonScope(approved.deferredSeasons)} could not load yet. The server will try again later.`)
+        }
+        const href = requestLibraryHref(approved)
+        if ((manual || savedManual) && chooseRelease && href) {
+          const single = approved.seasons?.length === 1 && !approved.deferredSeasons?.length
+          router.push(single ? routes.season(approved.libraryId, approved.seasons![0]) : href)
+        }
+      } catch (error) {
+        notify('Approve failed', describeError(error).note)
+      } finally {
+        await done()
+      }
+    })
   return (
     <View style={styles.block}>
       {reload ? (
@@ -120,10 +71,9 @@ function Decision({ request, reload }: { request: MediaRequest; reload?: { retry
           Approve and Decline wait until the request loads again.
         </Callout>
       ) : null}
-      {request.mediaType === 'music' ? (
-        <Button label="Approve" busy={busy && !declining} disabled={held} onPress={() => approve(`${request.title} will be added to the music library, and Constellarr will look for it. If the album is already there, a better release may download and replace its tracks.`, {})} />
-      ) : (
-        <TitleApproval request={request as TitleRequest} busy={busy && !declining} disabled={held} onApprove={approve} />
+      <Button label={savedManual && chooseRelease ? 'Approve and choose release' : 'Approve'} busy={busy && !declining} disabled={held} onPress={() => approve()} />
+      {chooseRelease && !savedManual && request.status === 'pending' && (
+        <Button label="Approve and choose release" variant="outline" disabled={held} onPress={() => approve(true)} />
       )}
       {decisions(request.status).decline &&
         (declining ? (
@@ -136,7 +86,7 @@ function Decision({ request, reload }: { request: MediaRequest; reload?: { retry
               disabled={!reason.trim() || held}
               onPress={() =>
                 decide(`Decline ${request.title}?`, `${requesterName(request)} will see it was declined: “${reason.trim()}”`, 'Decline', true, async () => {
-                  await write(() => declineRequest(client, request.id, reason))
+                  await declineAction.mutateAsync()
                   await done()
                 })
               }
@@ -187,15 +137,17 @@ export function RequestScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const client = useApi()
   const router = useRouter()
-  const { user } = useSession()
+  const { user, can } = useSession()
   const detail = useQuery({ queryKey: ['requests', 'detail', id], queryFn: ({ signal }) => getRequest(client, id, signal), refetchInterval: usePollInterval(15_000) })
   return (
     <Screen onRefresh={detail.refetch}>
       <Stack.Screen options={{ title: detail.data?.request.title ?? 'Request', headerLargeTitle: false }} />
       <QueryView query={detail}>
-        {({ request, comments, canApprove }) => {
+        {({ request, comments, events, canApprove }) => {
           const state = requestState(request, canApprove)
-          const library = requestLibraryHref(request)
+          const library = can('library.read') && requestLibraryHref(request)
+          const expand = can('library.read') && can('requests.write') && user?.id === request.userId &&
+            request.mediaType === 'tv' && !!request.seasons?.length && ['pending', 'approved', 'available'].includes(request.status)
           return (
             <>
               <View style={styles.heading}>
@@ -210,6 +162,8 @@ export function RequestScreen() {
                   <StatusLabel status={state} wrap />
                 </View>
               </View>
+              {request.mediaType === 'tv' && <Text variant="section">{seasonScope(request.seasons)}</Text>}
+              {!!request.delivery.total && <Text tone="mutedForeground">{request.delivery.done ?? 0} of {request.delivery.total} episodes available</Text>}
               {state.detail ? <Text tone="mutedForeground">{state.detail}</Text> : null}
               <List>
                 <ListRow title="Requested by" subtitle={`${requesterName(request, user?.id)} · ${formatRelative(request.createdAt)}`} />
@@ -222,8 +176,20 @@ export function RequestScreen() {
                 ) : null}
               </List>
               {library ? <Button label="Open in library" variant="outline" onPress={() => router.push(library)} /> : null}
-              {canApprove && decisions(request.status).approve ? <Decision key={request.status} request={request} reload={detail.isError ? { retry: () => void detail.refetch(), retrying: detail.isFetching } : undefined} /> : null}
+              {expand && <Button label="Request more seasons" variant="outline" onPress={() => router.push(routes.seriesRequest(request.providerId))} />}
+              {canApprove && can('requests.approve') && decisions(request.status).approve ? <Decision key={request.status} request={request} reload={detail.isError ? { retry: () => void detail.refetch(), retrying: detail.isFetching } : undefined} /> : null}
               <Comments request={request} comments={comments} />
+              {events.length > 0 && (
+                <View style={styles.block}>
+                  <SectionHeader title="History" />
+                  <List>
+                    {events.map((event) => (
+                      <ListRow key={event.id} title={eventLabels[event.action] ?? event.action}
+                        subtitle={[event.actor ? requesterName({ userId: event.actor, userName: event.actorName }, user?.id) : null, formatRelative(event.createdAt), event.message].filter(Boolean).join(' · ')} wrap />
+                    ))}
+                  </List>
+                </View>
+              )}
             </>
           )
         }}

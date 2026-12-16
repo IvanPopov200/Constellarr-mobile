@@ -1,18 +1,18 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Stack, useRouter } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, FlatList, Platform, StyleSheet, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
+import { FlatList, Platform, StyleSheet, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 
-import { deviceRegion, getExplore, getTitle, searchTitles, type ExploreCard, type ExploreRow, type SearchTitle, type TitleType } from '@/api/discovery'
+import { deviceRegion, getExplore, searchTitles, type ExploreCard, type ExploreRow, type TitleType } from '@/api/discovery'
 import { ExploreAccess, useExploreAllowed } from '@/features/explore/access'
 import { cardHref, Rail } from '@/features/explore/rail'
+import { RequestButton } from '@/features/explore/request-button'
 import { cardStatus, notSetUp } from '@/features/explore/state'
 import { useApi } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Billboard, ChipRow } from '@/ui/cinematic'
 import { EmptyState } from '@/ui/empty-state'
-import { describeError } from '@/ui/errors'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
 import { Poster } from '@/ui/poster'
@@ -21,7 +21,6 @@ import { Screen } from '@/ui/screen'
 import { SearchInput } from '@/ui/search-input'
 import { Segmented } from '@/ui/segmented'
 import { SkeletonPosters } from '@/ui/skeleton'
-import { Text } from '@/ui/text'
 
 const region = deviceRegion()
 type KindFilter = 'all' | TitleType
@@ -134,69 +133,27 @@ function SpotlightCarousel({ cards }: { cards: ExploreCard[] }) {
 
 function SearchResults({ text }: { text: string }) {
   const client = useApi()
-  const queries = useQueryClient()
-  const router = useRouter()
-  const [type, setType] = useState<TitleType>('movie')
-  const [opening, setOpening] = useState<string>()
+  const [type, setType] = useState<KindFilter>('all')
   const results = useQuery({ queryKey: ['explore', 'search', type, text], queryFn: ({ signal }) => searchTitles(client, type, text, signal) })
-
-  // Search hits carry an IMDb ID; the server's title card resolves it to a library title or a TMDB-keyed title page.
-  const open = async (hit: SearchTitle) => {
-    setOpening(hit.imdbId)
-    try {
-      const view = await queries.fetchQuery({ queryKey: ['explore', 'title', type, hit.imdbId], queryFn: ({ signal }) => getTitle(client, type, { imdb: hit.imdbId }, signal) })
-      queries.setQueryData(['explore', 'title', type, view.tmdbId], view)
-      router.push(cardHref(view.card))
-    } catch (error) {
-      const problem = describeError(error)
-      Alert.alert(notSetUp(error) ? 'Explore is not set up yet' : problem.title, problem.note)
-    } finally {
-      setOpening(undefined)
-    }
-  }
-
   return (
-    <Screen>
-      <Segmented
-        options={[
-          { value: 'movie', label: 'Movies' },
-          { value: 'tv', label: 'TV Series' },
-        ]}
-        value={type}
-        onChange={setType}
-      />
-      <QueryView query={results} empty={{ when: (hits) => hits.length === 0, title: 'No matches', note: `Nothing on ${type === 'movie' ? 'movies' : 'TV'} matches “${text}”.` }}>
+    <Screen onRefresh={results.refetch}>
+      <Segmented options={filterOptions} value={type} onChange={setType} />
+      <QueryView query={results} empty={{ when: (hits) => hits.length === 0, title: 'No matches', note: `Nothing matches “${text}”.` }}>
         {(hits) => (
-          <List>
+          <View style={styles.rails}>
             {hits.map((hit) => {
-              const facts = [hit.year || null, hit.totalSeasons ? `${hit.totalSeasons} seasons` : null, (hit.rating ?? 0) > 0 ? `★ ${hit.rating!.toFixed(1)}` : null].filter(Boolean).join(' · ')
+              const status = cardStatus(hit)
+              const facts = [hit.mediaType === 'movie' ? 'Movie' : 'Series', hit.year, hit.rating > 0 && `★ ${hit.rating.toFixed(1)}`, status?.label].filter(Boolean).join(' · ')
               return (
-                <ListRow
-                  key={hit.imdbId}
-                  title={hit.title}
-                  subtitle={
-                    <View style={styles.hitMeta}>
-                      {facts ? (
-                        <Text variant="label" tone="mutedForeground" numberOfLines={1}>
-                          {facts}
-                        </Text>
-                      ) : null}
-                      {hit.plot ? (
-                        <Text variant="caption" tone="faintForeground" numberOfLines={2}>
-                          {hit.plot}
-                        </Text>
-                      ) : null}
-                    </View>
-                  }
-                  leading={<Poster src={hit.poster} title={hit.title} kind={type} width={48} />}
-                  trailing={opening === hit.imdbId ? <ActivityIndicator color={colors.mutedForeground} /> : undefined}
-                  chevron
-                  disabled={opening !== undefined}
-                  onPress={() => open(hit)}
-                />
+                <View key={`${hit.mediaType}-${hit.tmdbId}`} style={styles.hitMeta}>
+                  <List>
+                    <ListRow title={hit.title} subtitle={facts} leading={<Poster src={hit.poster} title={hit.title} kind={hit.mediaType} width={48} />} href={cardHref(hit)} chevron wrap />
+                  </List>
+                  <RequestButton card={hit} compact />
+                </View>
               )
             })}
-          </List>
+          </View>
         )}
       </QueryView>
     </Screen>

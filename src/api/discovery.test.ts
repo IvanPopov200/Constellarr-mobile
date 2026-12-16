@@ -1,5 +1,5 @@
 import { ApiError, createClient } from '@/api/client'
-import { addPayload, addTitle, deviceRegion, getAddOptions, getExplore, getTitle, getTitleRows, requestTitle, searchTitles, type AddChoice, type ExploreCard } from '@/api/discovery'
+import { deviceRegion, getExplore, getTitle, getTitleRows, requestTitle, searchTitles, type ExploreCard } from '@/api/discovery'
 
 type Call = { url: string; method: string; body?: unknown }
 
@@ -46,11 +46,11 @@ describe('reading Explore', () => {
     expect(calls[0].url).toBe('http://nas:8080/api/v1/explore')
   })
 
-  it('searches movies and TV on their own discover endpoints', async () => {
-    const { client, calls } = server({ '/movies/discover': [{ imdbId: 'tt1375666', title: 'Inception' }], '/tv/discover': null })
-    expect(await searchTitles(client, 'movie', ' inception ')).toHaveLength(1)
-    expect(await searchTitles(client, 'tv', 'dark')).toEqual([])
-    expect(calls.map((call) => call.url)).toEqual(['http://nas:8080/api/v1/movies/discover?q=inception', 'http://nas:8080/api/v1/tv/discover?q=dark'])
+  it('searches all media together or restricts results without losing request state', async () => {
+    const { client, calls } = server({ '/explore/search': { cards: [{ ...card, requestStatus: 'approving' }] } })
+    expect(await searchTitles(client, 'all', ' inception ')).toEqual([{ ...card, requestStatus: 'approving' }])
+    await searchTitles(client, 'tv', 'dark')
+    expect(calls.map((call) => call.url)).toEqual(['http://nas:8080/api/v1/explore/search?q=inception', 'http://nas:8080/api/v1/explore/search?q=dark&type=tv'])
   })
 
   it.each([
@@ -67,57 +67,20 @@ describe('reading Explore', () => {
   })
 })
 
-describe('adding and requesting', () => {
-  const movie = (patch: Partial<Extract<AddChoice, { mediaType: 'movie' }>>): AddChoice => ({ mediaType: 'movie', monitored: true, search: false, profileId: '', rootId: '', ...patch })
+it('omits seasons for whole series and movies and sends only the selected numbers otherwise', async () => {
+  const { client, calls } = server({ '/explore': { ...card, requestId: 'r' } })
+  expect((await requestTitle(client, 'movie', 27205)).requestId).toBe('r')
+  await requestTitle(client, 'tv', 22)
+  await requestTitle(client, 'tv', 22, [1, 3])
+  expect(calls.map((call) => call.body)).toEqual([
+    { mediaType: 'movie', tmdbId: 27205, action: 'request' },
+    { mediaType: 'tv', tmdbId: 22, action: 'request' },
+    { mediaType: 'tv', tmdbId: 22, action: 'request', seasons: [1, 3] },
+  ])
+})
 
-  it.each([
-    ['Add', movie({}), { monitored: true, autoDownload: false }],
-    ['Add and search', movie({ search: true }), { monitored: true, autoDownload: true }],
-    ['Add, not monitored', movie({ monitored: false }), { monitored: false, autoDownload: false }],
-    ['Add and search, not monitored', movie({ monitored: false, search: true }), { monitored: true, autoDownload: true }],
-  ])('%s sends the movie monitoring the server expects', (_, choice, expected) => {
-    expect(addPayload({ ...card, imdbId: 'tt1375666' }, choice)).toMatchObject(expected)
-  })
-
-  it('sends the series monitor mode, and none adds it unmonitored', () => {
-    const series = { ...card, mediaType: 'tv' as const, imdbId: 'tt0944947', title: 'Game of Thrones', year: 2011 }
-    expect(addPayload(series, { mediaType: 'tv', monitor: 'future', search: true, profileId: 'p2', rootId: 'r2' })).toEqual({
-      imdbId: 'tt0944947',
-      metadata: { imdbId: 'tt0944947', title: 'Game of Thrones', year: 2011, type: 'series', poster: card.poster },
-      monitored: true,
-      monitorMode: 'future',
-      profileId: 'p2',
-      rootId: 'r2',
-    })
-    expect(addPayload(series, { mediaType: 'tv', monitor: 'none', search: false, profileId: '', rootId: '' })).toMatchObject({ monitored: false, monitorMode: 'none' })
-  })
-
-  it('posts a movie to /movies and a series to /tv and returns the library ID', async () => {
-    const { client, calls } = server({ '/movies': { id: 'm1' }, '/tv': { id: 's1' } })
-    expect(await addTitle(client, { ...card, imdbId: 'tt1375666' }, movie({ search: true }))).toBe('m1')
-    expect(await addTitle(client, { ...card, mediaType: 'tv', imdbId: 'tt0944947' }, { mediaType: 'tv', monitor: 'all', search: true, profileId: '', rootId: '' })).toBe('s1')
-    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual(['POST /api/v1/movies', 'POST /api/v1/tv'])
-  })
-
-  it('requests through Explore by TMDB ID so the server resolves the IMDb ID', async () => {
-    const { client, calls } = server({ '/explore': { ...card, requestId: 'r1', requestStatus: 'pending' } })
-    expect((await requestTitle(client, 'movie', 27205)).requestId).toBe('r1')
-    expect(calls[0]).toMatchObject({ method: 'POST', body: { mediaType: 'movie', tmdbId: 27205, action: 'request' } })
-  })
-
-  it('falls back to the server defaults when profiles and folders are not readable', async () => {
-    const { client } = server({ '/movie-profiles': 403, '/tv-config': 403 })
-    await expect(getAddOptions(client, 'tv')).resolves.toEqual({ profiles: [], roots: [] })
-  })
-
-  it('reads profiles and the root folders of the right library', async () => {
-    const { client, calls } = server({ '/movie-profiles': [{ id: 'p1', name: 'HD', qualities: [] }], '/movie-config': { rootFolders: [{ id: 'r1', path: '/movies' }] } })
-    await expect(getAddOptions(client, 'movie')).resolves.toEqual({ profiles: [{ id: 'p1', name: 'HD' }], roots: [{ id: 'r1', path: '/movies' }] })
-    expect(calls.map((call) => new URL(call.url).pathname)).toEqual(['/api/v1/movie-profiles', '/api/v1/movie-config'])
-  })
-
-  it('passes a refusal through with the server’s reason', async () => {
-    const { client } = server({ '/explore': 403 })
-    await expect(requestTitle(client, 'movie', 1)).rejects.toEqual(new ApiError('forbidden', 'not permitted', 403))
-  })
+it('preserves a refusal instead of trying an add', async () => {
+  const { client, calls } = server({ '/explore': 403 })
+  await expect(requestTitle(client, 'movie', 1)).rejects.toEqual(new ApiError('forbidden', 'not permitted', 403))
+  expect(calls).toHaveLength(1)
 })

@@ -1,53 +1,25 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native'
-import type { ReactNode } from 'react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
 import { Alert, type AlertButton } from 'react-native'
 
 import { createClient } from '@/api/client'
-import type { MediaRequest } from '@/api/requests'
 import { recheckOnRefusal } from '@/session/watch'
 
-import { RequestScreen, useLibraryEntry } from './request-screen'
+import { RequestScreen } from './request-screen'
 
 const mockFetch = jest.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 403 }))
 const mockClient = createClient({ serverURL: 'http://nas:8080', token: 't' }, mockFetch as unknown as typeof fetch)
-let mockReadable = true
-jest.mock('@/session/session', () => ({ useApi: () => mockClient, useSession: () => ({ can: () => mockReadable }) }))
+let mockWritable = true
+const mockPush = jest.fn()
+jest.mock('@/session/session', () => ({ useApi: () => mockClient, useSession: () => ({ can: (p: string) => p !== 'library.write' || mockWritable }) }))
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
 jest.mock('@/session/live', () => ({ usePollInterval: () => false }))
-jest.mock('expo-router', () => ({ Stack: { Screen: () => null }, useLocalSearchParams: () => ({ id: 'r1' }), useRouter: () => ({}) }))
+jest.mock('expo-router', () => ({ Stack: { Screen: () => null }, useLocalSearchParams: () => ({ id: 'r1' }), useRouter: () => ({ push: mockPush }) }))
 
 beforeEach(() => {
   mockFetch.mockClear()
-  mockReadable = true
-})
-
-it('stops reading the library entry once library.read is revoked, even with its ID still cached', async () => {
-  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const request = { mediaType: 'movie', providerId: 'tt1375666', libraryId: 'm1', delivery: { phase: 'pending', available: false } } as unknown as MediaRequest & { mediaType: 'movie' }
-  queries.setQueryData(['explore', 'title', 'movie', 'tt1375666'], { card: { libraryId: 'm1' } })
-  mockReadable = false
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queries}>{children}</QueryClientProvider>
-  const hook = await renderHook(() => useLibraryEntry(request), { wrapper })
-  await waitFor(() => expect(hook.result.current).toEqual({ loading: false, entry: 'unreadable' }))
-  expect(mockFetch).not.toHaveBeenCalled()
-  queries.clear()
-})
-
-it.each([
-  ['movie', ['movies', 'detail', 'x1'], { files: [{ path: '/m.mkv' }] }, { files: null }],
-  ['tv', ['tv', 'detail', 'x1'], { downloaded: 3 }, { downloaded: 0 }],
-] as const)('tells whether a library %s already has files', async (mediaType, key, withFiles, without) => {
-  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const request = { mediaType, providerId: 'tt1', libraryId: 'x1', delivery: { phase: 'pending', available: false } } as unknown as MediaRequest & { mediaType: 'movie' }
-  queries.setQueryData(['explore', 'title', mediaType, 'tt1'], { card: { libraryId: 'x1' } })
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queries}>{children}</QueryClientProvider>
-  for (const [detail, hasFiles] of [[withFiles, true], [without, false]] as const) {
-    queries.setQueryData(key, { monitored: true, status: 'cutoff-unmet', profileId: 'hd', ...detail })
-    const hook = await renderHook(() => useLibraryEntry(request), { wrapper })
-    await waitFor(() => expect(hook.result.current.entry).toMatchObject({ hasFiles }))
-  }
-  queries.clear()
+  mockWritable = true
+  mockPush.mockClear()
 })
 
 const pending = { id: 'r1', userId: 'u2', userName: 'Sam', mediaType: 'movie', providerId: 'tt1375666', title: 'Inception', status: 'pending', libraryId: '', delivery: { phase: 'pending', available: false }, createdAt: '2026-01-01T00:00:00Z' }
@@ -58,7 +30,6 @@ function serve(approval: () => object | undefined, writes: Record<string, () => 
     const path = new URL(url).pathname.replace('/api/v1', '')
     if (init?.method === 'POST') return writes[path]()
     if (path === '/requests/r1') return new Response(JSON.stringify({ request: { ...pending, delivery: { ...pending.delivery, approval: approval() } }, comments: [], events: [], canApprove: true }))
-    if (path === '/explore/title') return new Response(JSON.stringify({ card: { libraryId: '' } }))
     return new Response('null')
   })
 }
@@ -93,7 +64,6 @@ it('never retries a failed approval from the old confirmation, and asks again fr
     },
   })
   const { settled, done } = await open()
-  // Approve waits until whether the title is in the library is known.
   await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled())
   // The confirmation stays open until answered, so the press is not awaited.
   void fireEvent.press(screen.getByText('Approve'))
@@ -152,6 +122,37 @@ it('holds Approve while the reload after a failed approval also fails, until the
   await settled()
   await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled())
   expect(screen.queryByText('Approve and Decline wait until the request loads again.')).toBeNull()
+  done()
+  alert.mockRestore()
+})
+
+it('keeps approval available without library.write and sends only server defaults', async () => {
+  mockWritable = false
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined)
+  serve(() => undefined, { '/requests/r1/approve': () => new Response(JSON.stringify({ ...pending, libraryId: 'm1' })) })
+  const { settled, done } = await open()
+  void fireEvent.press(await screen.findByText('Approve'))
+  await waitFor(() => expect(alert).toHaveBeenCalled())
+  expect(screen.queryByText('Approve and choose release')).toBeNull()
+  await press('Approve')
+  await settled()
+  expect(mockFetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body).toBe('{}')
+  expect(mockPush).not.toHaveBeenCalled()
+  done()
+  alert.mockRestore()
+})
+
+it('approves manually only after confirmation and opens the library entry to choose a release', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined)
+  serve(() => undefined, { '/requests/r1/approve': () => new Response(JSON.stringify({ ...pending, libraryId: 'm1' })) })
+  const { settled, done } = await open()
+  void fireEvent.press(await screen.findByText('Approve and choose release'))
+  await waitFor(() => expect(alert).toHaveBeenCalled())
+  expect(mockFetch.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true)
+  await press('Approve')
+  await settled()
+  expect(mockFetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body).toBe('{"search":"manual"}')
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/movies/[id]', params: { id: 'm1' } })
   done()
   alert.mockRestore()
 })

@@ -10,6 +10,7 @@ export const routes = {
   album: (id: string): Href => ({ pathname: '/music/albums/[id]', params: { id } }),
   explore: '/explore' as Href,
   exploreTitle: (type: 'movie' | 'tv', tmdbId: number): Href => ({ pathname: '/explore/[type]/[tmdbId]', params: { type, tmdbId: String(tmdbId) } }),
+  seriesRequest: (imdb: string): Href => ({ pathname: '/explore/[type]/[tmdbId]', params: { type: 'tv', tmdbId: imdb } }),
   calendar: '/calendar' as Href,
   requests: '/requests' as Href,
   request: (id: string): Href => ({ pathname: '/requests/[id]', params: { id } }),

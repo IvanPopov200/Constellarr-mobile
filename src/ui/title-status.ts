@@ -152,6 +152,9 @@ export function exploreCardStatus(card: Pick<ExploreCard, 'libraryStatus' | 'pro
     default:
       return statuses.missing
   }
-  if (card.requestStatus === 'approving' || card.requestStatus === 'approved') return { label: 'Approved', tone: 'info' }
+  if (card.requestStatus === 'approving') return { label: 'Approving', tone: 'signal', live: true }
+  if (card.requestStatus === 'rejected') return { label: 'Declined', tone: 'neutral' }
+  if (card.requestStatus === 'available') return { label: 'Available', tone: 'success' }
+  if (card.requestStatus === 'approved') return { label: 'Approved', tone: 'info' }
   return card.requestStatus === 'pending' ? { label: 'Requested', tone: 'neutral' } : null
 }

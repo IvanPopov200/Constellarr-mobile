@@ -2,8 +2,8 @@ import type { Href } from 'expo-router'
 
 import type { Permission } from '@/api/auth'
 import { ApiError } from '@/api/client'
-import type { AddChoice, ExploreCard, SeriesMonitor, TitleType } from '@/api/discovery'
-import type { ApprovalState, ApproveInput, MediaRequest, RequestStatus } from '@/api/requests'
+import type { ExploreCard } from '@/api/discovery'
+import type { MediaRequest, RequestStatus } from '@/api/requests'
 import { routes } from '@/ui/routes'
 import { exploreCardStatus } from '@/ui/title-status'
 
@@ -11,11 +11,10 @@ import { exploreCardStatus } from '@/ui/title-status'
 export { requestState, type RequestState } from '@/ui/request-status'
 export const cardStatus = exploreCardStatus
 
-// The library page a request leads to; none for music or once the title was removed from the library.
 export function requestLibraryHref(request: Pick<MediaRequest, 'mediaType' | 'libraryId' | 'delivery'>): Href | undefined {
   if (!request.libraryId || request.delivery.phase === 'removed') return undefined
   if (request.mediaType === 'movie') return routes.movie(request.libraryId)
-  return request.mediaType === 'tv' ? routes.series(request.libraryId) : undefined
+  return request.mediaType === 'tv' ? routes.series(request.libraryId) : routes.album(request.libraryId)
 }
 
 // What an approver may do now: approve while pending or retrying; the server declines only pending requests.
@@ -36,6 +35,7 @@ export const requesterName = (person: { userId: string; userName: string }, me?:
 
 // The groups of the administrator's Requests list and the request states each reads from the server.
 export const requestGroups = {
+  all: [],
   review: ['pending', 'approving'],
   approved: ['approved'],
   available: ['available'],
@@ -43,98 +43,31 @@ export const requestGroups = {
 } as const satisfies Record<string, readonly RequestStatus[]>
 export type RequestGroup = keyof typeof requestGroups
 
-export type TitleAction = 'library' | 'add' | 'request' | 'requested' | null
+export const activeRequest = (card: Pick<ExploreCard, 'requestId' | 'requestStatus'>) =>
+  !!card.requestId && card.requestStatus !== 'rejected' && card.requestStatus !== 'cancelled'
 
-// What a title page offers: open a library title, Add for library writers, Request for requesters, nothing otherwise.
-export function titleAction(card: Pick<ExploreCard, 'libraryId' | 'requestId'>, can: (permission: Permission) => boolean): TitleAction {
-  if (card.libraryId) return 'library'
-  if (can('library.write')) return 'add'
-  if (card.requestId) return 'requested'
-  return can('requests.write') ? 'request' : null
+export function canRequest(card: ExploreCard, can: (permission: Permission) => boolean) {
+  if (!can('requests.write') || card.requestStatus === 'approving') return false
+  if (activeRequest(card)) return card.mediaType === 'tv' && !!card.requestSeasons?.length
+  return !card.libraryId || (card.mediaType === 'tv' && card.libraryStatus !== 'available')
 }
 
-// The choices one edit changed. The approval form keeps only these, so whatever the approver leaves alone follows the
-// latest saved approval, even one another approver saved after the form opened.
-export const changedChoices = (before: AddChoice, after: AddChoice): Partial<AddChoice> =>
-  Object.fromEntries(Object.entries(after).filter(([key, value]) => (before as Record<string, unknown>)[key] !== value))
-
-// Approval reuses the title page's choices but sends only those the approver set; the server keeps what it saved for the
-// rest, or applies its defaults (monitored, every episode, its first profile and folder) when nothing was saved.
-export function approvePayload(edits: Partial<AddChoice>): ApproveInput {
-  const input: ApproveInput = { profileId: edits.profileId || undefined, rootId: edits.rootId || undefined }
-  if ('monitored' in edits) return { ...input, monitored: edits.monitored }
-  if ('monitor' in edits && edits.monitor) return { ...input, monitored: edits.monitor !== 'none', monitorMode: edits.monitor }
-  return input
+export function seasonScope(seasons?: number[]) {
+  if (!seasons?.length) return 'Whole series'
+  return seasons.length === 1 ? `Season ${seasons[0]}` : `Seasons ${seasons.join(', ')}`
 }
 
-export const defaultChoice = (type: TitleType): AddChoice =>
-  type === 'movie' ? { mediaType: 'movie', monitored: true, search: true, profileId: '', rootId: '' } : { mediaType: 'tv', monitor: 'all', search: true, profileId: '', rootId: '' }
-
-// A retried approval starts from the choices the server saved for it, which it keeps unless new ones are sent.
-export function approvalChoice(type: TitleType, saved?: ApprovalState): AddChoice {
-  const choice = defaultChoice(type)
-  if (!saved) return choice
-  const places = { profileId: saved.profileId ?? '', rootId: saved.rootId ?? '' }
-  if (choice.mediaType === 'movie') return { ...choice, ...places, monitored: saved.monitored }
-  return { ...choice, ...places, monitor: !saved.monitored ? 'none' : ((saved.monitorMode || 'all') as SeriesMonitor) }
-}
-
-const episodes: Record<SeriesMonitor, string> = {
-  all: 'every episode',
-  future: 'episodes that air from now on',
-  none: 'no episodes',
-  missing: 'episodes without a file',
-  existing: 'episodes that already have a file',
-  first: 'the first season',
-  latest: 'the latest season',
-}
-
-type Places = { profile?: string; root?: string }
-const placeText = (where: Places) => [where.profile && `${where.profile} quality`, where.root && `in ${where.root}`].filter(Boolean).join(', ')
-
-// The sentence a confirmation shows, saying exactly what adding will do.
-export function describeAdd(title: string, choice: AddChoice, where: Places = {}) {
-  const place = placeText(where)
-  const added = `${title} will be added to the library${place ? ` with ${place}` : ''}`
-  if (choice.mediaType === 'movie') {
-    if (choice.search) return `${added}. Constellarr will search for it and download the best release.`
-    return choice.monitored ? `${added} and wait in Wanted until you choose a release.` : `${added}, not monitored. Nothing is downloaded.`
+export function describeApproval(request: MediaRequest, manual: boolean) {
+  const title = request.mediaType === 'tv' ? `${request.title} · ${seasonScope(request.seasons)}` : request.title
+  const intro = `${title} will be approved using the server’s saved choices.`
+  if (manual || request.delivery.approval?.manual) {
+    return `${intro} Choose a release yourself. This approval skips the immediate search. Existing automatic downloads can still run.`
   }
-  if (choice.monitor === 'none') return `${added}, not monitored. Nothing is downloaded.`
-  return `${added}. Constellarr will search for ${episodes[choice.monitor]} and download them.`
+  return `${intro} Constellarr may automatically download a release and replace existing files.`
 }
 
-// A library entry as approval sees it; null when the title is not in the library, 'unreadable' when it is but this
-// account cannot read it (no library.read), undefined when even that is unknown, as it is to an account without library.read.
-export type LibraryEntry = { monitored: boolean; autoDownload: boolean; complete: boolean; hasFiles: boolean; profileId: string }
-
-// What approving does as the server applies it (approval.go): a new title takes the choices; one already in the library
-// keeps its monitoring and download setting, takes any monitoring and places chosen, and is searched for what is monitored.
-export function describeApproval(title: string, choice: AddChoice, entry: LibraryEntry | null | 'unreadable' | undefined, where: Places = {}) {
-  const monitors = choice.mediaType === 'movie' ? choice.monitored : choice.monitor !== 'none'
-  const added = describeAdd(title, { ...choice, search: monitors }, where)
-  if (entry === null) return added
-  const tv = choice.mediaType === 'tv'
-  const change = tv && monitors ? `It will be monitored for ${episodes[choice.monitor]}.` : monitors ? 'It will be monitored.' : 'It keeps its current monitoring.'
-  const files = tv ? 'episode files' : 'file'
-  const unknown = `${change} It keeps its own download setting: if that downloads automatically, Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}, which may replace any ${files} it already has.`
-  // Unknown leads with what may download, so None never opens with a promise that nothing is.
-  if (entry === undefined) return `If ${title} is already in the library, its settings are kept. ${unknown} If not, ${added}`
-  const place = placeText(where)
-  const intro = `${title} is already in the library${place ? `; it will use ${place}` : ''}.`
-  if (entry === 'unreadable') return `${intro} Its library settings are not visible to you, so they are kept. ${unknown}`
-  if (!entry.monitored && !monitors) return `${intro} It stays unmonitored, so nothing is downloaded.`
-  const changed = tv && monitors ? change : !entry.monitored ? 'It will be monitored.' : !monitors ? (tv ? 'It keeps its current monitoring.' : 'It stays monitored.') : ''
-  // Files are complete only against the profile of a monitored title, so monitoring it or changing its profile may start an upgrade.
-  const upgrade = (!entry.monitored && monitors) || (!!choice.profileId && choice.profileId !== entry.profileId)
-  const replaces = `, which may replace the ${files} it already has`
-  const outcome =
-    entry.complete && !(tv && monitors)
-      ? !upgrade
-        ? 'It already has its files, so nothing new is downloaded.'
-        : `It already has its files, but its quality profile may want a better copy: ${entry.autoDownload ? `Constellarr may search for one and download it${replaces}` : 'one would wait in Wanted until someone chooses a release'}.`
-      : entry.autoDownload
-        ? `Constellarr will search for ${tv ? 'its monitored episodes and download them' : 'it and download the best release'}${entry.hasFiles ? replaces : ''}.`
-        : `Nothing downloads automatically; ${tv ? 'episodes wait' : 'it waits'} in Wanted until someone chooses a release.`
-  return [intro, changed, outcome].filter(Boolean).join(' ')
+export const eventLabels: Record<string, string> = {
+  created: 'Requested', 're-requested': 'Requested again', approving: 'Approval started', approved: 'Approved',
+  'library-added': 'Added to the library', 'approve-failed': 'Approval failed', 'approve-reverted': 'Returned to review',
+  cancelled: 'Cancelled', rejected: 'Declined', available: 'Available', incomplete: 'No longer complete', reopened: 'Reopened', widened: 'Request expanded',
 }

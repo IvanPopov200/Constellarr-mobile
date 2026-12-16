@@ -20,7 +20,7 @@ type Empty<T> = { when: (data: T) => boolean; title: string; note?: string; acti
 // Every state a screen owes its reader from one query: a skeleton while loading, the failure with a way forward
 // (offline, forbidden, gone, or broken), the one-line empty state, then the data. A failed refresh keeps the data
 // on screen under a note instead of replacing it. Signed out never reaches here: the session gate handles it.
-export function QueryView<T>({ query, loading = <SkeletonRows />, empty, children }: { query: UseQueryResult<T>; loading?: ReactNode; empty?: Empty<T>; children: (data: T) => ReactNode }) {
+export function QueryView<T>({ query, loading = <SkeletonRows />, empty, children }: { query: Pick<UseQueryResult<T>, 'data' | 'isError' | 'isFetching' | 'error'> & { refetch: () => Promise<unknown> }; loading?: ReactNode; empty?: Empty<T>; children: (data: T) => ReactNode }) {
   if (query.data === undefined) {
     if (query.isError) return <ErrorState error={query.error} onRetry={() => query.refetch()} retrying={query.isFetching} />
     return loading
