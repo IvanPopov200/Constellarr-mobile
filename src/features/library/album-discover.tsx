@@ -26,7 +26,7 @@ function useSettled(value: string, ms = 350) {
   return value ? settled : ''
 }
 
-function AlbumResultRow({ album }: { album: AlbumResult }) {
+function AlbumResultRow({ album, downloaded }: { album: AlbumResult; downloaded: boolean }) {
   const client = useApi()
   const { can } = useSession()
   const queries = useQueryClient()
@@ -55,7 +55,7 @@ function AlbumResultRow({ album }: { album: AlbumResult }) {
       subtitle={subtitle}
       leading={<Poster title={album.title} kind="music" width={48} />}
       trailing={
-        album.inLibrary ? (
+        downloaded ? (
           <Text variant="label" tone="success">
             In library
           </Text>
@@ -69,7 +69,7 @@ function AlbumResultRow({ album }: { album: AlbumResult }) {
 }
 
 // Search MusicBrainz through Constellarr to request new albums.
-export function AlbumDiscover() {
+export function AlbumDiscover({ downloaded }: { downloaded?: ReadonlySet<string> }) {
   const client = useApi()
   const { can } = useSession()
   const [search, setSearch] = useState('')
@@ -98,7 +98,7 @@ export function AlbumDiscover() {
           {(hits) => (
             <List>
               {hits.map((album) => (
-                <AlbumResultRow key={album.musicBrainzId} album={album} />
+                <AlbumResultRow key={album.musicBrainzId} album={album} downloaded={Boolean(downloaded?.has(album.musicBrainzId.toLowerCase()))} />
               ))}
             </List>
           )}

@@ -6,7 +6,7 @@ import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View, useW
 import { artists, type Album, type Artist } from '@/api/music'
 import { AlbumDiscover } from '@/features/library/album-discover'
 import { AlbumTile } from '@/features/library/album-tile'
-import { albumCount, artistStatus, musicCount, musicItems, unmonitoredAlbums, type MusicView } from '@/features/library/music'
+import { albumCount, artistStatus, downloadedAlbumIds, musicCount, musicItems, unmonitoredAlbums, type MusicView } from '@/features/library/music'
 import { libraryPoll } from '@/features/library/queries'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
@@ -104,7 +104,7 @@ export function MusicLibrary({ header }: { header?: ReactElement }) {
             ) : undefined
           }
         />
-        <AlbumDiscover />
+        <AlbumDiscover downloaded={downloadedAlbumIds(library)} />
         {missingFromArtists.length > 0 ? (
           <View style={styles.section}>
             <SectionHeader title="From your artists" />

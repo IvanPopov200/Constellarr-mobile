@@ -87,6 +87,16 @@ export function unmonitoredAlbums(artists: Artist[], limit = 18): Album[] {
     .slice(0, limit)
 }
 
+// Downloaded album release-group IDs; catalogued albums without files remain requestable.
+export function downloadedAlbumIds(artists: readonly { albums?: readonly Pick<Album, 'musicBrainzId' | 'status' | 'size' | 'files'>[] | null }[]): Set<string> {
+  return new Set(
+    artists
+      .flatMap((artist) => artist.albums ?? [])
+      .filter((album) => album.musicBrainzId && (album.status === 'available' || album.status === 'cutoff-unmet' || album.size > 0 || (album.files ?? []).some((file) => !file.missing)))
+      .map((album) => album.musicBrainzId.toLowerCase()),
+  )
+}
+
 // "3 of 5 albums" until everything is downloaded, then "5 albums".
 export function albumCount(albums: Album[]) {
   if (albums.length === 0) return 'No albums yet'
