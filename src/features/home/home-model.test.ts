@@ -1,4 +1,4 @@
-import type { Alert } from '@/api/alerts'
+import type { Alert } from '@/api/operations'
 import type { Permission } from '@/api/auth'
 import type { CalendarEntry } from '@/api/calendar'
 import type { ExploreCard } from '@/api/discovery'

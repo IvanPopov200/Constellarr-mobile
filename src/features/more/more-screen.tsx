@@ -1,7 +1,9 @@
+import { useQuery } from '@tanstack/react-query'
 import Constants from 'expo-constants'
-import { StyleSheet, View } from 'react-native'
+import { Linking, Platform, StyleSheet, View } from 'react-native'
 
-import { useSession } from '@/session/session'
+import { serverVersion } from '@/api/operations'
+import { useApi, useSession } from '@/session/session'
 import { signOutNote } from '@/session/sign-out'
 import { colors, radius, space } from '@/theme/tokens'
 import { Avatar } from '@/ui/avatar'
@@ -15,12 +17,22 @@ import { Screen } from '@/ui/screen'
 import { SectionHeader } from '@/ui/section-header'
 import { Text } from '@/ui/text'
 
-// Calendar, Requests for those who approve them, the signed-in account, and signing out; administration stays in the web app.
+const build = Platform.OS === 'ios' ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode
+const pages = { support: 'Support', privacy: 'Privacy policy', terms: 'Terms of use' }
+
+function ServerVersion() {
+  const api = useApi()
+  const query = useQuery({ queryKey: ['auth', 'version'], queryFn: ({ signal }) => serverVersion(api, signal), staleTime: Infinity })
+  return (
+    <ListRow title="Server version" onPress={query.isError ? () => void query.refetch() : undefined}
+      trailing={<Text tone="mutedForeground">{query.isError ? 'Unavailable · Retry' : query.data || 'Loading…'}</Text>} />
+  )
+}
+
 export function MoreScreen() {
   const { user, unreachable, connection, can, signOut, recheck } = useSession()
   const calendar = can('library.read')
-  // Requesting happens on Explore and title pages; this list is the approver's view (backlog #26).
-  const requests = can('requests.approve') && can('requests.read')
+  const requests = can('requests.read')
 
   const leave = () =>
     confirm({
@@ -44,6 +56,9 @@ export function MoreScreen() {
             <Text variant="heading" numberOfLines={1}>
               {user.name}
             </Text>
+            {user.jellyfinRemoved ? (
+              <Text variant="label" tone="signal">Jellyfin account removed. Ask the server owner to check your account.</Text>
+            ) : user.jellyfinId ? <Text variant="label" tone="mutedForeground">Linked to Jellyfin</Text> : null}
             {user.roles.length > 0 ? (
               <View style={styles.roles}>
                 {user.roles.map((role) => (
@@ -87,7 +102,7 @@ export function MoreScreen() {
             {requests && (
               <ListRow
                 title="Requests"
-                subtitle="Review and approve title requests"
+                subtitle={can('requests.approve') ? 'Review and approve requests' : 'Follow your requests'}
                 leading={
                   <View style={styles.iconWrap}>
                     <Icon ios="tray.full" android="inbox" size={18} />
@@ -105,7 +120,18 @@ export function MoreScreen() {
         <SectionHeader title="Connection" />
         <List>
           <ListRow title="Server" subtitle={connection?.serverURL} wrap />
-          <ListRow title="App version" trailing={<Text tone="mutedForeground">{Constants.expoConfig?.version ?? 'Unknown'}</Text>} />
+          {can('monitoring.read') && <ServerVersion />}
+          <ListRow title="App version" trailing={<Text tone="mutedForeground">{Constants.expoConfig?.version ?? 'Unknown'}{build ? ` (${build})` : ''}</Text>} />
+        </List>
+      </View>
+
+      <View style={styles.section}>
+        <SectionHeader title="Help and information" />
+        <List>
+          {Object.entries(pages).map(([path, title]) => {
+            const url = `https://constellarr.stream/${path}/`
+            return <ListRow key={path} title={title} chevron onPress={() => void Linking.openURL(url).catch(() => notify('Cannot open page', url))} />
+          })}
         </List>
       </View>
 

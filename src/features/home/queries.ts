@@ -2,7 +2,7 @@ import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useRef } from 'react'
 
-import { firingAlerts } from '@/api/alerts'
+import { firingAlerts } from '@/api/operations'
 import { getCalendar } from '@/api/calendar'
 import { deviceRegion, getExplore } from '@/api/discovery'
 import type { ServerEvent } from '@/api/events'

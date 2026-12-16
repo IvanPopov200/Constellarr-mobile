@@ -5,7 +5,7 @@ describe('signInWays', () => {
     expect(signInWays(true, true)).toEqual(['code'])
   })
 
-  it('offers Jellyfin only when the server does', () => {
+  it('offers a separate Jellyfin sign-in only on legacy servers', () => {
     expect(signInWays(false, false)).toEqual(['local', 'code', 'token'])
     expect(signInWays(true, false)).toEqual(['local', 'jellyfin', 'code', 'token'])
   })

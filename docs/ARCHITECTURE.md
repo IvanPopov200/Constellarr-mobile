@@ -167,7 +167,7 @@ A feature adds its detail routes inside its folder in the shared group
 | Downloads | `src/features/downloads` | `downloads.ts` (Usenet and torrents), `transfer-progress.ts` (shared with Home) |
 | Calendar | `src/features/calendar` | `calendar.ts` |
 | Requests and Explore | `src/features/explore` | `requests.ts`, `discovery.ts` |
-| Home | `src/features/home` | `alerts.ts` (firing alerts), `home.ts` (Jellyfin rows, Constellarr-backlog#24) |
+| Home | `src/features/home` | `operations.ts` (firing alerts and server version), `home.ts` (Jellyfin rows, Constellarr-backlog#24) |
 | Player | `src/player`, `src/features/player` | `playback.ts` |
 
 Shared and changed only with care: `src/ui`, `src/theme`, `src/session`,

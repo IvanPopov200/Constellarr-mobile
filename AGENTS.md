@@ -12,6 +12,9 @@ app, even for administrators. This includes all Constellarr Cloud settings
 and individual personalization choices. Companions can show recommendations
 already enabled in the main app.
 
+Manual release selection is the exception. People with permission can search
+for releases and confirm a specific download without changing server settings.
+
 The app has its own video player. People keep MKV, HEVC, AV1, DTS, TrueHD, PGS,
 and ASS in a self-hosted library, and the platform players cannot open most of
 it, so playback uses libVLC and plays the original file wherever the device can

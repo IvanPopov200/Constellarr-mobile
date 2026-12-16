@@ -1,6 +1,6 @@
 import type { Href } from 'expo-router'
 
-import type { Alert } from '@/api/alerts'
+import type { Alert } from '@/api/operations'
 import type { Permission } from '@/api/auth'
 import { ApiError } from '@/api/client'
 import type { CalendarEntry, CalendarView } from '@/api/calendar'

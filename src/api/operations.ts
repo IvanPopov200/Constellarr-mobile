@@ -24,3 +24,7 @@ export async function firingAlerts(client: ApiClient, signal?: AbortSignal) {
   const { alerts } = await client.get<{ alerts: Alert[] | null }>('/operations/alerts', { signal })
   return (alerts ?? []).filter((alert) => alert.enabled && alert.firing)
 }
+
+// Keep only the public build number from the monitoring response.
+export const serverVersion = async (client: ApiClient, signal?: AbortSignal) =>
+  (await client.get<{ version: string }>('/operations/about', { signal })).version

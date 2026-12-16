@@ -24,7 +24,7 @@ export function addressProblem(error: unknown) {
 // Why signing in, pairing, or using a token failed, and what to do next.
 export function signInProblem(error: unknown, way: Way) {
   if (!(error instanceof ApiError)) return 'Something went wrong. Try again.'
-  if (way === 'jellyfin' && isJellyfinCleartext(error)) return jellyfinCleartextMessage
+  if (isJellyfinCleartext(error)) return jellyfinCleartextMessage
   switch (error.kind) {
     case 'network':
     case 'notFound':
@@ -34,6 +34,7 @@ export function signInProblem(error: unknown, way: Way) {
     case 'unauthorized':
       return way === 'token' ? 'The server did not accept that token. Create a new one in the web app, or sign in instead.' : sentence(error.message)
     case 'invalid':
+      if (error.status !== 400) return sentence(error.message)
       if (way === 'local') return 'The name or password is incorrect. Check both and try again.'
       if (way === 'code') return 'That code has expired, was already used, or was mistyped. Show a new code in the web app under Settings → Connect a phone.'
       return sentence(error.message)

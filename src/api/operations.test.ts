@@ -1,5 +1,5 @@
 import { createClient } from '@/api/client'
-import { firingAlerts } from '@/api/alerts'
+import { firingAlerts } from '@/api/operations'
 
 function server(status: number, answer: unknown) {
   const urls: string[] = []

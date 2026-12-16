@@ -9,6 +9,7 @@ export type AuthUser = {
   createdAt: string
   lastLoginAt: string | null
   jellyfinId: string
+  jellyfinRemoved?: boolean
   hasPassword: boolean
 }
 
@@ -50,7 +51,11 @@ export async function status(client: ApiClient, signal?: AbortSignal): Promise<A
 
 const notConstellarr = () => new ApiError('notFound', 'This address answers, but not as a Constellarr server.', 404)
 
-export const signIn = (client: ApiClient, input: { name: string; password: string; method: SignInMethod; device: string }, signal?: AbortSignal) =>
+// Older servers reject an omitted method before checking either credential.
+export const requiresSignInMethod = (error: unknown) =>
+  error instanceof ApiError && error.status === 400 && error.message === 'method must be local or jellyfin'
+
+export const signIn = (client: ApiClient, input: { name: string; password: string; method?: SignInMethod; device: string }, signal?: AbortSignal) =>
   client.post<DeviceAccess>('/auth/devices', input, { signal })
 
 export const pair = (client: ApiClient, input: { code: string; device: string }, signal?: AbortSignal) => client.post<DeviceAccess>('/auth/devices/pair', input, { signal })

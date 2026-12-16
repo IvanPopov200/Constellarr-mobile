@@ -47,3 +47,8 @@ describe('a forwarding address', () => {
     expect(signInProblem(forwarded, 'local')).toBe(forwarded.message)
   })
 })
+
+it('keeps actionable server conflicts visible during unified sign-in', () => {
+  expect(signInProblem(new ApiError('invalid', 'link this user in Users & access', 409), 'local')).toMatch(/Users & access/)
+  expect(signInProblem(new ApiError('invalid', 'server details', 409, { code: 'jellyfin_cleartext' }), 'local')).toMatch(/HTTPS/)
+})
