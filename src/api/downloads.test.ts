@@ -1,5 +1,5 @@
 import { ApiError, createClient } from '@/api/client'
-import { cancelDownload, getStorage, listDownloads, listTorrents, pauseAll, removeTorrent, resumeTorrent, type JobLink } from '@/api/downloads'
+import { getStorage, getTorrent, listDownloads, listTorrents, type JobLink } from '@/api/downloads'
 
 type Answer = unknown | number
 
@@ -25,7 +25,7 @@ describe('downloads API', () => {
   it('joins the library link onto torrents the library grabbed', async () => {
     const { calls, client } = server((url) =>
       url.includes('/torrents')
-        ? { jobs: [{ id: 'a', name: 'Heat.1995' }, { id: 'b', name: 'by.hand' }] }
+        ? { jobs: [{ id: 'a', name: 'Heat.1995', releaseId: 'old-grab' }, { id: 'b', name: 'by.hand' }] }
         : [
             { id: 'a', link },
             { id: 'x', link: { ...link, libraryId: 'other' } },
@@ -39,23 +39,14 @@ describe('downloads API', () => {
     expect(calls.map((call) => call.url)).toEqual(['http://nas:8080/api/v1/torrents', 'http://nas:8080/api/v1/downloads?protocol=torrent&limit=100'])
   })
 
-  it('posts actions as JSON to the transfer and escapes ids', async () => {
-    const { calls, client } = server(() => ({}))
-    await cancelDownload(client, 'a/b')
-    await resumeTorrent(client, 't1')
-    await pauseAll(client)
-    expect(calls.map(({ url, method, body }) => [method, url, body])).toEqual([
-      ['POST', 'http://nas:8080/api/v1/downloads/a%2Fb/cancel', '{}'],
-      ['POST', 'http://nas:8080/api/v1/torrents/t1/resume', '{}'],
-      ['POST', 'http://nas:8080/api/v1/downloads/pause', '{}'],
+  it('uses the native torrent links without a duplicate queue request and escapes detail IDs', async () => {
+    const { calls, client } = server(() => ({ jobs: [{ id: 'a/b', link }] }))
+    expect((await listTorrents(client))[0].link).toEqual(link)
+    await getTorrent(client, 'a/b')
+    expect(calls.map(({ method, url }) => [method, url])).toEqual([
+      ['GET', 'http://nas:8080/api/v1/torrents'],
+      ['GET', 'http://nas:8080/api/v1/torrents/a%2Fb'],
     ])
-  })
-
-  it('says whether removing a torrent deletes its files', async () => {
-    const { calls, client } = server(() => ({ id: 't1', filesRemoved: true }))
-    await removeTorrent(client, 't1', true)
-    await removeTorrent(client, 't1', false)
-    expect(calls.map(({ url, method }) => `${method} ${url}`)).toEqual(['DELETE http://nas:8080/api/v1/torrents/t1?files=true', 'DELETE http://nas:8080/api/v1/torrents/t1?files=false'])
   })
 
   it('surfaces the server sentence and status kind', async () => {

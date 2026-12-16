@@ -107,3 +107,21 @@ describe('progress events', () => {
     expect(patchJobs([{ ...job, bytesTotal: 0 }], event('u1'))).toBeUndefined()
   })
 })
+
+it('replays upload and swarm changes at 100%, including a zero rate, without rolling back a newer upload total', async () => {
+  const queries = cache()
+  const sharing = { ...torrent, status: 'seeding' as const, bytesDone: 2000, uploadRate: 120, uploaded: 2000, ratio: 1, peers: 8, seeds: 3 }
+  const transfer = { ...progress('t1', 'torrents', 100, 'seeding').transfer, uploaded: 3200, uploadBytesPerSecond: 0, peers: 4, seeds: 0, seedingSeconds: 100 }
+  const duringLoad = () => loadWithProgress('torrents', async () => {
+    applyProgress(queries, { topic: 'progress', transfer })
+    return [sharing]
+  }, patchTorrents)
+  expect((await duringLoad())[0]).toMatchObject({ uploadRate: 0, uploaded: 3200, peers: 4, seeds: 0, seedingElapsedSeconds: 100, ratio: 1.6 })
+  sharing.uploaded = 3400
+  expect((await duringLoad())[0].uploaded).toBe(3400)
+})
+
+it('preserves swarm figures on progress from servers that omit them', () => {
+  const row = { ...torrent, uploadRate: 10, peers: 2, ratio: 1.2, uploaded: 2400 }
+  expect(patchTorrents([row], progress(row.id, 'torrents').transfer)?.[0]).toMatchObject({ uploadRate: 10, peers: 2, ratio: 1.2, uploaded: 2400 })
+})

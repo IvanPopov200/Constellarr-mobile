@@ -26,41 +26,7 @@ export type Transfer = {
   error?: string
   addedAt: string
   finishedAt: string
-  // What downloads.write may do to it now, in the order the detail screen offers them.
-  actions: Action[]
-}
-
-// reimport prepares a seeding torrent's files for the library again; dismiss clears a Usenet failure; delete removes a torrent with its files.
-export type Action = 'pause' | 'resume' | 'retry' | 'reimport' | 'cancel' | 'dismiss' | 'remove' | 'delete'
-
-export function jobActions(job: Job): Action[] {
-  const live = job.status !== 'completed' && job.status !== 'failed' && job.status !== 'cancelled'
-  const failed = job.status === 'failed' && !job.replaced
-  return [
-    job.status === 'paused' && 'resume',
-    live && job.status !== 'paused' && 'pause',
-    (failed || job.status === 'cancelled') && 'retry',
-    live && 'cancel',
-    failed && 'dismiss',
-  ].filter((action): action is Action => action !== false)
-}
-
-export function torrentActions(job: TorrentJob): Action[] {
-  const extracting = job.processing?.state === 'pending' || job.processing?.state === 'running'
-  const done = (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') && !extracting
-  const importFailed = job.processing?.state === 'failed'
-  // The server retries a seeding torrent's extraction while it keeps seeding; anything else goes back into the queue.
-  const reimport = importFailed && job.status === 'seeding'
-  const stopped = job.status === 'failed' || job.status === 'cancelled' || (importFailed && !reimport)
-  return [
-    job.status === 'paused' && 'resume',
-    !done && job.status !== 'paused' && 'pause',
-    stopped && 'retry',
-    reimport && 'reimport',
-    !done && job.status !== 'seeding' && 'cancel',
-    (done || job.status === 'seeding') && 'remove',
-    (done || job.status === 'seeding') && 'delete',
-  ].filter((action): action is Action => action !== false)
+  uploadRate?: number
 }
 
 const stage = (label: string, live = false): Status => (live ? { label, tone: 'signal', live } : { label, tone: 'neutral' })
@@ -121,7 +87,6 @@ export function fromJob(job: Job, paused: boolean): Transfer {
     error: job.error ? sentence(job.error) : undefined,
     addedAt: job.createdAt,
     finishedAt: job.finishedAt ?? job.updatedAt,
-    actions: jobActions(job),
   }
   const percent = job.bytesTotal > 0 ? percentOf(job.bytesDone, job.bytesTotal) : percentOf(job.segmentsDone, job.segmentsTotal)
   const active = (status: Status) => ({ ...base, status, group: 'active' as const, percent })
@@ -167,7 +132,7 @@ export function fromTorrent(job: TorrentJob, paused: boolean): Transfer {
     error,
     addedAt: job.addedAt,
     finishedAt: job.completedAt ?? job.updatedAt,
-    actions: torrentActions(job),
+    uploadRate: job.uploadRate,
   }
   const percent = job.status === 'completed' || job.status === 'seeding' ? 100 : job.bytesTotal > 0 ? percentOf(job.bytesDone, job.bytesTotal) : percentOf(job.piecesDone, job.piecesTotal)
   const active = (status: Status) => ({ ...base, status, group: 'active' as const, percent })

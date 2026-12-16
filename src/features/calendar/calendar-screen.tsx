@@ -53,7 +53,7 @@ export function CalendarScreen() {
   const sections = days.map((group) => ({ key: group.day, day: group.day, data: [group.entries] }))
   const available = new Set(data?.pages[0].sources.filter((source) => source.available).map((source) => source.mediaType))
   const options = kinds.filter((option) => option.value === 'all' || available.has(option.value))
-  const note = range && coverageNote(data.pages.map((page) => page.entries.length), range, today, available.has('music') && (kind === 'all' || kind === 'music'))
+  const note = data && coverageNote(data.pages)
 
   const jumpToToday = (again = true) => {
     retry.current = again

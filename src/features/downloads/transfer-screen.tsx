@@ -1,11 +1,9 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router'
-import { useState } from 'react'
+import { Stack, useLocalSearchParams } from 'expo-router'
 import { StyleSheet, View } from 'react-native'
 
 import type { Job, TorrentJob, TorrentPeer } from '@/api/downloads'
 import { useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
-import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
 import { EmptyState } from '@/ui/empty-state'
 import { ErrorState } from '@/ui/query-view'
@@ -17,10 +15,9 @@ import { SectionHeader } from '@/ui/section-header'
 import { SkeletonRows } from '@/ui/skeleton'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
-import { actionLabels, useTransferAction } from '@/features/downloads/actions'
 import { useQueue, useTorrentDetail } from '@/features/downloads/queries'
 import { TransferArt } from '@/features/downloads/transfer-row'
-import { fromJob, fromTorrent, linkHref, type Action, type Transfer } from '@/features/downloads/transfers'
+import { fromJob, fromTorrent, linkHref } from '@/features/downloads/transfers'
 
 const shownPeers = 30
 
@@ -39,17 +36,23 @@ function Figure({ label, value }: { label: string; value: string }) {
 }
 
 export function TransferScreen() {
+  if (!useSession().can('downloads.read')) return <Screen><EmptyState title="You don’t have access to downloads" /></Screen>
+  return <TransferDetails />
+}
+
+function TransferDetails() {
+  const { can } = useSession()
   const params = useLocalSearchParams<{ protocol: string; id: string }>()
   const torrent = params.protocol === 'torrent'
   const { usenet, torrents, policy } = useQueue()
   const detail = useTorrentDetail(params.id, torrent)
   const paused = policy.data?.effective.paused ?? false
   const job = torrent ? undefined : usenet.data?.find((item) => item.id === params.id)
-  // The list carries live progress and the library link; the polled detail adds peers, upload, seeding, and per-file progress.
+  // The list carries live figures. The detail adds individual peers and per-file progress.
   const torrentJob = torrent ? (torrents.data?.find((item) => item.id === params.id) ?? detail.data?.job) : undefined
   const transfer = job ? fromJob(job, paused) : torrentJob ? fromTorrent(torrentJob, paused) : undefined
   const list = torrent ? torrents : usenet
-  const refresh = () => Promise.all([list.refetch(), torrent ? detail.refetch() : undefined])
+  const refresh = () => Promise.all([list.refetch(), policy.refetch(), torrent ? detail.refetch() : undefined])
 
   if (!transfer) {
     const failure = list.error ?? (torrent && !torrentJob ? detail.error : null)
@@ -83,23 +86,25 @@ export function TransferScreen() {
           {transfer.error}
         </Callout>
       )}
-      {transfer.link && (
+      {(list.isError || (torrent && detail.isError)) && <Callout tone="warning">Some transfer details could not be refreshed.</Callout>}
+      {can('library.read') && transfer.link && (
         <List>
           <ListRow title={`Open ${transfer.link.title}`} subtitle={transfer.link.mediaType === 'music' ? 'Album' : transfer.link.mediaType === 'movie' ? 'Movie' : 'Series'} href={linkHref(transfer.link)} chevron />
         </List>
       )}
-      <Actions transfer={transfer} />
       <List>
         <Figure label="Size" value={formatBytes(transfer.bytesTotal > 0 ? transfer.bytesTotal : null)} />
         {transfer.group === 'active' && <Figure label="Downloaded" value={transfer.bytesTotal > 0 ? `${formatBytes(transfer.bytesDone)} · ${transfer.percent ?? 0}%` : unknown} />}
         {transfer.group === 'active' && <Figure label="Speed" value={transfer.bytesPerSecond > 0 ? formatSpeed(transfer.bytesPerSecond) : unknown} />}
         {transfer.group === 'active' && <Figure label="Time left" value={transfer.remainingSeconds !== null ? formatDuration(transfer.remainingSeconds) : unknown} />}
+        {transfer.link && <Figure label="Library import" value={transfer.link.import === 'imported' ? 'Imported' : transfer.link.import === 'failed' ? 'Failed' : transfer.status.label === 'Importing' ? 'Importing' : 'Pending'} />}
         <Figure label="Added" value={formatRelative(transfer.addedAt)} />
         {transfer.group !== 'active' && <Figure label="Finished" value={formatRelative(transfer.finishedAt)} />}
         {job && job.segmentsTotal > 0 && <Figure label="Segments" value={`${job.segmentsDone.toLocaleString()} of ${job.segmentsTotal.toLocaleString()}`} />}
         {job && job.missingSegments > 0 && <Figure label="Missing segments" value={job.missingSegments.toLocaleString()} />}
       </List>
-      {torrentJob && <Seeding job={detail.data?.job ?? torrentJob} />}
+      {torrentJob && <Seeding job={torrentJob} />}
+      {torrent && detail.data && <Text variant="label" tone="mutedForeground">Pull to refresh individual files and peers.</Text>}
       <Files job={job} torrent={detail.data?.job ?? torrentJob} />
       {torrent && detail.data && <Peers peers={detail.data.peers} />}
       <View style={styles.release}>
@@ -109,26 +114,6 @@ export function TransferScreen() {
         </Text>
       </View>
     </Screen>
-  )
-}
-
-// Only what downloads.write allows; a read-only account sees the transfer without controls.
-function Actions({ transfer }: { transfer: Transfer }) {
-  const { can } = useSession()
-  const act = useTransferAction()
-  const [busy, setBusy] = useState<Action | null>(null)
-  if (!can('downloads.write') || transfer.actions.length === 0) return null
-  const press = async (action: Action) => {
-    setBusy(action)
-    const done = await act(transfer, action).finally(() => setBusy(null))
-    if (done && (action === 'remove' || action === 'delete')) router.back()
-  }
-  return (
-    <View style={styles.actions}>
-      {transfer.actions.map((action) => (
-        <Button key={action} label={actionLabels[action]} variant="outline" busy={busy === action} disabled={busy !== null && busy !== action} onPress={() => press(action)} />
-      ))}
-    </View>
   )
 }
 
@@ -192,8 +177,7 @@ function Peers({ peers }: { peers: TorrentPeer[] }) {
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' },
   heading: { flex: 1, gap: space.xs },
-  actions: { gap: space.sm },
   section: { gap: space.sm },
   release: { gap: space.xs },
-  figure: { fontVariant: ['tabular-nums'] },
+  figure: { maxWidth: '70%', textAlign: 'right', fontVariant: ['tabular-nums'] },
 })

@@ -15,7 +15,8 @@ export const transferHref = ({ protocol, id }: Transfer): Href => ({ pathname: '
 
 // Speed and time left while bytes move; the stage word already carries the percent.
 export function liveFigures(transfer: Transfer) {
-  if (transfer.bytesPerSecond <= 0 || transfer.group !== 'active') return ''
+  if (transfer.group !== 'active') return ''
+  if (transfer.bytesPerSecond <= 0) return transfer.uploadRate ? `↑ ${formatSpeed(transfer.uploadRate)}` : ''
   const left = transfer.remainingSeconds === null ? '' : ` · ${formatDuration(transfer.remainingSeconds)} left`
   return `${formatSpeed(transfer.bytesPerSecond)}${left}`
 }

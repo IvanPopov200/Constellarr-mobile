@@ -27,14 +27,28 @@ export const patchJobs = (jobs: Job[], progress: Progress) =>
   patch(jobs, progress.id, (job) => ({ bytesDone: doneBytes(job.bytesTotal, progress.percent), bytesPerSecond: progress.bytesPerSecond }))
 
 export const patchTorrents = (torrents: TorrentJob[], progress: Progress) =>
-  patch(torrents, progress.id, (job) => ({ bytesDone: doneBytes(job.bytesTotal, progress.percent), downloadRate: progress.bytesPerSecond, etaSeconds: progress.remainingSeconds }))
+  patch(torrents, progress.id, (job) => ({
+    bytesDone: doneBytes(job.bytesTotal, progress.percent),
+    downloadRate: progress.bytesPerSecond,
+    etaSeconds: progress.remainingSeconds,
+    uploaded: progress.uploaded ?? job.uploaded,
+    ratio: progress.uploaded === undefined ? job.ratio : progress.uploaded / job.bytesTotal,
+    uploadRate: progress.uploadBytesPerSecond ?? job.uploadRate,
+    peers: progress.peers ?? job.peers,
+    seeds: progress.seeds ?? job.seeds,
+    seedingElapsedSeconds: progress.seedingSeconds ?? job.seedingElapsedSeconds,
+  }))
 
 // Progress heard while a list loaded may be newer than the response; it applies only to a row still in that state and behind it.
 export function replayProgress<T extends Job | TorrentJob>(rows: T[], heard: Iterable<Progress>, apply: (rows: T[], progress: Progress) => T[] | undefined) {
   let next = rows
   for (const progress of heard) {
     const row = next.find((item) => item.id === progress.id)
-    if (row?.status === progress.state && row.bytesDone < doneBytes(row.bytesTotal, progress.percent)) next = apply(next, progress) ?? next
+    if (!row || row.status !== progress.state) continue
+    const downloaded = doneBytes(row.bytesTotal, progress.percent)
+    // A seeding torrent stays at 100% while uploads, rates and peers keep changing.
+    const sharing = 'uploaded' in row && progress.uploaded !== undefined && progress.uploaded >= row.uploaded
+    if (row.bytesDone < downloaded || (row.bytesDone === downloaded && sharing)) next = apply(next, progress) ?? next
   }
   return next
 }

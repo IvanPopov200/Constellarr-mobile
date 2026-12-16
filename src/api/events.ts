@@ -6,7 +6,19 @@ import { ApiError, redirection, type ApiClient } from '@/api/client'
 export type ChangeTopic = 'downloads' | 'torrents' | 'movies' | 'tv' | 'music' | 'subtitles' | 'requests' | 'alerts'
 
 // Live state of one Usenet download (topic "downloads") or torrent ("torrents"), at most once a second per transfer.
-export type Transfer = { topic: 'downloads' | 'torrents'; id: string; state: string; percent: number; bytesPerSecond: number; remainingSeconds: number }
+export type Transfer = {
+  topic: 'downloads' | 'torrents'
+  id: string
+  state: string
+  percent: number
+  bytesPerSecond: number
+  remainingSeconds: number
+  uploadBytesPerSecond?: number
+  uploaded?: number
+  peers?: number
+  seeds?: number
+  seedingSeconds?: number
+}
 
 // A change names its topic and, when only one item changed, that item; resync means events were dropped and everything may be
 // stale. account (the account's permissions changed) and signed-out (the token stopped working) are Constellarr-backlog#43.

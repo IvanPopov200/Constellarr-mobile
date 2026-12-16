@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 
-import { getStorage, getTorrent, pauseAll, resumeAll } from '@/api/downloads'
+import { getStorage, getTorrent } from '@/api/downloads'
 import { applyProgress, transferKeys, transferLoaders } from '@/api/transfer-progress'
 import { usePollInterval, useServerEvents } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
@@ -23,7 +23,6 @@ export function useQueue() {
   useServerEvents((event) => applyProgress(queries, event))
   const usenet = useQuery({ queryKey: keys.usenet, queryFn: ({ signal }) => transferLoaders.usenet(client, signal), refetchInterval: interval })
   const torrents = useQuery({ queryKey: keys.torrents, queryFn: ({ signal }) => transferLoaders.torrents(client, signal), refetchInterval: interval })
-  // The policy publishes no event of its own yet (backlog #29), so it refreshes with each downloads change and while polling.
   const policy = useQuery({ queryKey: keys.policy, queryFn: ({ signal }) => transferLoaders.policy(client, signal), refetchInterval: interval })
   return { usenet, torrents, policy }
 }
@@ -34,21 +33,8 @@ export function useStorage() {
   return useQuery({ queryKey: keys.storage, queryFn: ({ signal }) => getStorage(client, signal), enabled: can('settings.read') })
 }
 
-// Peers, per-file progress, upload, and seeding time have no event, so the open detail polls even while the stream is up.
+// Aggregate figures arrive over the event stream. Pull to refresh for individual files and peer details.
 export function useTorrentDetail(id: string, enabled: boolean) {
   const client = useApi()
-  return useQuery({ queryKey: keys.torrent(id), queryFn: ({ signal }) => getTorrent(client, id, signal), enabled, refetchInterval: 5_000 })
-}
-
-export function useQueuePause() {
-  const client = useApi()
-  const queries = useQueryClient()
-  return useMutation({
-    mutationFn: (paused: boolean) => (paused ? pauseAll(client) : resumeAll(client)),
-    onSuccess: (policy) => {
-      queries.setQueryData(keys.policy, policy)
-      queries.invalidateQueries({ queryKey: ['downloads'] })
-      queries.invalidateQueries({ queryKey: ['torrents'] })
-    },
-  })
+  return useQuery({ queryKey: keys.torrent(id), queryFn: ({ signal }) => getTorrent(client, id, signal), enabled, refetchInterval: usePollInterval(5_000) })
 }

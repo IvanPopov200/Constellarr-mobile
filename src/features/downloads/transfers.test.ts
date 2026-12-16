@@ -56,7 +56,6 @@ describe('fromJob', () => {
   it('shows a running download with its percent, speed, and time left', () => {
     const transfer = fromJob(job(), false)
     expect(transfer).toMatchObject({ group: 'active', percent: 25, status: { label: 'Downloading 25%', tone: 'signal', live: true }, remainingSeconds: 15 })
-    expect(transfer.actions).toEqual(['pause', 'cancel'])
   })
 
   it('holds waiting and running work while the queue is paused, but not processing', () => {
@@ -65,23 +64,20 @@ describe('fromJob', () => {
     expect(fromJob(job({ status: 'repairing' }), true).status).toEqual({ label: 'Repairing', tone: 'signal', live: true })
   })
 
-  it('says who paused it and offers resume', () => {
+  it('says who paused it', () => {
     const transfer = fromJob(job({ status: 'paused', pauseReason: 'manual' }), false)
     expect(transfer.status.label).toBe('Paused by you')
-    expect(transfer.actions).toEqual(['resume', 'cancel'])
   })
 
-  it('puts a failure in front with its reason in full and a retry', () => {
+  it('puts a failure in front with its reason in full', () => {
     const transfer = fromJob(job({ status: 'failed', error: 'missing segment(s); retry the download' }), false)
     expect(transfer).toMatchObject({ group: 'attention', percent: null, error: 'Missing segment(s)' })
     expect(transfer.status).toEqual({ label: 'Failed — Missing segment(s)', tone: 'destructive' })
-    expect(transfer.actions).toEqual(['retry', 'dismiss'])
   })
 
   it('files a replaced failure under history, quietly', () => {
     const transfer = fromJob(job({ status: 'failed', replaced: true }), false)
     expect(transfer).toMatchObject({ group: 'finished', status: { label: 'Failed', tone: 'faint' } })
-    expect(transfer.actions).toEqual([])
   })
 
   it('keeps a finished download in the queue until the library imports it', () => {
@@ -97,20 +93,18 @@ describe('fromJob', () => {
 
 describe('fromTorrent', () => {
   it('uses the engine time left and the release name when added by hand', () => {
-    expect(fromTorrent(torrent(), false)).toMatchObject({ title: 'Show.S01E02', percent: 50, remainingSeconds: 5, bytesPerSecond: 100, actions: ['pause', 'cancel'] })
+    expect(fromTorrent(torrent(), false)).toMatchObject({ title: 'Show.S01E02', percent: 50, remainingSeconds: 5, bytesPerSecond: 100 })
   })
 
-  it('keeps seeding torrents in the queue with remove instead of cancel', () => {
+  it('keeps seeding torrents in the queue', () => {
     const transfer = fromTorrent(torrent({ status: 'seeding', link: movie }), false)
     expect(transfer).toMatchObject({ group: 'active', percent: 100, status: { label: 'Seeding', tone: 'neutral' } })
-    expect(transfer.actions).toEqual(['pause', 'remove', 'delete'])
   })
 
   it('reports extraction and a failed import from processing', () => {
     expect(fromTorrent(torrent({ status: 'seeding', processing: { state: 'running' } }), true).status).toEqual({ label: 'Extracting', tone: 'signal', live: true })
     const failed = fromTorrent(torrent({ status: 'completed', processing: { state: 'failed', error: 'unrar failed' } }), false)
     expect(failed).toMatchObject({ group: 'attention', error: 'Unrar failed' })
-    expect(failed.actions).toEqual(['retry', 'remove', 'delete'])
   })
 
   it('names metadata and checking stages', () => {

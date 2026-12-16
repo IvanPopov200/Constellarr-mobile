@@ -1,16 +1,13 @@
 import { useState } from 'react'
-import { Alert, StyleSheet, View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 
 import type { DownloadStorage } from '@/api/downloads'
 import { useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
-import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
-import { confirm } from '@/ui/confirm'
 import { EmptyState } from '@/ui/empty-state'
 import { describeError } from '@/ui/errors'
 import { formatBytes, formatSpeed } from '@/ui/format'
-import { Icon } from '@/ui/icon'
 import { List } from '@/ui/list'
 import { ProgressBar } from '@/ui/progress'
 import { QueryView } from '@/ui/query-view'
@@ -19,8 +16,7 @@ import { SectionHeader } from '@/ui/section-header'
 import { Segmented } from '@/ui/segmented'
 import { SkeletonRows } from '@/ui/skeleton'
 import { Text } from '@/ui/text'
-import { queuePauseConfirmation } from '@/features/downloads/actions'
-import { refetchEnabled, useQueue, useQueuePause, useStorage } from '@/features/downloads/queries'
+import { refetchEnabled, useQueue, useStorage } from '@/features/downloads/queries'
 import { TransferRow } from '@/features/downloads/transfer-row'
 import { buildQueue, shownHistory, type Transfer } from '@/features/downloads/transfers'
 
@@ -60,6 +56,7 @@ function Queue() {
   const effective = policy.data?.effective
   const queue = buildQueue(usenet.data, torrents.data, effective?.paused)
   const refresh = () => refetchEnabled(usenet, torrents, policy, storage)
+  const upload = queue.active.reduce((sum, transfer) => sum + (transfer.uploadRate ?? 0), 0)
   const speed = queue.active.reduce((sum, transfer) => sum + transfer.bytesPerSecond, 0)
 
   return (
@@ -76,7 +73,7 @@ function Queue() {
                   {effective.reason}
                 </Callout>
               )}
-              {can('downloads.write') && policy.data && <QueueBanner paused={policy.data.config.paused} speed={speed} activeCount={queue.active.length} />}
+              {queue.active.length > 0 && <QueueBanner speed={speed} upload={upload} />}
               <Segmented
                 options={[
                   { value: 'queue', label: 'Queue', count: queue.active.length + queue.attention.length },
@@ -98,7 +95,7 @@ function Queue() {
                       {queue.attention.length > 0 && <SectionHeader title="In progress" />}
                       <Rows transfers={queue.active} />
                     </View>
-                  ) : (
+                  ) : queue.attention.length === 0 && (
                     <EmptyState title="Nothing downloading" note="Releases grabbed for a movie, series, or album appear here with live progress." />
                   )}
                 </>
@@ -114,7 +111,7 @@ function Queue() {
               ) : (
                 <EmptyState title="Nothing finished yet" note="Completed and cancelled transfers appear here." />
               )}
-              {storage.data && <StorageCard storage={storage.data} />}
+              {can('settings.read') && storage.data && <StorageCard storage={storage.data} />}
             </>
           )}
         </QueryView>
@@ -123,37 +120,15 @@ function Queue() {
   )
 }
 
-// Live throughput summary + queue-wide pause/resume control.
-function QueueBanner({ paused, speed, activeCount }: { paused: boolean; speed: number; activeCount: number }) {
-  const toggle = useQueuePause()
-  const ask = queuePauseConfirmation(!paused)
-  const press = () =>
-    ask ? confirm({ ...ask, action: () => toggle.mutateAsync(false) }) : toggle.mutate(true, { onError: (error) => Alert.alert('Pause failed', describeError(error).note) })
-  const headline = paused ? 'Paused' : speed > 0 ? formatSpeed(speed) : 'Idle'
-  const detail = paused
-    ? 'Usenet and torrents wait until you resume'
-    : activeCount > 0
-      ? `${activeCount} active ${activeCount === 1 ? 'transfer' : 'transfers'}`
-      : 'Nothing is moving right now'
+function QueueBanner({ speed, upload }: { speed: number; upload: number }) {
   return (
     <View style={styles.banner}>
-      <View style={styles.bannerInfo}>
-        <Text variant="mediaTitle" tone={paused ? 'signal' : 'foreground'} style={styles.figures}>
-          {headline}
-        </Text>
-        <Text variant="label" tone="mutedForeground" numberOfLines={1}>
-          {detail}
-        </Text>
-      </View>
-      <Button
-        label={paused ? 'Resume' : 'Pause'}
-        variant={paused ? 'primary' : 'outline'}
-        size="sm"
-        pill
-        busy={toggle.isPending}
-        icon={<Icon ios={paused ? 'play.fill' : 'pause.fill'} android={paused ? 'play_arrow' : 'pause'} size={13} tone={paused ? 'primaryForeground' : 'foreground'} />}
-        onPress={press}
-      />
+      {([['Downloading', speed], ['Uploading', upload]] as const).map(([label, rate]) => (
+        <View key={label} style={styles.bannerInfo}>
+          <Text variant="label" tone="mutedForeground">{label}</Text>
+          <Text variant="heading" style={styles.figures}>{formatSpeed(rate)}</Text>
+        </View>
+      ))}
     </View>
   )
 }

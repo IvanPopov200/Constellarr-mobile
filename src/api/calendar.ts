@@ -20,7 +20,6 @@ export type CalendarEntry = {
   season?: number
   episode?: number
   artist?: string
-  // Asked for in Constellarr-backlog#30; absent until the server sends them.
   episodeId?: string
   airsAt?: string
   release?: 'cinema' | 'digital' | 'physical'
@@ -30,9 +29,9 @@ export type CalendarEntry = {
 
 export type CalendarSource = { id: string; mediaType: MediaType; available: boolean }
 
-export type CalendarView = { entries: CalendarEntry[]; sources: CalendarSource[]; from: string; to: string }
+export type CalendarView = { entries: CalendarEntry[]; sources: CalendarSource[]; from: string; to: string; truncated?: boolean }
 
-// The server sends at most this many entries for one request and says nothing when it drops the rest (backlog #30).
+// Only older servers leave out the truncation flag.
 export const calendarCap = 1000
 
 // Every release from one day to another, both inclusive and both local days.

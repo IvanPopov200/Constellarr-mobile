@@ -1,6 +1,6 @@
 import type { Href } from 'expo-router'
 
-import { calendarCap, type CalendarEntry, type MediaType } from '@/api/calendar'
+import { calendarCap, type CalendarEntry, type CalendarView, type MediaType } from '@/api/calendar'
 import { formatTime, parseInstant } from '@/ui/format'
 import { routes } from '@/ui/routes'
 import { statuses, type Status } from '@/ui/status'
@@ -103,12 +103,6 @@ export function entryHref(entry: CalendarEntry): Href | undefined {
   return entry.episodeId ? routes.episode(entry.libraryId, entry.episodeId) : routes.series(entry.libraryId)
 }
 
-// What the loaded range may be missing, since the server cannot say yet (backlog #30): windows cut at its entry cap, and
-// music, which it lists only from thirty days back to a year ahead.
-export function coverageNote(windows: number[], range: { from: string; to: string }, today: string, music: boolean) {
-  const notes = [
-    windows.some((count) => count >= calendarCap) && 'Some releases in this range are not shown.',
-    music && (range.from < addDays(today, -30) || range.to > addDays(today, 365)) && 'Music releases appear only from 30 days ago to a year ahead.',
-  ]
-  return notes.filter(Boolean).join(' ')
+export function coverageNote(windows: Pick<CalendarView, 'entries' | 'truncated'>[]) {
+  return windows.some((page) => page.truncated ?? page.entries.length >= calendarCap) ? 'Some releases in this range are not shown.' : ''
 }

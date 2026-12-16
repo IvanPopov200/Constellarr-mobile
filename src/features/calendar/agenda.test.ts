@@ -2,7 +2,7 @@
  * @jest-environment ./src/features/calendar/time-zone-environment.js
  */
 import type { CalendarEntry } from '@/api/calendar'
-import { addDays, dayLabel, entryDay, entryDetail, entryHref, entryStatus, groupByDay, windowDays } from '@/features/calendar/agenda'
+import { addDays, coverageNote, dayLabel, entryDay, entryDetail, entryHref, entryStatus, groupByDay, windowDays } from '@/features/calendar/agenda'
 import { formatTime } from '@/ui/format'
 
 // Statuses come from a module that also draws the pulsing dot, which needs the native animation runtime.
@@ -173,4 +173,11 @@ describe('entryHref', () => {
     expect(entryHref(entry({ mediaType: 'tv', libraryId: 's1', episodeId: 'e1' }))).toEqual({ pathname: '/tv/[id]/episode/[episodeId]', params: { id: 's1', episodeId: 'e1' } })
     expect(entryHref(entry({ libraryId: '' }))).toBeUndefined()
   })
+})
+
+it('trusts the truncation flag at the exact limit and falls back on older servers', () => {
+  const entries = Array<CalendarEntry>(1000)
+  expect(coverageNote([{ entries, truncated: false }])).toBe('')
+  expect(coverageNote([{ entries, truncated: false }, { entries: [], truncated: true }])).toMatch(/not shown/)
+  expect(coverageNote([{ entries }])).toMatch(/not shown/)
 })
