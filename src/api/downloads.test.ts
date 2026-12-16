@@ -39,10 +39,10 @@ describe('downloads API', () => {
     expect(calls.map((call) => call.url)).toEqual(['http://nas:8080/api/v1/torrents', 'http://nas:8080/api/v1/downloads?protocol=torrent&limit=100'])
   })
 
-  it('uses the native torrent links without a duplicate queue request and escapes detail IDs', async () => {
-    const { calls, client } = server(() => ({ jobs: [{ id: 'a/b', link }] }))
+  it('uses the native torrent links without a duplicate queue request, escapes detail IDs, and normalizes missing peers', async () => {
+    const { calls, client } = server((url) => (url.includes('/torrents/') ? { job: { id: 'a/b' }, peers: null } : { jobs: [{ id: 'a/b', link }] }))
     expect((await listTorrents(client))[0].link).toEqual(link)
-    await getTorrent(client, 'a/b')
+    expect((await getTorrent(client, 'a/b')).peers).toEqual([])
     expect(calls.map(({ method, url }) => [method, url])).toEqual([
       ['GET', 'http://nas:8080/api/v1/torrents'],
       ['GET', 'http://nas:8080/api/v1/torrents/a%2Fb'],

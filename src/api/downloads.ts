@@ -118,7 +118,10 @@ export async function listTorrents(client: ApiClient, signal?: AbortSignal) {
   return jobs.map((item) => (links.has(item.id) ? { ...item, link: links.get(item.id) } : item))
 }
 
-export const getTorrent = (client: ApiClient, id: string, signal?: AbortSignal) => client.get<TorrentDetail>(torrent(id), { signal })
+export const getTorrent = async (client: ApiClient, id: string, signal?: AbortSignal): Promise<TorrentDetail> => {
+  const detail = await client.get<TorrentDetail>(torrent(id), { signal })
+  return { ...detail, peers: Array.isArray(detail.peers) ? detail.peers : [] }
+}
 
 export const getPolicy = (client: ApiClient, signal?: AbortSignal) => client.get<TransferPolicy>('/downloads/policy', { signal })
 

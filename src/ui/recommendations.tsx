@@ -177,7 +177,7 @@ export function Recommendations({ scope, empty }: { scope: Scope; empty?: ReactN
   const id = view.recommendation?.id
   const busy = refresh.isPending || view.refreshing
   const age = formatRelative(view.recommendation?.createdAt)
-  const basis = view.signals.length > 0 ? `Based on ${view.signals.map((signal) => signal.toLowerCase()).join(', ')}` : ''
+  const basis = view.signals.length > 0 ? `Based on ${view.signals.map((signal) => signal.replace(/^Your\b/, 'your')).join(', ')}` : ''
   const subtitle = busy && picks.length === 0 ? 'Personalizing picks from your library…' : [basis, age !== unknown ? age : ''].filter(Boolean).join(' · ')
 
   const refreshAction = (
