@@ -1,5 +1,4 @@
-import type { Album, Artist, MonitorOption, MusicAutoSearchResult, MusicRelease } from '@/api/music'
-import { indexerWarning, type AutoSearchFeedback } from '@/features/library/library-model'
+import type { Album, Artist, MonitorOption, MusicRelease } from '@/api/music'
 import { formatBytes, parseInstant } from '@/ui/format'
 import { statuses, type Status } from '@/ui/status'
 
@@ -119,28 +118,7 @@ export function trackRows(album: Album): TrackRow[] {
   }))
 }
 
-export const monitorOptions: { value: MonitorOption; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'future', label: 'New' },
-  { value: 'missing', label: 'Missing' },
-  { value: 'none', label: 'None' },
-]
-
 const monitorWords: Record<MonitorOption, string> = { all: 'every album', future: 'new releases', missing: 'missing albums', none: 'nothing' }
-
-const queued = 'Constellarr may then queue downloads automatically, without asking again.'
-
-// Monitoring options that send automation after albums ask first, saying what may download.
-export function monitorWarning(option: MonitorOption, name: string) {
-  if (option === 'all') return `Every album by ${name} will be monitored, and the ones without files will be searched for. ${queued}`
-  if (option === 'missing') return `Albums by ${name} without files will be monitored and searched for. ${queued}`
-  if (option === 'future') return `New releases by ${name} will be monitored and searched for as they appear. ${queued}`
-  return null
-}
-
-// Refreshing a monitored artist adds new releases from MusicBrainz as monitored albums.
-export const refreshWarning = (artist: Artist) =>
-  monitorOption(artist) === 'none' ? null : `New releases by ${artist.name} found on MusicBrainz will be added as monitored albums and searched for. ${queued}`
 
 export const monitorOption = (artist: Artist): MonitorOption => (artist.monitored ? ((artist.monitorOption || 'all') as MonitorOption) : 'none')
 
@@ -152,19 +130,4 @@ export function releaseDetail(release: MusicRelease) {
   const quality = [format.toUpperCase(), !lossless && bitrateKbps > 0 ? `${bitrateKbps} kbps` : ''].filter(Boolean).join(' ')
   const seeders = release.protocol === 'torrent' && release.seeders !== undefined ? plural(release.seeders, 'seeder') : ''
   return [quality, formatBytes(release.size), release.source || (release.protocol === 'torrent' ? 'Torrent' : 'Usenet'), seeders].filter(Boolean).join(' · ')
-}
-
-export const albumAutoSearchWarning = (album: Pick<Album, 'title' | 'size'>) =>
-  album.size > 0
-    ? `Constellarr will search your indexers for ${album.title} and immediately start downloading the best upgrade that fits the quality profile, which may replace its existing tracks.`
-    : `Constellarr will search your indexers for ${album.title} and immediately start downloading the best release that fits the quality profile.`
-
-export function describeMusicAutoSearch(result: MusicAutoSearchResult): AutoSearchFeedback {
-  const warning = indexerWarning(result.failures)
-  if (result.grabbed) {
-    return { tone: 'success', title: 'Download started', message: `${result.grabbed.title} (${releaseDetail(result.grabbed)}) is now queued to download.`, warning }
-  }
-  const checked = `Considered ${plural(result.considered, 'release')}.`
-  const reason = result.reason?.trim()
-  return { tone: 'info', title: 'No release grabbed', message: `${checked} ${reason || (result.considered > 0 ? 'None fits the quality profile.' : 'No releases were found.')}`, warning }
 }

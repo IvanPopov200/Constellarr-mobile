@@ -1,16 +1,15 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
 import type { ReactNode } from 'react'
-import { ActivityIndicator, Pressable, StyleSheet, Switch, View, useWindowDimensions } from 'react-native'
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 
 import type { HistoryEntry, MediaFile, Title } from '@/api/movies'
 import type { VideoKind } from '@/api/subtitles'
 import { playerHref } from '@/player'
+import { useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
-import { Callout } from '@/ui/callout'
 import { BackdropArtwork, RatingBadge, TagPill } from '@/ui/cinematic'
-import { describeError } from '@/ui/errors'
 import { formatBytes, formatDate, formatRelative } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
@@ -143,23 +142,6 @@ export function PlayIcon({ target, title }: { target: Parameters<typeof playerHr
   )
 }
 
-export function SwitchRow({ title, subtitle, value, onChange }: { title: string; subtitle?: string; value: boolean; onChange: (value: boolean) => void }) {
-  return <ListRow title={title} subtitle={subtitle} trailing={<Switch value={value} onValueChange={onChange} trackColor={{ true: colors.success }} accessibilityLabel={title} />} />
-}
-
-export function ActionRow({ title, busy, onPress }: { title: string; busy?: boolean; onPress: () => void }) {
-  return <ListRow title={title} onPress={onPress} disabled={busy} trailing={busy ? <ActivityIndicator color={colors.mutedForeground} /> : undefined} />
-}
-
-// A write that failed stays on screen with the reason until the next attempt.
-export function Failure({ title, error }: { title: string; error: unknown }) {
-  return error ? (
-    <Callout tone="danger" title={title}>
-      {describeError(error).note}
-    </Callout>
-  ) : null
-}
-
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={styles.section}>
@@ -172,7 +154,8 @@ export function Section({ title, children }: { title: string; children: ReactNod
 // Each copy on disk, with the audio and subtitle streams of the copy the server probes when the account can read them.
 export function FileSection({ kind, id, files }: { kind: VideoKind; id: string; files: MediaFile[] }) {
   const video = useSubtitles(kind, id).data?.video
-  const streams = useStreams(kind, id, video && `${video.rootId}:${video.path}`).data ?? []
+  const probe = useStreams(kind, id, video && `${video.rootId}:${video.path}`)
+  const streams = useSession().can('subtitles.read') ? probe.data ?? [] : []
   const audio = streamSummary(streams, 'audio')
   const embedded = streamSummary(streams, 'subtitle')
   // With several copies, say which one the streams belong to.

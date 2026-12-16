@@ -1,5 +1,5 @@
 import type { ApiClient } from '@/api/client'
-import { list, withFailures, withIndexerFailures, type AutoSearchResult, type HistoryEntry, type MediaFile, type Release, type Title } from '@/api/movies'
+import { list, withFailures, type HistoryEntry, type MediaFile, type Release, type Title } from '@/api/movies'
 
 // Mirrors backend/internal/tv/types.go and frontend/src/lib/tv-api.ts.
 
@@ -24,7 +24,9 @@ export type Series = {
   total: number
   // Episodes still missing a file or wanting an upgrade.
   wanted: number
-  // Aired, monitored episodes without a file, once the server sends it apart from wanted.
+  // Wanted episodes without a file, including monitored specials.
+  wantedMissing?: number
+  // All aired regular episodes without a file, even unmonitored ones.
   missing?: number
 }
 
@@ -58,23 +60,7 @@ export const getSeries = async (client: ApiClient, id: string, signal?: AbortSig
   return { ...series, episodes: list(series.episodes) }
 }
 
-// Bulk edits only the fields it is given, so another client's profile or tags survive.
-export const setSeriesMonitored = async (client: ApiClient, id: string, monitored: boolean) => (await client.post<Series[]>('/tv/bulk', { ids: [id], monitored }))[0]
-
-// Either one season or a list of episodes.
-export const monitorEpisodes = (client: ApiClient, seriesId: string, input: { season: number } | { episodeIds: string[] }, monitored: boolean) =>
-  client.post<Series>(path(seriesId, '/monitor'), { ...input, monitored })
-
-export const refreshSeries = (client: ApiClient, id: string) => client.post<Series>(path(id, '/refresh'))
-
-// deleteFiles moves every episode file into the library folder's .recycle folder.
-export const deleteSeries = (client: ApiClient, id: string, deleteFiles: boolean) => client.delete<{ ok: boolean }>(path(id), { query: { deleteFiles } })
-
 export const searchTvReleases = (client: ApiClient, id: string, target: Target) => withFailures((onHeaders) => client.post<Release[] | null>(path(id, '/search'), target, { onHeaders }))
-
-// Searches once for a series, season, or episode and grabs releases for its needed episodes.
-export const autoSearchTv = (client: ApiClient, id: string, target: Target, signal?: AbortSignal): Promise<AutoSearchResult> =>
-  withIndexerFailures((onHeaders) => client.post<Omit<AutoSearchResult, 'failures'>>(path(id, '/search/auto'), target, { signal, onHeaders }))
 
 export const grabTvRelease = (client: ApiClient, id: string, target: Target, release: Release) =>
   client.post<unknown>(path(id, '/grab'), { ...target, releaseId: release.id, override: !release.decision.allowed })

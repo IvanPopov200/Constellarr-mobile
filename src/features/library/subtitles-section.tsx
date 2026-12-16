@@ -1,66 +1,36 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
-import { View } from 'react-native'
-
-import { searchSubtitles, type SubtitleResult, type VideoKind } from '@/api/subtitles'
-import { useApi, useSession } from '@/session/session'
-import { space } from '@/theme/tokens'
-import { Button } from '@/ui/button'
+import type { SubtitleJob, VideoKind } from '@/api/subtitles'
+import { useSession } from '@/session/session'
 import { Callout } from '@/ui/callout'
-import { confirm } from '@/ui/confirm'
-import { EmptyState } from '@/ui/empty-state'
 import { formatRelative } from '@/ui/format'
 import { List, ListRow } from '@/ui/list'
-import { ErrorState, QueryView } from '@/ui/query-view'
+import { QueryView } from '@/ui/query-view'
 import { SkeletonRows } from '@/ui/skeleton'
 import { StatusLabel, statuses } from '@/ui/status'
 
-import { subtitleLabel, subtitleReplacement } from './library-model'
-import { useSubtitleDownload, useSubtitles } from './queries'
+import { sentence, subtitleLabel } from './library-model'
+import { useSubtitleJobs, useSubtitles } from './queries'
 import { Section } from './title-parts'
 
-// Subtitle files beside the video and the languages its profile still wants; searching and downloading need subtitles.write.
+const jobs: Record<string, string> = { sync: 'Subtitle timing', download: 'Subtitle download', translate: 'Translation', extract: 'Extraction' }
+
+function JobRow({ job }: { job: SubtitleJob }) {
+  const title = [jobs[job.kind] ?? sentence(job.kind), job.language?.toUpperCase()].filter(Boolean).join(' · ')
+  const live = job.status === 'running' || job.status === 'queued'
+  const state = job.status === 'running' ? `Running ${job.progress}%` : sentence(job.status)
+  return <ListRow title={title} subtitle={[state, job.error || job.detail, !live && formatRelative(job.updatedAt)].filter(Boolean).join(' · ')} wrap />
+}
+
 export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) {
-  const api = useApi()
   const { can } = useSession()
-  const queries = useQueryClient()
   const detail = useSubtitles(kind, id)
-  const search = useMutation({ mutationFn: () => searchSubtitles(api, kind, id) })
-  // The server queues the download; the job says later whether the provider delivered.
-  const { start, job, busy } = useSubtitleDownload(kind, id)
-  const done = job?.status === 'done'
-  // One download at a time, so a second cannot hide how the first ended or race it for the same file name: a choice locks
-  // the others from the tap, through the request, until its job has finished, even if the title is closed and opened again.
-  const [choosing, setChoosing] = useState(false)
-  const downloading = choosing || busy
-  useEffect(() => {
-    if (done) void queries.invalidateQueries({ queryKey: ['subtitles', 'detail', kind, id] })
-  }, [done, queries, kind, id])
+  const activity = useSubtitleJobs(kind, id)
   if (!can('subtitles.read')) return null
-
-  const choose = async (result: SubtitleResult) => {
-    if (downloading) return
-    setChoosing(true)
-    await confirm({
-      title: 'Download these subtitles?',
-      message: `${subtitleLabel(result)} subtitles from ${result.providerName} (${result.release || result.fileName}) will be saved next to the video file. ${subtitleReplacement(detail.data?.sidecars, result)}`,
-      confirmLabel: 'Download',
-      destructive: false,
-      action: async () => {
-        await start(result)
-        search.reset()
-      },
-    })
-    // A started job holds the lock from here until it finishes.
-    setChoosing(false)
-  }
-
   return (
     <Section title="Subtitles">
       <QueryView
         query={detail}
         loading={<SkeletonRows rows={2} label="Loading subtitles" />}
-        empty={{ when: (data) => data.sidecars.length === 0 && !data.wanted.some((row) => row.status === 'wanted'), title: 'No subtitle files', note: 'None are saved beside the video and none are wanted.' }}>
+        empty={{ when: (data) => data.sidecars.length === 0 && !data.wanted.some((row) => row.status === 'wanted') && !data.outputs.length && !data.history.length, title: 'No subtitle files', note: 'None are saved beside the video and none are wanted.' }}>
         {(data) => (
           <List>
             {data.sidecars.map((sidecar) => (
@@ -77,40 +47,18 @@ export function SubtitlesSection({ kind, id }: { kind: VideoKind; id: string }) 
                   trailing={<StatusLabel status={statuses.missing} />}
                 />
               ))}
+            {data.outputs.filter((output) => output.status === 'pending').map((output) => (
+              <ListRow key={output.id} title={`${output.language.toUpperCase()} · Awaiting review`} subtitle="Review this subtitle in the main app." wrap />
+            ))}
+            {data.history.slice(0, 3).map((event) => (
+              <ListRow key={event.id} title={[sentence(event.action.replaceAll('-', ' ')), event.language.toUpperCase()].filter(Boolean).join(' · ')}
+                subtitle={[event.message, formatRelative(event.createdAt)].filter(Boolean).join(' · ')} wrap />
+            ))}
           </List>
         )}
       </QueryView>
-      {can('subtitles.write') && (
-        <View style={{ gap: space.md }}>
-          <Button label={search.data ? 'Search again' : 'Search for subtitles'} variant="outline" busy={search.isPending} disabled={downloading} onPress={() => search.mutate()} />
-          {job && !done && (
-            <Callout tone={job.status === 'failed' ? 'danger' : job.status === 'cancelled' ? 'warning' : 'info'} title={job.status === 'failed' ? 'The subtitles were not downloaded' : undefined}>
-              {job.status === 'failed' ? job.error || 'The provider did not deliver them.' : job.status === 'cancelled' ? 'The subtitle download was cancelled.' : 'Downloading the subtitles…'}
-            </Callout>
-          )}
-          {search.error && <ErrorState error={search.error} onRetry={() => search.mutate()} />}
-          {search.data?.warnings.map((warning) => (
-            <Callout key={warning} tone="warning">
-              {warning}
-            </Callout>
-          ))}
-          {search.data?.results.length === 0 && <EmptyState title="No subtitles found" note="The providers had nothing for the wanted languages." />}
-          {search.data && search.data.results.length > 0 && (
-            <List>
-              {search.data.results.slice(0, 30).map((result) => (
-                <ListRow
-                  key={`${result.providerId}:${result.fileId}`}
-                  wrap
-                  title={`${subtitleLabel(result)} · ${result.providerName}`}
-                  subtitle={[result.release || result.fileName, `${result.downloads.toLocaleString()} downloads`].filter(Boolean).join(' · ')}
-                  disabled={downloading}
-                  onPress={() => void choose(result)}
-                />
-              ))}
-            </List>
-          )}
-        </View>
-      )}
+      {activity.isError && <Callout tone="warning">Subtitle activity could not be loaded.</Callout>}
+      {!!activity.data?.length && <List>{activity.data.slice(0, 5).map((job) => <JobRow key={job.id} job={job} />)}</List>}
     </Section>
   )
 }

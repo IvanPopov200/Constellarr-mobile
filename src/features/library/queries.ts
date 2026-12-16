@@ -1,12 +1,12 @@
-import { useMutation, useMutationState, useQuery, useQueryClient, type MutationState, type QueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useState } from 'react'
 
 import type { ServerEvent } from '@/api/events'
 import { getMovie, listMovies, movieHistory, type Movie } from '@/api/movies'
 import { playbackSupported, type PlaybackSupport } from '@/api/playback'
-import { downloadSubtitle, finished, subtitleDetail, subtitleJob, videoStreams, type SubtitleJob, type SubtitleResult, type VideoKind } from '@/api/subtitles'
-import { getSeries, listSeries, seriesHistory, type Episode, type Series } from '@/api/tv'
+import { subtitleDetail, subtitleJobs, videoStreams, type VideoKind } from '@/api/subtitles'
+import { getSeries, listSeries, seriesHistory } from '@/api/tv'
 import { useLive, usePollInterval, useServerEvents } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 
@@ -49,7 +49,7 @@ export function useSeriesHistory(id: string) {
 export function useSubtitles(kind: VideoKind, id: string) {
   const api = useApi()
   const enabled = useSession().can('subtitles.read')
-  return useQuery({ queryKey: ['subtitles', 'detail', kind, id], queryFn: ({ signal }) => subtitleDetail(api, kind, id, signal), enabled })
+  return useQuery({ queryKey: ['subtitles', 'detail', kind, id], queryFn: ({ signal }) => subtitleDetail(api, kind, id, signal), enabled, refetchInterval: usePollInterval(libraryPoll) })
 }
 
 // Probing reads the file the server picks, so the key names that file and a new import probes again.
@@ -59,27 +59,15 @@ export function useStreams(kind: VideoKind, id: string, file: string | undefined
   return useQuery({ queryKey: ['subtitles', 'streams', kind, id, file], queryFn: ({ signal }) => videoStreams(api, kind, id, signal), enabled, staleTime: Infinity })
 }
 
-// A queued subtitle download until it is done, failed, or cancelled; job changes arrive as subtitles events.
-export function useSubtitleJob(id: string | undefined) {
+export function useSubtitleJobs(kind: VideoKind, id: string) {
   const api = useApi()
-  const poll = usePollInterval(3_000)
   return useQuery({
-    queryKey: ['subtitles', 'job', id],
-    queryFn: ({ signal }) => subtitleJob(api, id ?? '', signal),
-    enabled: Boolean(id),
-    refetchInterval: ({ state }) => (state.data && finished(state.data) ? false : poll),
+    queryKey: ['subtitles', 'jobs'],
+    queryFn: ({ signal }) => subtitleJobs(api, signal),
+    select: (jobs) => jobs.filter((job) => job.videoKind === kind && job.videoId === id),
+    enabled: useSession().can('subtitles.read'),
+    refetchInterval: usePollInterval(10_000),
   })
-}
-
-// The latest subtitle download for one video. It lives in the client's mutation cache, not the screen, so leaving the title
-// and opening it again keeps the job and the lock: busy from the request until the job has finished. Signing out clears it.
-export function useSubtitleDownload(kind: VideoKind, id: string) {
-  const api = useApi()
-  const mutationKey = ['subtitles', 'download', kind, id]
-  const { mutateAsync } = useMutation({ mutationKey, mutationFn: (result: SubtitleResult) => downloadSubtitle(api, kind, id, result), gcTime: Infinity })
-  const latest = useMutationState({ filters: { mutationKey, exact: true }, select: (mutation) => mutation.state as MutationState<SubtitleJob, Error, SubtitleResult> }).at(-1)
-  const job = useSubtitleJob(latest?.data?.id).data
-  return { start: mutateAsync, job, busy: latest?.status === 'pending' || (latest?.data !== undefined && !(job && finished(job))) }
 }
 
 // A server without playback routes, or one that refuses this sign-in, gets a disabled Play instead of a broken player;
@@ -135,9 +123,4 @@ export function useLiveProgress(movies: Movie[] | undefined, updatedAt: number) 
   // A dropped stream expires them for good, so they cannot come back if the reconnection's refetch fails.
   if (!live && overlay.percents !== noPercents) setOverlay({ since: updatedAt, percents: noPercents })
   return live && overlay.since === updatedAt ? overlay.percents : noPercents
-}
-
-// Marks episodes monitored in the cached series at once; the server's answer replaces it when the write settles.
-export function patchEpisodes(queries: QueryClient, seriesId: string, match: (episode: Episode) => boolean, monitored: boolean) {
-  queries.setQueryData<Series>(['tv', 'detail', seriesId], (series) => series && { ...series, episodes: series.episodes?.map((episode) => (match(episode) ? { ...episode, monitored } : episode)) })
 }

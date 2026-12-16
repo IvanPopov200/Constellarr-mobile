@@ -71,7 +71,7 @@ export function seriesState(series: Series): State {
   const active = running[series.status]
   if (active) return active
   if (!series.monitored) return 'unmonitored'
-  const missing = series.episodes?.length ? series.episodes.some((episode) => episodeState(episode) === 'missing') : (series.missing ?? (series.downloaded < series.total ? series.wanted : 0)) > 0
+  const missing = series.episodes?.length ? series.episodes.some((episode) => episodeState(episode) === 'missing') : (series.wantedMissing ?? series.missing ?? (series.downloaded < series.total ? series.wanted : 0)) > 0
   if (missing) return 'missing'
   if (series.wanted > 0 || series.status === 'cutoff-unmet') return 'upgrade'
   return series.downloaded > 0 ? 'downloaded' : 'soon'

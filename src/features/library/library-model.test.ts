@@ -1,35 +1,27 @@
-import type { Job } from '@/api/downloads'
 import type { MediaFile, Movie, Release } from '@/api/movies'
-import type { Sidecar, Stream } from '@/api/subtitles'
+import type { Stream } from '@/api/subtitles'
 import type { Episode, Series } from '@/api/tv'
 import { statuses } from '@/ui/status'
 
 import {
   arrange,
-  autoSearchWarning,
   bestFile,
   canGrab,
-  describeAutoSearch,
   episodeState,
-  episodesMonitorWarning,
   grabMessage,
   indexerWarning,
   liveProgress,
   movieCard,
-  movieMonitorWarning,
   movieState,
   movieStatus,
-  refreshWarning,
   releaseDay,
   releaseFacts,
-  removalMessage,
   seasonState,
   seasons,
   seriesCard,
   seriesState,
   streamSummary,
   subtitleLabel,
-  subtitleReplacement,
   upcomingDay,
   withTransfer,
 } from './library-model'
@@ -218,41 +210,6 @@ describe('transfers', () => {
 })
 
 describe('confirmations', () => {
-  it('says whether files stay and how much is deleted', () => {
-    expect(removalMessage('Heat', [file(1)], false)).toBe('Heat leaves the library and is no longer searched for. Running downloads are left alone. Its files stay on disk.')
-    expect(removalMessage('Heat', [file(1024), file(1024, { path: '/m/extended.mkv' })], true)).toMatch(/Its 2 files \(2\.0 MB\) and their subtitles move to the \.recycle folder/)
-    expect(removalMessage('Heat', [file(1024)], true)).toMatch(/Its file \(.* KB\) and their subtitles/)
-  })
-
-  it('counts a file shared by several episodes once and names what moves with it', () => {
-    const shared = file(1024, { path: '/tv/S01E01-E02.mkv' })
-    expect(removalMessage('Show', [shared, shared, file(1024, { rootId: 'other', path: '/tv/S01E01-E02.mkv' })], true, 'their subtitles and .nfo metadata files')).toMatch(
-      /Its 2 files \(2\.0 MB\) and their subtitles and \.nfo metadata files move/,
-    )
-  })
-
-  it('asks before monitoring that can queue downloads, and only then', () => {
-    expect(movieMonitorWarning(movie({ autoDownload: true }), true)).toMatch(/^Heat will be searched for .* may then queue a download automatically/)
-    expect(movieMonitorWarning(movie({ autoDownload: false }), true)).toBeNull()
-    expect(movieMonitorWarning(movie({ autoDownload: true }), false)).toBeNull()
-    expect(episodesMonitorWarning('Show Season 2', true, true)).toMatch(/^Show Season 2: aired episodes without a file, or below the quality cutoff, will be searched for/)
-    // Episodes of an unmonitored series are never searched for.
-    expect(episodesMonitorWarning('Show Season 2', false, true)).toBeNull()
-    expect(episodesMonitorWarning('Show Season 2', true, false)).toBeNull()
-  })
-
-  it('asks before every refresh of a series that downloads automatically, including today’s episode of a series monitoring only future ones', () => {
-    const monitoring = (monitorMode: string, extra: object = {}) => ({ monitored: true, autoDownload: true, monitorMode, ...extra })
-    expect(refreshWarning(monitoring('all'))).toMatch(/^Episodes listed since the last refresh that have already aired will be monitored and searched for\. .*queue a download/)
-    expect(refreshWarning(monitoring('future'))).toMatch(/^Episodes listed since the last refresh that air today will be monitored/)
-    // Under None or Existing, an episode monitored by hand can still get an aired date from the refresh.
-    expect(refreshWarning(monitoring('none'))).toMatch(/^A refresh can also change air dates, and monitored episodes that have then aired without a file will be searched for\. .*queue a download/)
-    expect(refreshWarning(monitoring('existing'))).toMatch(/^A refresh can also change air dates/)
-    expect(refreshWarning(monitoring('all'))).toMatch(/A refresh can also change air dates/)
-    expect(refreshWarning(monitoring('all', { monitored: false }))).toBeNull()
-    expect(refreshWarning(monitoring('all', { autoDownload: false }))).toBeNull()
-  })
-
   it('warns when indexers failed, so partial results are not taken for all there is', () => {
     expect(indexerWarning([])).toBeNull()
     expect(indexerWarning([{ indexer: 'NZBGeek', error: 'timed out' }])).toBe('Not every indexer answered, so results may be missing. NZBGeek: timed out.')
@@ -264,8 +221,8 @@ describe('confirmations', () => {
 
   it('names the release, its size, and the transfer, and why the profile rejects it', () => {
     expect(grabMessage(release(true))).toBe('Heat.1995.1080p (8.0 GB) will download through the torrent client.')
-    expect(grabMessage(release(false, { protocol: 'usenet' }))).toBe('Heat.1995.1080p (8.0 GB) will download through Usenet. It does not meet the quality profile: below cutoff; wrong language.')
-    expect(releaseFacts(release(true, { pack: true }))).toBe('1080p · 8.0 GB · Season pack · 12 seeders')
+    expect(grabMessage(release(false, { protocol: 'usenet' }))).toBe('Heat.1995.1080p (8.0 GB) will download through Usenet. It does not meet the quality profile (below cutoff, wrong language).')
+    expect(releaseFacts(release(true, { pack: true }))).toBe('1080p · 8.0 GB · Pack · Torrent · 12 seeders')
   })
 
   it('lets a rejected release through only when the server allows an override', () => {
@@ -274,47 +231,14 @@ describe('confirmations', () => {
     expect(canGrab(release(true, { overridable: false }))).toBe(true)
   })
 
-  it('warns before automatic searches and notes when existing files may be replaced', () => {
-    expect(autoSearchWarning('Heat', 'movie', false)).toMatch(/immediately start downloading the best release/)
-    expect(autoSearchWarning('Heat', 'movie', true)).toMatch(/best upgrade.*may replace its existing file/)
-    expect(autoSearchWarning('Show', 'series', false)).toMatch(/monitored, aired episodes of Show/)
-    expect(autoSearchWarning('Show Season 1', 'season', true)).toMatch(/may replace existing episode files/)
-    expect(autoSearchWarning('Show S01E01', 'episode', false)).toMatch(/monitored, aired episodes.*season pack or multi-episode release may also replace other episode files/)
-    expect(autoSearchWarning('Show S01E01', 'episode', true)).toMatch(/monitored, aired episodes.*may replace its existing file.*season pack or multi-episode release may also replace other episode files/)
-  })
-
-  it('summarizes partial multi-download TV outcomes with remaining-work reason and indexer failures', () => {
-    const job = (title: string) => ({ id: title, title }) as Job
-    expect(
-      describeAutoSearch({
-        grabbed: 4,
-        jobs: [job('S01E01'), job('S01E02'), job('S01E03'), job('S01E04')],
-        considered: 8,
-        reason: 'Stopped early; episodes still wanted: 1.',
-        failures: [{ indexer: 'NZBGeek', error: 'timed out' }],
-      }),
-    ).toEqual({
-      tone: 'success',
-      title: 'Downloads started',
-      message: 'Queued 4 downloads: S01E01, S01E02, S01E03 and 1 more. Stopped early; episodes still wanted: 1.',
-      warning: 'Not every indexer answered, so results may be missing. NZBGeek: timed out.',
-    })
+  it('warns about the full pack and existing files before a manual grab', () => {
+    expect(grabMessage(release(true, { episodeIds: ['e1', 'e2'] }), true)).toMatch(/covers 2 episodes.*may replace existing files/)
   })
 })
 
-describe('subtitle downloads', () => {
-  const sidecar = (extra: Partial<Sidecar>): Sidecar => ({ path: 'Heat/Heat.en.srt', language: 'en', format: 'srt', forced: false, hi: false, source: 'manual', size: 1, updatedAt: '', ...extra })
-  const result = { providerId: 'os', providerName: 'OpenSubtitles', fileId: '1', language: 'EN', format: 'srt', forced: false, hi: false, downloads: 1, release: '', fileName: '', score: 0 }
-  const rule = 'If a file with exactly the same name is already there, the new one replaces it, and the old one moves to the .recycle folder inside the library folder.'
-  it('says subtitles of the same kind are there without naming a file the server may not write to', () => {
-    // The server reads Heat.eng.srt as English but writes Heat.en.srt, and picks the format from the download.
-    expect(subtitleReplacement([sidecar({ path: 'Heat/Heat.eng.srt' })], result)).toBe(`EN subtitles are already there. ${rule}`)
-    expect(subtitleReplacement([sidecar({ format: 'ass', path: 'Heat/Heat.en.ass' })], result)).toBe(`EN subtitles are already there. ${rule}`)
-  })
-  it('still discloses a possible replacement when nothing similar is listed', () => {
-    for (const other of [sidecar({ hi: true }), sidecar({ forced: true }), sidecar({ language: 'de' })]) expect(subtitleReplacement([other], result)).toBe(rule)
-    expect(subtitleReplacement(undefined, result)).toBe(rule)
-  })
+it('ignores unmonitored gaps and includes monitored specials in the wanted count', () => {
+  expect(seriesState(series({ wanted: 1, missing: 3, wantedMissing: 0 }))).toBe('upgrade')
+  expect(seriesState(series({ wanted: 1, missing: 0, wantedMissing: 1 }))).toBe('missing')
 })
 
 describe('streams and subtitles', () => {

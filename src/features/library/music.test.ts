@@ -1,5 +1,5 @@
 import type { Album, Artist, MusicRelease } from '@/api/music'
-import { albumAutoSearchWarning, albumCount, albumGroups, albumStatus, artistStatus, monitorOption, monitorWarning, musicCount, musicItems, refreshWarning, releaseDetail, trackRows } from '@/features/library/music'
+import { albumCount, albumGroups, albumStatus, artistStatus, monitorOption, musicCount, musicItems, releaseDetail, trackRows } from '@/features/library/music'
 import { statuses } from '@/ui/status'
 
 // The status words come with their label component, whose pulse needs the native animation runtime.
@@ -131,15 +131,6 @@ describe('musicItems', () => {
   })
 })
 
-it('asks before monitoring or refreshing that can queue downloads', () => {
-  expect(monitorWarning('all', 'Björk')).toMatch(/^Every album by Björk will be monitored.*may then queue downloads automatically/)
-  expect(monitorWarning('missing', 'Björk')).toMatch(/without files will be monitored and searched for/)
-  expect(monitorWarning('future', 'Björk')).toMatch(/^New releases by Björk will be monitored and searched for/)
-  expect(monitorWarning('none', 'Björk')).toBeNull()
-  expect(refreshWarning(artist({ name: 'Björk', monitored: true, monitorOption: 'future' }))).toMatch(/^New releases by Björk found on MusicBrainz will be added as monitored albums/)
-  expect(refreshWarning(artist({ monitored: false, monitorOption: 'all' }))).toBeNull()
-})
-
 it('counts downloaded albums against the whole discography', () => {
   expect(albumCount([])).toBe('No albums yet')
   expect(albumCount([album({ size: 1 }), album({})])).toBe('1 of 2 albums')
@@ -197,12 +188,5 @@ describe('releases', () => {
   it('describes quality, size, and source', () => {
     expect(releaseDetail(release({ source: 'NZBGeek' }))).toBe('FLAC · 412 MB · NZBGeek')
     expect(releaseDetail(release({ protocol: 'torrent', seeders: 1, decision: { ...release({}).decision, format: 'mp3', lossless: false, bitrateKbps: 320 } }))).toBe('MP3 320 kbps · 412 MB · Torrent · 1 seeder')
-  })
-
-  it('explains automatic search before downloading and notes when existing tracks may be replaced', () => {
-    expect(albumAutoSearchWarning(album({ title: 'Homogenic', size: 0 }))).toBe(
-      'Constellarr will search your indexers for Homogenic and immediately start downloading the best release that fits the quality profile.',
-    )
-    expect(albumAutoSearchWarning(album({ title: 'Homogenic', size: 100 }))).toMatch(/immediately start downloading the best upgrade.*may replace its existing tracks/)
   })
 })

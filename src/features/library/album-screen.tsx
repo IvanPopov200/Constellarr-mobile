@@ -1,26 +1,20 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Pressable, StyleSheet, Switch, View, useWindowDimensions } from 'react-native'
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 
-import { errorIndexerFailures } from '@/api/movies'
-import { album as loadAlbum, coverPath, grabRelease, monitorAlbum, refreshAlbum, searchAlbum, searchAlbumAutomatically, type Album, type MusicRelease } from '@/api/music'
-import { indexerWarning, isConflict } from '@/features/library/library-model'
-import { albumAutoSearchWarning, albumStatus, describeMusicAutoSearch, plural, releaseDetail, trackRows, typeLabel } from '@/features/library/music'
-import { useMusicWrite } from '@/features/library/music-write'
+import { album as loadAlbum, coverPath, grabRelease, searchAlbum, type Album } from '@/api/music'
+import { albumStatus, plural, trackRows, typeLabel } from '@/features/library/music'
 import { libraryPoll } from '@/features/library/queries'
-import { AutoSearchOutcome } from '@/features/library/release-search'
+import { ReleaseSearch } from '@/features/library/release-search'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
-import { Button } from '@/ui/button'
-import { Callout } from '@/ui/callout'
 import { BackdropArtwork } from '@/ui/cinematic'
-import { confirm } from '@/ui/confirm'
 import { EmptyState } from '@/ui/empty-state'
 import { formatBytes, formatDuration } from '@/ui/format'
 import { List, ListRow } from '@/ui/list'
 import { Poster } from '@/ui/poster'
-import { ErrorState, QueryView } from '@/ui/query-view'
+import { QueryView } from '@/ui/query-view'
 import { routes } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
 import { SectionHeader } from '@/ui/section-header'
@@ -29,7 +23,7 @@ import { Text } from '@/ui/text'
 
 function Tracks({ album }: { album: Album }) {
   const rows = trackRows(album)
-  if (rows.length === 0) return <EmptyState title="No tracklist yet" note={album.musicBrainzId ? 'Refresh metadata to load it from MusicBrainz.' : undefined} />
+  if (rows.length === 0) return <EmptyState title="No tracklist yet" note="The server has no track information for this album yet." />
   // Missing is worth marking only beside tracks that have files; a whole missing album says so in its status.
   const partial = rows.some((row) => row.hasFile) && rows.some((row) => !row.hasFile)
   const discs = [...new Set(rows.map((row) => row.disc))]
@@ -66,132 +60,10 @@ function Tracks({ album }: { album: Album }) {
   ))
 }
 
-function Actions({ album }: { album: Album }) {
-  const client = useApi()
-  const { settle, settleDownload, fail } = useMusicWrite()
-  const monitor = useMutation({ mutationFn: async (monitored: boolean) => (await monitorAlbum(client, album.id, monitored), await settle()) })
-  const refresh = useMutation({ mutationFn: async () => (await refreshAlbum(client, album.id), await settle()), onError: fail })
-  const automatic = useMutation({
-    mutationFn: () => searchAlbumAutomatically(client, album.id),
-    onSuccess: (data) => {
-      if (data.grabbed) void settleDownload()
-    },
-    onError: (error) => {
-      if (isConflict(error)) void settleDownload()
-    },
-  })
-  const choose = useMutation({ mutationFn: () => searchAlbum(client, album.id) })
-
-  const download = (release: MusicRelease) => {
-    const override = !release.decision.allowed
-    const reasons = release.decision.reasons?.join('; ')
-    return confirm({
-      title: override ? 'Download anyway?' : `Download ${album.title}?`,
-      message: `${release.title}\n${releaseDetail(release)}\n\n${override ? `The quality profile rejects it${reasons ? `: ${reasons}` : ''}.` : 'The download starts now and the album is imported when it finishes.'}`,
-      confirmLabel: override ? 'Download anyway' : 'Download',
-      destructive: false,
-      action: async () => (await grabRelease(client, album.id, release.id, override), await settleDownload()),
-    }).then((done) => done && choose.reset())
-  }
-
-  const searchAutomatically = () => {
-    void confirm({
-      title: `Search automatically for ${album.title}?`,
-      message: albumAutoSearchWarning(album),
-      confirmLabel: 'Search and download',
-      destructive: false,
-      action: async () => {
-        choose.reset()
-        automatic.mutate()
-      },
-    })
-  }
-
-  const chooseRelease = () => {
-    automatic.reset()
-    choose.mutate()
-  }
-
-  const setMonitored = (monitored: boolean) => {
-    if (!monitored) return monitor.mutate(false, { onError: fail })
-    confirm({
-      title: `Monitor ${album.title}?`,
-      message:
-        album.size > 0
-          ? 'Constellarr will look for better releases and download one when the quality profile wants an upgrade.'
-          : 'Constellarr will search for a release and download it automatically.',
-      confirmLabel: 'Monitor',
-      destructive: false,
-      action: () => monitor.mutateAsync(true),
-    })
-  }
-
-  const releases = choose.data?.releases
-  const warning = choose.data && indexerWarning(choose.data.failures)
-  const feedback = automatic.data ? describeMusicAutoSearch(automatic.data) : undefined
-  return (
-    <>
-      <View style={styles.block}>
-        <List>
-          <ListRow
-            title="Monitor"
-            trailing={<Switch value={monitor.isPending ? monitor.variables : album.monitored} disabled={monitor.isPending} onValueChange={setMonitored} trackColor={{ true: colors.success }} />}
-          />
-        </List>
-        <Button label="Search automatically" busy={automatic.isPending} disabled={choose.isPending} onPress={searchAutomatically} />
-        <Button label="Choose a release" variant="outline" busy={choose.isPending} disabled={automatic.isPending} onPress={chooseRelease} />
-        {album.musicBrainzId !== '' && <Button label="Refresh metadata" variant="outline" busy={refresh.isPending} onPress={() => refresh.mutate()} />}
-      </View>
-      <AutoSearchOutcome feedback={feedback} error={automatic.error} onRetry={searchAutomatically} />
-      {choose.isError && (
-        <>
-          <ErrorState error={choose.error} onRetry={chooseRelease} />
-          {indexerWarning(errorIndexerFailures(choose.error)) && <Callout tone="warning">{indexerWarning(errorIndexerFailures(choose.error))}</Callout>}
-        </>
-      )}
-      {releases && (
-        <View style={styles.block}>
-          <SectionHeader title="Releases" />
-          {warning && <Callout tone="warning">{warning}</Callout>}
-          {releases.length === 0 ? (
-            <EmptyState title="No releases found" note="The indexers found nothing for this album." />
-          ) : (
-            <List>
-              {releases.map((release) => {
-                const reasons = release.decision.reasons?.join('; ')
-                return (
-                  <ListRow
-                    key={release.id}
-                    wrap
-                    title={release.title}
-                    disabled={!release.decision.allowed && !release.decision.overridable}
-                    onPress={() => void download(release)}
-                    subtitle={
-                      <View>
-                        <Text variant="label" tone="mutedForeground">
-                          {releaseDetail(release)}
-                        </Text>
-                        {!release.decision.allowed && reasons ? (
-                          <Text variant="label" tone="faintForeground">
-                            {reasons}
-                          </Text>
-                        ) : null}
-                      </View>
-                    }
-                  />
-                )
-              })}
-            </List>
-          )}
-        </View>
-      )}
-    </>
-  )
-}
-
 function AlbumView({ album }: { album: Album }) {
   const { can } = useSession()
   const router = useRouter()
+  const client = useApi()
   const { width } = useWindowDimensions()
   const rows = trackRows(album)
   const seconds = rows.reduce((total, row) => total + row.duration, 0)
@@ -226,15 +98,18 @@ function AlbumView({ album }: { album: Album }) {
               </Text>
             )}
             <StatusLabel status={albumStatus(album)} wrap />
-            {!can('library.write') && (
-              <Text variant="label" tone="mutedForeground">
-                {album.monitored ? 'Monitored' : 'Not monitored'}
-              </Text>
-            )}
           </View>
         </View>
       </View>
-      {can('library.write') && <Actions album={album} />}
+      {can('library.write') && (
+        <ReleaseSearch
+          label="Choose a release"
+          root="music"
+          search={() => searchAlbum(client, album.id)}
+          grab={(release) => grabRelease(client, album.id, release.id, !release.decision.allowed)}
+          hasFiles={album.size > 0}
+        />
+      )}
       <Tracks album={album} />
     </>
   )
