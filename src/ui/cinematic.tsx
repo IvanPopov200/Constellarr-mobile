@@ -1,5 +1,5 @@
 import { Image } from 'expo-image'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { FlatList, PixelRatio, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 
 import { useApi } from '@/session/session'
@@ -18,7 +18,7 @@ const heroScrim = 'linear-gradient(180deg, rgba(10,10,11,0.34) 0%, rgba(10,10,11
 const cardScrim = 'linear-gradient(180deg, rgba(10,10,11,0.18) 0%, rgba(10,10,11,0.10) 32%, rgba(10,10,11,0.78) 76%, rgba(10,10,11,0.96) 100%)'
 
 // Full-bleed backdrop artwork with a dark vignette gradient that melts into the screen canvas.
-// Falls back to a softly blurred poster when no landscape backdrop is available.
+// Upgrades TMDB w780 backdrops to w1280 on sharp screens and falls back to a blurred poster on failure.
 export function BackdropArtwork({
   backdrop,
   poster,
@@ -31,13 +31,23 @@ export function BackdropArtwork({
   framed?: boolean
 }) {
   const { authorized } = useApi()
+  const [failed, setFailed] = useState<string>()
   const pixels = width * PixelRatio.get()
-  const landscape = artworkSource(authorized, backdrop, pixels)
-  const fallback = !landscape ? artworkSource(authorized, poster, 128) : null
+  const sharp = backdrop && pixels > 780 ? backdrop.replace('/api/v1/tmdb-image/w780/', '/api/v1/tmdb-image/w1280/') : backdrop
+  const landscape = artworkSource(authorized, sharp, pixels)
+  const showLandscape = landscape && failed !== landscape.uri
+  const fallback = !showLandscape ? artworkSource(authorized, poster, 128) : null
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdropBase]}>
-      {landscape ? (
-        <Image source={landscape} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" transition={250} />
+      {showLandscape ? (
+        <Image
+          source={landscape}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          contentPosition="top"
+          transition={250}
+          onError={() => setFailed(landscape.uri)}
+        />
       ) : fallback ? (
         <Image source={fallback} style={[StyleSheet.absoluteFill, styles.blurredPoster]} contentFit="cover" blurRadius={28} transition={250} />
       ) : null}

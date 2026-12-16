@@ -3,10 +3,11 @@ import { parseEvents, streamEvents, type ServerEvent } from '@/api/events'
 
 describe('parseEvents', () => {
   it('reads changes, progress, and resync, and skips comments and unknown topics', () => {
-    const text = ': connected\n\nevent: movies\ndata: {"id":"m1"}\n\nevent: torrents\ndata: {}\n\nevent: progress\ndata: {"topic":"torrents","id":"t1","state":"downloading","percent":42.5,"bytesPerSecond":1048576,"remainingSeconds":90}\n\nevent: weather\ndata: {}\n\nevent: resync\ndata: {}\n\n'
+    const text = ': connected\n\nevent: movies\ndata: {"id":"m1"}\n\nevent: recommendations\ndata: {}\n\nevent: torrents\ndata: {}\n\nevent: progress\ndata: {"topic":"torrents","id":"t1","state":"downloading","percent":42.5,"bytesPerSecond":1048576,"remainingSeconds":90}\n\nevent: weather\ndata: {}\n\nevent: resync\ndata: {}\n\n'
     expect(parseEvents(text)).toEqual({
       events: [
         { topic: 'movies', id: 'm1' },
+        { topic: 'recommendations', id: undefined },
         { topic: 'torrents', id: undefined },
         { topic: 'progress', transfer: { topic: 'torrents', id: 't1', state: 'downloading', percent: 42.5, bytesPerSecond: 1048576, remainingSeconds: 90 } },
         { topic: 'resync' },

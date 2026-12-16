@@ -1,28 +1,33 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
 import { useState, type ReactElement } from 'react'
-import { FlatList, Pressable, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
 
 import { artists, type Album, type Artist } from '@/api/music'
+import { AlbumDiscover } from '@/features/library/album-discover'
 import { AlbumTile } from '@/features/library/album-tile'
-import { albumCount, artistStatus, musicCount, musicItems, type MusicView } from '@/features/library/music'
+import { albumCount, artistStatus, musicCount, musicItems, unmonitoredAlbums, type MusicView } from '@/features/library/music'
 import { libraryPoll } from '@/features/library/queries'
-import { useApi } from '@/session/session'
 import { usePollInterval } from '@/session/live'
+import { useApi, useSession } from '@/session/session'
 import { colors, space } from '@/theme/tokens'
 import { Avatar } from '@/ui/avatar'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
+import { ChipRow } from '@/ui/cinematic'
 import { EmptyState } from '@/ui/empty-state'
 import { describeError } from '@/ui/errors'
 import { posterGrid } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
+import { Recommendations } from '@/ui/recommendations'
 import { routes } from '@/ui/routes'
 import { SearchInput } from '@/ui/search-input'
-import { Segmented } from '@/ui/segmented'
+import { SectionHeader } from '@/ui/section-header'
 import { SkeletonPosters } from '@/ui/skeleton'
 import { StatusLabel, statuses } from '@/ui/status'
 import { Text } from '@/ui/text'
+
+type MusicTab = MusicView | 'discover'
 
 const isArtist = (item: Album | Artist): item is Artist => !('artistId' in item)
 
@@ -54,23 +59,67 @@ const RowGap = () => <View style={styles.rowGap} />
 // of its own list and passes its segment control as header, which scrolls with the covers.
 export function MusicLibrary({ header }: { header?: ReactElement }) {
   const client = useApi()
+  const queries = useQueryClient()
+  const { can } = useSession()
   // Change events keep it current; it polls only while the event stream is down.
   const query = useQuery({ queryKey: ['music', 'artists'], queryFn: ({ signal }) => artists(client, signal), refetchInterval: usePollInterval(libraryPoll) })
-  const [view, setView] = useState<MusicView>('albums')
+  const [view, setView] = useState<MusicTab>('albums')
   const [search, setSearch] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const { columns, width, gap } = posterGrid(useWindowDimensions().width)
 
   const library = query.data ?? []
-  const items = musicItems(library, view, search)
   const count = (of: MusicView) => musicCount(library, of)
   const searching = search.trim() !== ''
+  const tabs: { value: MusicTab; label: string; count?: number }[] = [
+    { value: 'albums', label: 'Albums', count: library.length > 0 ? count('albums') : undefined },
+    { value: 'artists', label: 'Artists', count: library.length > 0 ? count('artists') : undefined },
+    { value: 'wanted', label: 'Wanted', count: library.length > 0 ? count('wanted') : undefined },
+    { value: 'discover', label: 'Discover' },
+  ]
 
   const refresh = async () => {
     setRefreshing(true)
-    await query.refetch()
+    await Promise.all([query.refetch(), queries.invalidateQueries({ queryKey: ['recommendations', 'music'] })])
     setRefreshing(false)
   }
+
+  if (view === 'discover') {
+    const missingFromArtists = unmonitoredAlbums(library)
+    return (
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={styles.discoverContent}
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} />}>
+        {header}
+        <ChipRow options={tabs} value={view} onChange={setView} />
+        <Recommendations
+          scope="music"
+          empty={
+            !can('requests.write') && missingFromArtists.length === 0 ? (
+              <EmptyState title="Discover music" note="Personalized album picks appear here when enabled in the main app." />
+            ) : undefined
+          }
+        />
+        <AlbumDiscover />
+        {missingFromArtists.length > 0 ? (
+          <View style={styles.section}>
+            <SectionHeader title="From your artists" />
+            <View style={[styles.grid, { gap }]}>
+              {missingFromArtists.map((album) => (
+                <AlbumTile key={album.id} album={album} subtitle={[album.artistName, album.year > 0 ? String(album.year) : ''].filter(Boolean).join(' · ')} width={width} />
+              ))}
+            </View>
+          </View>
+        ) : null}
+      </ScrollView>
+    )
+  }
+
+  const items = musicItems(library, view, search)
 
   return (
     <FlatList<Album | Artist>
@@ -90,19 +139,9 @@ export function MusicLibrary({ header }: { header?: ReactElement }) {
       ListHeaderComponent={
         <View style={styles.header}>
           {header}
+          <ChipRow options={tabs} value={view} onChange={setView} />
           {library.length > 0 && (
-            <>
-              <SearchInput value={search} onChangeText={setSearch} placeholder={view === 'artists' ? 'Search artists' : 'Search albums and artists'} />
-              <Segmented
-                value={view}
-                onChange={setView}
-                options={[
-                  { value: 'albums', label: 'Albums', count: count('albums') },
-                  { value: 'artists', label: 'Artists', count: count('artists') },
-                  { value: 'wanted', label: 'Wanted', count: count('wanted') },
-                ]}
-              />
-            </>
+            <SearchInput value={search} onChangeText={setSearch} placeholder={view === 'artists' ? 'Search artists' : 'Search albums and artists'} />
           )}
           {query.isError && items.length > 0 && (
             <Callout tone="warning" title={describeError(query.error).title}>
@@ -115,7 +154,11 @@ export function MusicLibrary({ header }: { header?: ReactElement }) {
         <QueryView
           query={query}
           loading={<SkeletonPosters square count={12} label="Loading music" />}
-          empty={{ when: (data) => data.length === 0, title: 'No music yet', note: 'Add artists and albums from the web app.' }}>
+          empty={{
+            when: (data) => data.length === 0,
+            title: 'No music yet',
+            note: can('requests.write') ? 'Switch to Discover to request albums, or add artists in the web app.' : 'Add artists and albums from the web app.',
+          }}>
           {() =>
             searching ? (
               <EmptyState title={`Nothing matches “${search.trim()}”`} action={<Button label="Clear search" variant="outline" onPress={() => setSearch('')} />} />
@@ -132,7 +175,10 @@ export function MusicLibrary({ header }: { header?: ReactElement }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { padding: space.lg },
+  discoverContent: { padding: space.lg, paddingBottom: space.xxl, gap: space.lg },
   header: { gap: space.md, marginBottom: space.lg },
+  section: { gap: space.md },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
   rowGap: { height: space.xl },
   artist: { gap: 2, alignItems: 'center' },
   pressed: { opacity: 0.7 },

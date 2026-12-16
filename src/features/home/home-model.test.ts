@@ -179,7 +179,7 @@ describe('needs attention', () => {
       ['usenet:c', 'Heat', 'The library could not import this download.'],
       ['torrent:e', 'Severance.S01E02', 'No space left'],
       ['usenet:a', 'Heat.1995.1080p', 'Missing segments'],
-      ['failures', '1 more failed download', 'Open Downloads to retry them.'],
+      ['failures', '1 more failed download', 'Open Downloads for details.'],
     ])
     expect(items).toHaveLength(shownFailures + 1)
     expect(items[0].href).toEqual({ pathname: '/downloads/[protocol]/[id]', params: { protocol: 'usenet', id: 'c' } })

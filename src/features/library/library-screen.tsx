@@ -173,7 +173,7 @@ function Grid({ kind, header, query, onQuery, source, cards, percents }: GridPro
           empty={{
             when: (data) => data.length === 0,
             title: kind === 'movie' ? 'No movies yet' : 'No series yet',
-            note: 'Add titles from Explore or the web app.',
+            note: 'Request titles from Explore or add them in the web app.',
           }}>
           {() => (
             <EmptyState

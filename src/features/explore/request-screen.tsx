@@ -176,7 +176,7 @@ export function RequestScreen() {
                 ) : null}
               </List>
               {library ? <Button label="Open in library" variant="outline" onPress={() => router.push(library)} /> : null}
-              {expand && <Button label="Request more seasons" variant="outline" onPress={() => router.push(routes.seriesRequest(request.providerId))} />}
+              {expand && <Button label="Request more seasons" variant="outline" onPress={() => router.push(routes.exploreTitle('tv', request.providerId))} />}
               {canApprove && can('requests.approve') && decisions(request.status).approve ? <Decision key={request.status} request={request} reload={detail.isError ? { retry: () => void detail.refetch(), retrying: detail.isFetching } : undefined} /> : null}
               <Comments request={request} comments={comments} />
               {events.length > 0 && (

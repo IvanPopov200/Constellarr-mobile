@@ -230,7 +230,7 @@ export function attentionItems({ alerts = [], jobs = [], torrents = [], diskHold
   ].sort((a, b) => time(b.at) - time(a.at) || a.key.localeCompare(b.key))
   items.push(...failures.slice(0, shownFailures).map(({ at: _, ...item }) => item))
   const more = failures.length - shownFailures
-  if (more > 0) items.push({ key: 'failures', title: `${more} more failed ${more === 1 ? 'download' : 'downloads'}`, detail: 'Open Downloads to retry them.', tone: 'destructive', href: downloadsHref })
+  if (more > 0) items.push({ key: 'failures', title: `${more} more failed ${more === 1 ? 'download' : 'downloads'}`, detail: 'Open Downloads for details.', tone: 'destructive', href: downloadsHref })
   return items
 }
 

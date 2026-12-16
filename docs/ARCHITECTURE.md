@@ -29,6 +29,7 @@ than building a local version.
 | Icons | `Icon` (`ui/icon`): name the SF Symbol and the Material Symbol |
 | Sizes, speeds, durations, dates | `ui/format`: `formatBytes`, `formatSpeed`, `formatDuration`, `formatDate`, `formatTime`, `formatRelative` |
 | Buttons, text, fields, empty states | `Button`, `Text`, `TextField`, `EmptyState` |
+| Personalized picks (Explore and Music) | `Recommendations` (`ui/recommendations`), reading `recommendations.ts` |
 
 A screen names itself with `<Stack.Screen options={{ title }} />`. Long lists
 (a whole library) render in a `FlatList`, not inside `Screen`.
@@ -171,4 +172,4 @@ A feature adds its detail routes inside its folder in the shared group
 | Player | `src/player`, `src/features/player` | `playback.ts` |
 
 Shared and changed only with care: `src/ui`, `src/theme`, `src/session`,
-`src/api/client.ts`, `events.ts`, and `query-keys.ts`.
+`src/api/client.ts`, `events.ts`, `query-keys.ts`, and `recommendations.ts`.

@@ -84,3 +84,11 @@ export async function approveRequest(client: ApiClient, request: MediaRequest, m
 export const declineRequest = (client: ApiClient, id: string, reason: string) => client.post<MediaRequest>(path(id, 'reject'), { reason: reason.trim() })
 
 export const commentOnRequest = (client: ApiClient, id: string, body: string) => client.post<RequestComment>(path(id, 'comments'), { body: body.trim() })
+
+export type AlbumResult = { title: string; year: number; providerId: string; poster: string }
+
+export const findAlbums = async (client: ApiClient, q: string, signal?: AbortSignal) =>
+  list((await client.get<{ results: AlbumResult[] }>('/requests/discover', { query: { type: 'music', q: q.trim() }, signal })).results)
+
+export const requestAlbum = (client: ApiClient, album: AlbumResult) =>
+  client.post<MediaRequest>('/requests', { mediaType: 'music', provider: 'music', providerId: album.providerId, title: album.title, year: album.year, poster: album.poster })

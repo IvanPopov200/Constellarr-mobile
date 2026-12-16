@@ -12,13 +12,13 @@ import { confirm, notify } from '@/ui/confirm'
 import { routes } from '@/ui/routes'
 import { Text } from '@/ui/text'
 
-export function RequestButton({ card, seasons, compact = false }: { card: ExploreCard; seasons?: TitleView['seasons']; compact?: boolean }) {
+export function RequestButton({ card, seasons, compact = false, pill = false }: { card: ExploreCard; seasons?: TitleView['seasons']; compact?: boolean; pill?: boolean }) {
   const { can } = useSession()
   if (!canRequest(card, can)) return null
-  return <RequestForm key={`${card.mediaType}-${card.tmdbId}-${card.requestId}-${card.requestSeasons}`} card={card} seasons={seasons} compact={compact} />
+  return <RequestForm key={`${card.mediaType}-${card.tmdbId}-${card.requestId}-${card.requestSeasons}`} card={card} seasons={seasons} compact={compact} pill={pill} />
 }
 
-function RequestForm({ card, seasons, compact }: { card: ExploreCard; seasons?: TitleView['seasons']; compact: boolean }) {
+function RequestForm({ card, seasons, compact, pill }: { card: ExploreCard; seasons?: TitleView['seasons']; compact: boolean; pill: boolean }) {
   const client = useApi()
   const { can } = useSession()
   const queries = useQueryClient()
@@ -31,7 +31,15 @@ function RequestForm({ card, seasons, compact }: { card: ExploreCard; seasons?: 
   const submit = useMutation({ mutationFn: () => requestTitle(client, card.mediaType, card.tmdbId, picked) })
 
   if (series && compact) {
-    return <Button label="Choose seasons" size="sm" variant="outline" onPress={() => router.push(routes.exploreTitle('tv', card.tmdbId))} />
+    return (
+      <Button
+        label="Choose seasons"
+        size="sm"
+        pill={pill}
+        variant={pill ? 'primary' : 'outline'}
+        onPress={() => router.push(routes.exploreTitle('tv', card.tmdbId))}
+      />
+    )
   }
 
   const toggle = (number: number) => {
@@ -93,7 +101,8 @@ function RequestForm({ card, seasons, compact }: { card: ExploreCard; seasons?: 
         label={expanding ? 'Expand request' : compact ? 'Request' : series && !picked ? 'Request whole series' : 'Request title'}
         {...(compact ? { accessibilityLabel: `Request ${card.title}` } : {})}
         size={compact ? 'sm' : 'md'}
-        variant={compact ? 'outline' : 'primary'}
+        pill={pill}
+        variant={compact && !pill ? 'outline' : 'primary'}
         disabled={unchanged}
         busy={busy}
         onPress={ask}

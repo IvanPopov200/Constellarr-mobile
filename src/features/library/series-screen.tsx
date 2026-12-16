@@ -52,7 +52,7 @@ function SeriesDetail({ series }: { series: Series }) {
       <MetadataDetails metadata={series.metadata} />
       {can('requests.write') && series.metadata.imdbId && series.status !== 'available' && (
         <List>
-          <ListRow title="Request seasons" href={routes.seriesRequest(series.metadata.imdbId)} chevron />
+          <ListRow title="Request seasons" href={routes.exploreTitle('tv', series.metadata.imdbId)} chevron />
         </List>
       )}
       <Section title="Seasons">

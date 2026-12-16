@@ -78,6 +78,15 @@ export function musicCount(artists: Artist[], view: MusicView) {
   return view === 'albums' ? albums.length : albums.filter(isWanted).length
 }
 
+// Unmonitored catalog albums by artists already in the library, sorted newest first.
+export function unmonitoredAlbums(artists: Artist[], limit = 18): Album[] {
+  return artists
+    .flatMap((artist) => artist.albums ?? [])
+    .filter((album) => album.size === 0 && !album.monitored && album.status === 'unmonitored')
+    .sort((left, right) => right.year - left.year || left.artistName.localeCompare(right.artistName) || left.title.localeCompare(right.title))
+    .slice(0, limit)
+}
+
 // "3 of 5 albums" until everything is downloaded, then "5 albums".
 export function albumCount(albums: Album[]) {
   if (albums.length === 0) return 'No albums yet'

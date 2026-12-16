@@ -1,5 +1,5 @@
 import { createClient } from '@/api/client'
-import { approveRequest, commentOnRequest, declineRequest, getRequest, listRequests, type MediaRequest } from '@/api/requests'
+import { approveRequest, commentOnRequest, declineRequest, findAlbums, getRequest, listRequests, requestAlbum, type MediaRequest } from '@/api/requests'
 
 function server(answer: unknown) {
   const calls: { url: string; method: string; body?: unknown }[] = []
@@ -78,4 +78,15 @@ it.each([{ seasons: [] }, { seasons: [1, 2] }, { status: 'approving' as const }]
   const { client, calls } = server({ request: { ...shown, ...change } })
   await expect(approveRequest(client, shown, true)).rejects.toMatchObject({ status: 409 })
   expect(calls.map((call) => call.method)).toEqual(['GET'])
+})
+
+it('searches and requests albums against the discovery endpoints', async () => {
+  const album = { title: 'Discovery', year: 2001, providerId: 'mb-1', poster: '/api/v1/cover.jpg' }
+  const { client, calls } = server({ results: [album], id: 'r-album' })
+  expect(await findAlbums(client, '  daft punk ')).toEqual([album])
+  await requestAlbum(client, album)
+  expect(calls.map(({ method, url, body }) => [method, decodeURIComponent(url), body])).toEqual([
+    ['GET', 'http://nas:8080/api/v1/requests/discover?type=music&q=daft punk', undefined],
+    ['POST', 'http://nas:8080/api/v1/requests', { mediaType: 'music', provider: 'music', providerId: 'mb-1', title: 'Discovery', year: 2001, poster: '/api/v1/cover.jpg' }],
+  ])
 })

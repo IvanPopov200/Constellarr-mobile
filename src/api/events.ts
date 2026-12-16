@@ -3,7 +3,7 @@ import { fetch as streamingFetch } from 'expo/fetch'
 import { ApiError, redirection, type ApiClient } from '@/api/client'
 
 // Topics of GET /api/v1/events (backend/internal/events); the server sends only those the account may read.
-export type ChangeTopic = 'downloads' | 'torrents' | 'movies' | 'tv' | 'music' | 'subtitles' | 'requests' | 'alerts'
+export type ChangeTopic = 'downloads' | 'torrents' | 'movies' | 'tv' | 'music' | 'subtitles' | 'requests' | 'recommendations' | 'alerts'
 
 // Live state of one Usenet download (topic "downloads") or torrent ("torrents"), at most once a second per transfer.
 export type Transfer = {
@@ -24,7 +24,7 @@ export type Transfer = {
 // stale. account (the account's permissions changed) and signed-out (the token stopped working) are Constellarr-backlog#43.
 export type ServerEvent = { topic: ChangeTopic; id?: string } | { topic: 'progress'; transfer: Transfer } | { topic: 'resync' | 'account' | 'signed-out' }
 
-const topics = new Set(['downloads', 'torrents', 'movies', 'tv', 'music', 'subtitles', 'requests', 'alerts', 'progress', 'resync', 'account', 'signed-out'])
+const topics = new Set(['downloads', 'torrents', 'movies', 'tv', 'music', 'subtitles', 'requests', 'recommendations', 'alerts', 'progress', 'resync', 'account', 'signed-out'])
 const signals = new Set(['resync', 'account', 'signed-out'])
 
 // Splits server-sent event text into complete events and the unfinished tail to carry into the next chunk.

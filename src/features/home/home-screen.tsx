@@ -13,6 +13,7 @@ import { SkeletonRows } from '@/ui/skeleton'
 import { homeSections, homeView, isoDay, type Sections } from '@/features/home/home-model'
 import { useHome } from '@/features/home/queries'
 import { Attention, ComingUp, Downloading, ExploreHomeRail, HomeSpotlight, JellyfinRail, PartView, RecentRail, SectionState, YourRequests } from '@/features/home/sections'
+import { WatchTonight } from '@/features/home/watch-tonight'
 
 const shownTransfers = 5
 
@@ -57,6 +58,7 @@ function Home({ sections }: { sections: Sections }) {
       {view.spotlight && <HomeSpotlight spotlight={view.spotlight} />}
       {view.continueWatching.length > 0 && <JellyfinRail title="Continue watching" items={view.continueWatching} resume />}
       {view.nextUp.length > 0 && <JellyfinRail title="Next up" items={view.nextUp} resume={false} />}
+      {sections.recent && <WatchTonight movies={home.movies.data ?? []} series={home.series.data ?? []} />}
 
       {view.attention.length > 0 && <Attention items={view.attention} />}
       {view.alertsError ? (
