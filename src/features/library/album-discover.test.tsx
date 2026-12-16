@@ -9,7 +9,7 @@ const mockPush = jest.fn()
 const mockFetch = jest.fn(async (url: string, init?: RequestInit) => {
   const path = new URL(url).pathname
   if (init?.method === 'POST' && path === '/api/v1/requests') return new Response(JSON.stringify({ id: 'req-album-1' }))
-  return new Response(JSON.stringify({ results: [{ title: 'Discovery', year: 2001, providerId: 'mb-1', poster: '/api/v1/cover.jpg' }] }))
+  return new Response(JSON.stringify({ albums: [{ musicBrainzId: 'mb-1', title: 'Discovery', artistName: 'Daft Punk', year: 2001 }] }))
 })
 const mockClient = createClient({ serverURL: 'http://nas:8080', token: 't' }, mockFetch as unknown as typeof fetch)
 
@@ -61,7 +61,6 @@ it('searches MusicBrainz albums and sends a confirmed music request', async () =
     providerId: 'mb-1',
     title: 'Discovery',
     year: 2001,
-    poster: '/api/v1/cover.jpg',
   })
 })
 

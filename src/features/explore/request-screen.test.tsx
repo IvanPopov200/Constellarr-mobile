@@ -43,7 +43,7 @@ async function open() {
       <RequestScreen />
     </QueryClientProvider>,
   )
-  return { recheck, settled: () => waitFor(() => expect(queries.isFetching()).toBe(0)), done: () => (stop(), queries.clear()) }
+  return { queries, recheck, settled: () => waitFor(() => expect(queries.isFetching()).toBe(0)), done: () => (stop(), queries.clear()) }
 }
 
 // Answers the open alert; the wait lets TanStack Query's batched notifications land inside act.
@@ -153,6 +153,32 @@ it('approves manually only after confirmation and opens the library entry to cho
   await settled()
   expect(mockFetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body).toBe('{"search":"manual"}')
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/movies/[id]', params: { id: 'm1' } })
+  done()
+  alert.mockRestore()
+})
+
+it('rejects approval when a live refresh widens the request while the confirmation alert is open', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined)
+  let current = { ...pending, mediaType: 'tv', title: 'Dark', seasons: [1] }
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname.replace('/api/v1', '')
+    if (init?.method === 'POST') return new Response(JSON.stringify(current))
+    if (path === '/requests/r1') return new Response(JSON.stringify({ request: current, comments: [], events: [], canApprove: true }))
+    return new Response('null')
+  })
+  const { queries, settled, done } = await open()
+  void fireEvent.press(await screen.findByText('Approve'))
+  await waitFor(() => expect(alert).toHaveBeenCalledTimes(1))
+  // Requester expands the pending request and a live refresh updates the screen before the alert is answered.
+  current = { ...current, seasons: [1, 2] }
+  await act(async () => {
+    await queries.refetchQueries({ queryKey: ['requests', 'detail', 'r1'] })
+  })
+  await screen.findByText('Seasons 1, 2')
+  await press('Approve')
+  expect(alert).toHaveBeenLastCalledWith('Approve failed', expect.stringMatching(/changed/i))
+  expect(mockFetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+  await settled()
   done()
   alert.mockRestore()
 })

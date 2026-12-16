@@ -11,7 +11,6 @@ import {
   requestPick,
   visiblePicks,
   type Candidate,
-  type Recommendation,
   type Scope,
   type TailoredView,
 } from '@/api/recommendations'
@@ -37,10 +36,10 @@ type PickProps = {
   recommendation: string
   dismissing: boolean
   onDismiss: (index: number) => void
-  onUpdated: (rec: Recommendation) => void
+  onAccepted: (index: number) => void
 }
 
-function PickCard({ candidate, index, recommendation, dismissing, onDismiss, onUpdated }: PickProps) {
+function PickCard({ candidate, index, recommendation, dismissing, onDismiss, onAccepted }: PickProps) {
   const { can } = useSession()
   const client = useApi()
   const queries = useQueryClient()
@@ -58,7 +57,7 @@ function PickCard({ candidate, index, recommendation, dismissing, onDismiss, onU
       destructive: false,
       action: async () => {
         const result = await request.mutateAsync()
-        if (result.recommendation) onUpdated(result.recommendation)
+        onAccepted(index)
         void queries.invalidateQueries({ queryKey: ['recommendations'] })
         void queries.invalidateQueries({ queryKey: ['requests'] })
         void queries.invalidateQueries({ queryKey: ['explore'] })
@@ -146,11 +145,24 @@ export function Recommendations({ scope, empty }: { scope: Scope; empty?: ReactN
     },
   })
 
+  // Patch only the acted-on index; raw dismiss/accept responses skip the tailored view's ownership filtering.
+  const markCandidate = (id: string, index: number, patch: Partial<Pick<Candidate, 'dismissed' | 'accepted'>>) => {
+    queries.setQueryData<TailoredView | null>(queryKey, (current) => {
+      if (!current?.recommendation || current.recommendation.id !== id) return current
+      return {
+        ...current,
+        recommendation: {
+          ...current.recommendation,
+          candidates: current.recommendation.candidates.map((candidate, candidateIndex) => (candidateIndex === index ? { ...candidate, ...patch } : candidate)),
+        },
+      }
+    })
+  }
+
   const dismiss = useMutation({
     mutationFn: ({ id, index }: { id: string; index: number }) => dismissPick(client, id, index),
-    onSuccess: (updated) => {
-      if (updated) queries.setQueryData<TailoredView | null>(queryKey, (current) => (current ? { ...current, recommendation: updated } : current))
-      else void queries.invalidateQueries({ queryKey })
+    onSuccess: (_updated, { id, index }) => {
+      markCandidate(id, index, { dismissed: true })
     },
     onError: (error) => {
       notify('Could not dismiss pick', describeError(error).note)
@@ -195,10 +207,6 @@ export function Recommendations({ scope, empty }: { scope: Scope; empty?: ReactN
     </Pressable>
   )
 
-  const updateRecommendation = (updated: Recommendation) => {
-    queries.setQueryData<TailoredView | null>(queryKey, (current) => (current ? { ...current, recommendation: updated } : current))
-  }
-
   return (
     <View style={styles.block}>
       {id && picks.length > 0 ? (
@@ -214,7 +222,7 @@ export function Recommendations({ scope, empty }: { scope: Scope; empty?: ReactN
                 recommendation={id}
                 dismissing={dismiss.isPending && dismiss.variables?.index === item.index}
                 onDismiss={(index) => dismiss.mutate({ id, index })}
-                onUpdated={updateRecommendation}
+                onAccepted={(index) => markCandidate(id, index, { accepted: true })}
               />
             )}
           />

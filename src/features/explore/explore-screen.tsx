@@ -134,7 +134,7 @@ export function ExploreScreen() {
               empty={{ when: (data) => data.rows.length === 0, title: 'Nothing to explore yet', note: 'TMDB lists appear here once the server has loaded them.' }}>
               {() => (
                 <>
-                  {showHero && <SpotlightCarousel cards={curated.heroSlides} />}
+                  {showHero && <SpotlightCarousel slides={curated.heroSlides} />}
                   {Platform.OS === 'web' && showHero && <SearchInput value={search} onChangeText={setSearch} placeholder="Search movies and TV" />}
                   <View style={styles.filters}>
                     <ChipRow options={filterOptions} value={filter} onChange={setFilter} />

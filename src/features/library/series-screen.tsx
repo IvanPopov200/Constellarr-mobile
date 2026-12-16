@@ -34,6 +34,8 @@ function SeriesDetail({ series }: { series: Series }) {
   const files = episodes.flatMap((episode) => usableFiles(episode.files))
   const grouped = seasons(episodes)
   const regular = grouped.filter(({ season }) => season > 0).length
+  // A partially monitored series reports status "available" once its monitored episodes finish, even when other seasons are missing.
+  const incomplete = series.status !== 'available' || series.total === 0 || series.downloaded < series.total || (series.metadata.totalSeasons ?? 0) > regular
   const write = can('library.write')
   const { year, rating } = series.metadata
 
@@ -50,7 +52,7 @@ function SeriesDetail({ series }: { series: Series }) {
       />
       {series.metadata.plot ? <Text style={{ color: 'rgba(245,245,247,0.88)', lineHeight: 23 }}>{series.metadata.plot}</Text> : null}
       <MetadataDetails metadata={series.metadata} />
-      {can('requests.write') && series.metadata.imdbId && series.status !== 'available' && (
+      {can('requests.write') && series.metadata.imdbId && incomplete && (
         <List>
           <ListRow title="Request seasons" href={routes.exploreTitle('tv', series.metadata.imdbId)} chevron />
         </List>

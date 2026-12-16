@@ -49,7 +49,7 @@ export const activeRequest = (card: Pick<ExploreCard, 'requestId' | 'requestStat
 export function canRequest(card: ExploreCard, can: (permission: Permission) => boolean) {
   if (!can('requests.write') || card.requestStatus === 'approving') return false
   if (activeRequest(card)) return card.mediaType === 'tv' && !!card.requestSeasons?.length
-  return !card.libraryId || (card.mediaType === 'tv' && card.libraryStatus !== 'available')
+  return !card.libraryId || card.mediaType === 'tv'
 }
 
 export function seasonScope(seasons?: number[]) {

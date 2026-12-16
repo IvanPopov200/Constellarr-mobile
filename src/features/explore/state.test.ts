@@ -28,6 +28,7 @@ describe('canRequest', () => {
     ['requester', { libraryId: 'm1' }, false],
     ['requester', { requestId: 'r1', requestStatus: 'rejected' }, true],
     ['requester', { mediaType: 'tv', libraryId: 't1', libraryStatus: 'wanted' }, true],
+    ['requester', { mediaType: 'tv', libraryId: 't1', libraryStatus: 'available' }, true],
     ['requester', { mediaType: 'tv', requestId: 'r1', requestStatus: 'available', requestSeasons: [2] }, true],
     ['requester', { mediaType: 'tv', requestId: 'r1', requestStatus: 'approving', requestSeasons: [2] }, false],
   ] as const)('checks the %s permission and current request %p', (role, card, allowed) => {

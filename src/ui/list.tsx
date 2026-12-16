@@ -38,13 +38,8 @@ type RowProps = {
 export function ListRow({ title, subtitle, leading, trailing, wrap = false, chevron = false, tone = 'foreground', href, onPress, disabled }: RowProps) {
   const router = useRouter()
   const lines = wrap ? undefined : 1
-  // Not Link asChild: it drops the Pressable's style function, which collapses the row.
-  return (
-    <Pressable
-      onPress={href ? () => router.push(href) : onPress}
-      disabled={disabled || (!href && !onPress)}
-      accessibilityRole={href || onPress ? 'button' : undefined}
-      style={({ pressed }) => [styles.row, pressed && styles.pressed, disabled && styles.disabled]}>
+  const content = (
+    <>
       {leading}
       <View style={styles.body}>
         <Text numberOfLines={lines} tone={tone} style={styles.title}>
@@ -60,6 +55,18 @@ export function ListRow({ title, subtitle, leading, trailing, wrap = false, chev
       </View>
       {trailing}
       {chevron && <Icon ios="chevron.right" android="chevron_right" size={14} tone="faintForeground" />}
+    </>
+  )
+  // Static rows use a View so trailing buttons stay accessible instead of being swallowed by a disabled Pressable.
+  if (!href && !onPress) return <View style={[styles.row, disabled && styles.disabled]}>{content}</View>
+  // Not Link asChild: it drops the Pressable's style function, which collapses the row.
+  return (
+    <Pressable
+      onPress={href ? () => router.push(href) : onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      style={({ pressed }) => [styles.row, pressed && styles.pressed, disabled && styles.disabled]}>
+      {content}
     </Pressable>
   )
 }

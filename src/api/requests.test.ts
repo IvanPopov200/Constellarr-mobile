@@ -80,13 +80,13 @@ it.each([{ seasons: [] }, { seasons: [1, 2] }, { status: 'approving' as const }]
   expect(calls.map((call) => call.method)).toEqual(['GET'])
 })
 
-it('searches and requests albums against the discovery endpoints', async () => {
-  const album = { title: 'Discovery', year: 2001, providerId: 'mb-1', poster: '/api/v1/cover.jpg' }
-  const { client, calls } = server({ results: [album], id: 'r-album' })
+it('searches and requests albums using separate MusicBrainz title and artist fields', async () => {
+  const album = { musicBrainzId: 'mb-1', title: 'Discovery', artistName: 'Daft Punk', year: 2001 }
+  const { client, calls } = server({ albums: [album], id: 'r-album' })
   expect(await findAlbums(client, '  daft punk ')).toEqual([album])
   await requestAlbum(client, album)
   expect(calls.map(({ method, url, body }) => [method, decodeURIComponent(url), body])).toEqual([
-    ['GET', 'http://nas:8080/api/v1/requests/discover?type=music&q=daft punk', undefined],
-    ['POST', 'http://nas:8080/api/v1/requests', { mediaType: 'music', provider: 'music', providerId: 'mb-1', title: 'Discovery', year: 2001, poster: '/api/v1/cover.jpg' }],
+    ['GET', 'http://nas:8080/api/v1/music/discover?q=daft punk', undefined],
+    ['POST', 'http://nas:8080/api/v1/requests', { mediaType: 'music', provider: 'music', providerId: 'mb-1', title: 'Discovery', year: 2001 }],
   ])
 })

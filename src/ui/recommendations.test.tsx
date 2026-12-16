@@ -92,22 +92,28 @@ afterEach(() => {
   activeQueries = null
 })
 
-it('renders picks with reasons, sends TV to season selection, requests movies, and dismisses picks', async () => {
-  const view = sampleView()
+it('renders picks with reasons, sends TV to season selection, requests movies, and dismisses without resurrecting owned titles', async () => {
+  const owned = { ...sampleView().recommendation!.candidates[0], title: 'Owned Classic', accepted: true }
+  const view = sampleView({
+    recommendation: { id: 'rec-1', candidates: [...sampleView().recommendation!.candidates, owned] },
+  })
   responses = {
     'GET /api/v1/explore/tailored': () => new Response(JSON.stringify(view)),
+    // The raw dismiss endpoint does not run ownership filtering, so owned comes back with accepted: false.
     'POST /api/v1/recommendations/rec-1/dismiss': () =>
-      new Response(JSON.stringify({ ...view.recommendation!, candidates: [view.recommendation!.candidates[0], { ...view.recommendation!.candidates[1], dismissed: true }] })),
+      new Response(JSON.stringify({ id: 'rec-1', candidates: [view.recommendation!.candidates[0], { ...view.recommendation!.candidates[1], dismissed: true }, { ...owned, accepted: false }] })),
     'POST /api/v1/recommendations/rec-1/accept': () =>
-      new Response(JSON.stringify({ request: { id: 'req-9' }, recommendation: { ...view.recommendation!, candidates: [{ ...view.recommendation!.candidates[0], accepted: true }] } })),
+      new Response(JSON.stringify({ request: { id: 'req-9' }, recommendation: { id: 'rec-1', candidates: [{ ...view.recommendation!.candidates[0], accepted: true }] } })),
   }
   await show('explore')
   expect(await screen.findByText('Thoughtful sci-fi match')).toBeTruthy()
+  expect(screen.queryByLabelText('Request Owned Classic')).toBeNull()
   expect(screen.getByText('Choose seasons')).toBeTruthy()
   expect(screen.queryByLabelText('Request Severance')).toBeNull()
 
   await fireEvent.press(screen.getByLabelText('Dismiss Severance'))
   await waitFor(() => expect(screen.queryByLabelText('Dismiss Severance')).toBeNull())
+  expect(screen.queryByLabelText('Request Owned Classic')).toBeNull()
 
   await fireEvent.press(screen.getByLabelText('Request Arrival'))
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: '/requests/[id]', params: { id: 'req-9' } }))

@@ -85,10 +85,18 @@ export const declineRequest = (client: ApiClient, id: string, reason: string) =>
 
 export const commentOnRequest = (client: ApiClient, id: string, body: string) => client.post<RequestComment>(path(id, 'comments'), { body: body.trim() })
 
-export type AlbumResult = { title: string; year: number; providerId: string; poster: string }
+export type AlbumResult = {
+  musicBrainzId: string
+  title: string
+  artistName: string
+  year: number
+  type?: string
+  inLibrary?: boolean
+}
 
+// /music/discover returns separate title and artistName; /requests/discover joins them, which MusicBrainz approval rejects.
 export const findAlbums = async (client: ApiClient, q: string, signal?: AbortSignal) =>
-  list((await client.get<{ results: AlbumResult[] }>('/requests/discover', { query: { type: 'music', q: q.trim() }, signal })).results)
+  list((await client.get<{ albums: AlbumResult[] | null }>('/music/discover', { query: { q: q.trim() }, signal })).albums)
 
 export const requestAlbum = (client: ApiClient, album: AlbumResult) =>
-  client.post<MediaRequest>('/requests', { mediaType: 'music', provider: 'music', providerId: album.providerId, title: album.title, year: album.year, poster: album.poster })
+  client.post<MediaRequest>('/requests', { mediaType: 'music', provider: 'music', providerId: album.musicBrainzId, title: album.title, year: album.year })

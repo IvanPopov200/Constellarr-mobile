@@ -47,12 +47,22 @@ function AlbumResultRow({ album }: { album: AlbumResult }) {
       },
     })
 
+  const subtitle = [album.artistName, album.year > 0 ? String(album.year) : ''].filter(Boolean).join(' · ') || 'Album'
+
   return (
     <ListRow
       title={album.title}
-      subtitle={album.year > 0 ? String(album.year) : 'Album'}
-      leading={<Poster src={album.poster} title={album.title} kind="music" width={48} />}
-      trailing={<Button label="Request" accessibilityLabel={`Request ${album.title}`} size="sm" variant="outline" busy={submit.isPending} onPress={ask} />}
+      subtitle={subtitle}
+      leading={<Poster title={album.title} kind="music" width={48} />}
+      trailing={
+        album.inLibrary ? (
+          <Text variant="label" tone="success">
+            In library
+          </Text>
+        ) : (
+          <Button label="Request" accessibilityLabel={`Request ${album.title}`} size="sm" variant="outline" busy={submit.isPending} onPress={ask} />
+        )
+      }
       wrap
     />
   )
@@ -88,7 +98,7 @@ export function AlbumDiscover() {
           {(hits) => (
             <List>
               {hits.map((album) => (
-                <AlbumResultRow key={album.providerId} album={album} />
+                <AlbumResultRow key={album.musicBrainzId} album={album} />
               ))}
             </List>
           )}

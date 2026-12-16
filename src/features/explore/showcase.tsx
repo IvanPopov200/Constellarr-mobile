@@ -2,8 +2,8 @@ import { useRouter } from 'expo-router'
 import { useRef, useState } from 'react'
 import { FlatList, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 
-import type { ExploreCard, ExploreRow } from '@/api/discovery'
-import { cardKey, serviceMeta, type EditorSpotlight } from '@/features/explore/explore-model'
+import type { ExploreCard } from '@/api/discovery'
+import { cardKey, streamingServices, type EditorSpotlight, type HeroSlide, type StreamingRow } from '@/features/explore/explore-model'
 import { cardHref, Rail } from '@/features/explore/rail'
 import { RequestButton } from '@/features/explore/request-button'
 import { canRequest, cardStatus } from '@/features/explore/state'
@@ -58,18 +58,18 @@ function SpotlightActions({ card }: { card: ExploreCard }) {
   )
 }
 
-export function SpotlightCarousel({ cards, eyebrow }: { cards: ExploreCard[]; eyebrow?: string }) {
+export function SpotlightCarousel({ slides, eyebrow }: { slides: HeroSlide[]; eyebrow?: string }) {
   const router = useRouter()
   const { width } = useWindowDimensions()
   const [index, setIndex] = useState(0)
-  const listRef = useRef<FlatList<ExploreCard>>(null)
+  const listRef = useRef<FlatList<HeroSlide>>(null)
   const height = Math.min(448, Math.max(368, Math.round(width * 0.94)))
-  const activeIndex = index < cards.length ? index : 0
+  const activeIndex = index < slides.length ? index : 0
 
   const onMomentumEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (width <= 0) return
     const next = Math.round(event.nativeEvent.contentOffset.x / width)
-    setIndex(Math.max(0, Math.min(cards.length - 1, next)))
+    setIndex(Math.max(0, Math.min(slides.length - 1, next)))
   }
 
   const jumpTo = (target: number) => {
@@ -85,35 +85,35 @@ export function SpotlightCarousel({ cards, eyebrow }: { cards: ExploreCard[]; ey
         pagingEnabled
         showsHorizontalScrollIndicator={false}
         decelerationRate="fast"
-        data={cards}
-        keyExtractor={cardKey}
+        data={slides}
+        keyExtractor={({ card }) => cardKey(card)}
         onMomentumScrollEnd={onMomentumEnd}
         getItemLayout={(_, itemIndex) => ({ length: width, offset: width * itemIndex, index: itemIndex })}
-        renderItem={({ item, index: cardIndex }) => (
+        renderItem={({ item: { card, rank } }) => (
           <View style={{ width }}>
             <View style={styles.slideInner}>
               <Billboard
-                eyebrow={eyebrow ?? `#${cardIndex + 1} Trending This Week`}
-                title={item.title}
-                meta={cardMeta(item)}
-                summary={item.overview}
-                backdrop={item.backdrop}
-                poster={item.poster}
-                kind={item.mediaType}
-                rating={item.rating}
-                status={cardStatus(item)}
+                eyebrow={eyebrow ?? (rank ? `#${rank} Trending This Week` : 'Featured')}
+                title={card.title}
+                meta={cardMeta(card)}
+                summary={card.overview}
+                backdrop={card.backdrop}
+                poster={card.poster}
+                kind={card.mediaType}
+                rating={card.rating}
+                status={cardStatus(card)}
                 width={width}
                 height={height}
-                onPress={() => router.push(cardHref(item))}
-                actions={<SpotlightActions card={item} />}
+                onPress={() => router.push(cardHref(card))}
+                actions={<SpotlightActions card={card} />}
               />
             </View>
           </View>
         )}
       />
-      {cards.length > 1 && (
+      {slides.length > 1 && (
         <View style={styles.dots}>
-          {cards.map((card, dotIndex) => (
+          {slides.map(({ card }, dotIndex) => (
             <Pressable
               key={cardKey(card)}
               accessibilityRole="button"
@@ -233,7 +233,7 @@ export function CinemaBanner({ card, eyebrow }: { card: ExploreCard; eyebrow: st
   )
 }
 
-export function StreamingHub({ rows }: { rows: ExploreRow[] }) {
+export function StreamingHub({ rows }: { rows: StreamingRow[] }) {
   const router = useRouter()
   const { width } = useWindowDimensions()
   const [selectedId, setSelectedId] = useState('')
@@ -241,7 +241,7 @@ export function StreamingHub({ rows }: { rows: ExploreRow[] }) {
 
   if (rows.length === 0) return null
   const active = rows.find((row) => row.id === selectedId) ?? rows[0]
-  const meta = serviceMeta(active)
+  const meta = streamingServices[active.id]
   const lead = active.cards[0]
   const rest = active.cards.slice(1)
 
@@ -274,7 +274,7 @@ export function StreamingHub({ rows }: { rows: ExploreRow[] }) {
         <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={styles.serviceRow}>
             {rows.map((row) => {
-              const info = serviceMeta(row)
+              const info = streamingServices[row.id]
               const selected = row.id === active.id
               return (
                 <Pressable
@@ -326,7 +326,7 @@ export function FilteredGrid({ label, cards, onReset }: { label: string; cards: 
 
   return (
     <View style={styles.filtered}>
-      {hero.length > 0 ? <SpotlightCarousel key={`${label}-hero`} cards={hero} eyebrow={`Featured ${label}`} /> : null}
+      {hero.length > 0 ? <SpotlightCarousel key={`${label}-hero`} slides={hero.map((card) => ({ card }))} eyebrow={`Featured ${label}`} /> : null}
       <View style={styles.filteredHeader}>
         <Text variant="heading" style={styles.figures}>
           {label}{' '}

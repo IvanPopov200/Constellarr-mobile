@@ -36,7 +36,7 @@ function Decision({ request, reload }: { request: MediaRequest; reload?: { retry
   const [busy, setBusy] = useState(false)
   const held = busy || !!reload
   // Writes go through the mutation cache, so a 401 or 403 makes the session check the account again.
-  const approveAction = useMutation({ mutationFn: (manual: boolean) => approveRequest(client, request, manual) })
+  const approveAction = useMutation({ mutationFn: ({ shown, manual }: { shown: MediaRequest; manual: boolean }) => approveRequest(client, shown, manual) })
   const declineAction = useMutation({ mutationFn: () => declineRequest(client, request.id, reason) })
   const decide = async (title: string, message: string, label: string, destructive: boolean, act: () => Promise<unknown>) => {
     setBusy(true)
@@ -44,17 +44,20 @@ function Decision({ request, reload }: { request: MediaRequest; reload?: { retry
     setBusy(false)
   }
   const done = () => queries.invalidateQueries({ queryKey: ['requests'] })
-  const approve = (manual = false) =>
-    decide(`Approve ${request.title}?`, describeApproval(request, manual), 'Approve', false, async () => {
+  const approve = (manual = false) => {
+    // Pass the request snapshot shown in the dialog so a live refresh while the alert is open cannot silently widen approval.
+    const shown = request
+    const wasManual = !!shown.delivery.approval?.manual
+    return decide(`Approve ${shown.title}?`, describeApproval(shown, manual), 'Approve', false, async () => {
       try {
-        const approved = await approveAction.mutateAsync(manual)
+        const approved = await approveAction.mutateAsync({ shown, manual })
         void queries.invalidateQueries({ queryKey: ['explore'] })
-        void queries.invalidateQueries({ queryKey: [request.mediaType === 'movie' ? 'movies' : request.mediaType] })
+        void queries.invalidateQueries({ queryKey: [shown.mediaType === 'movie' ? 'movies' : shown.mediaType] })
         if (approved.deferredSeasons?.length) {
           notify('Approved', `${seasonScope(approved.deferredSeasons)} could not load yet. The server will try again later.`)
         }
         const href = requestLibraryHref(approved)
-        if ((manual || savedManual) && chooseRelease && href) {
+        if ((manual || wasManual) && chooseRelease && href) {
           const single = approved.seasons?.length === 1 && !approved.deferredSeasons?.length
           router.push(single ? routes.season(approved.libraryId, approved.seasons![0]) : href)
         }
@@ -64,6 +67,7 @@ function Decision({ request, reload }: { request: MediaRequest; reload?: { retry
         await done()
       }
     })
+  }
   return (
     <View style={styles.block}>
       {reload ? (

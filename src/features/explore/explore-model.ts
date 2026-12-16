@@ -1,11 +1,10 @@
 import type { ExploreCard, ExploreRow, TitleType } from '@/api/discovery'
-import { colors } from '@/theme/tokens'
 
 export type MediaFilter = 'all' | TitleType
 
 export type ServiceMeta = { name: string; color: string }
 
-export const streamingServices: Record<string, ServiceMeta> = {
+export const streamingServices = {
   netflix: { name: 'Netflix', color: '#e50914' },
   'prime-video': { name: 'Prime Video', color: '#00a8e1' },
   'disney-plus': { name: 'Disney+', color: '#3b82f6' },
@@ -14,17 +13,16 @@ export const streamingServices: Record<string, ServiceMeta> = {
   hulu: { name: 'Hulu', color: '#1ce783' },
   'paramount-plus': { name: 'Paramount+', color: '#2563eb' },
   peacock: { name: 'Peacock', color: '#facc15' },
-}
+} as const satisfies Record<string, ServiceMeta>
+
+export type StreamingServiceId = keyof typeof streamingServices
+export type StreamingRow = ExploreRow & { id: StreamingServiceId }
 
 const standardRows = new Set(['trending-week', 'trending-day', 'popular-movies', 'popular-tv', 'upcoming'])
 
 export const cardKey = (card: Pick<ExploreCard, 'mediaType' | 'tmdbId'>) => `${card.mediaType}-${card.tmdbId}`
 
-export const isStreamingRow = (id: string) => Object.hasOwn(streamingServices, id)
-
-export function serviceMeta(row: Pick<ExploreRow, 'id' | 'title'>): ServiceMeta {
-  return streamingServices[row.id] ?? { name: row.title.replace(/^Top on /, ''), color: colors.foreground }
-}
+export const isStreamingRow = (id: string): id is StreamingServiceId => Object.hasOwn(streamingServices, id)
 
 export function uniqueCards(cards: ExploreCard[]): ExploreCard[] {
   const seen = new Set<string>()
@@ -62,14 +60,15 @@ export function filterCards(allCards: ExploreCard[], media: MediaFilter, genre: 
 }
 
 export type EditorSpotlight = { card: ExploreCard; tag: 'Movie of the Moment' | 'Series to Binge' }
+export type HeroSlide = { card: ExploreCard; rank?: number }
 
 export type CuratedExplore = {
   allCards: ExploreCard[]
-  heroSlides: ExploreCard[]
+  heroSlides: HeroSlide[]
   topTen: ExploreCard[]
   trendingDay: ExploreCard[]
   duo: EditorSpotlight[]
-  streamingRows: ExploreRow[]
+  streamingRows: StreamingRow[]
   popularMovies: ExploreCard[]
   popularTV: ExploreCard[]
   upcomingLead: ExploreCard | null
@@ -87,13 +86,15 @@ export function curateExplore(rows: ExploreRow[]): CuratedExplore {
   const popularMovies = byId.get('popular-movies')?.cards ?? []
   const popularTV = byId.get('popular-tv')?.cards ?? []
   const upcoming = byId.get('upcoming')?.cards ?? []
-  const streamingRows = rows.filter((row) => isStreamingRow(row.id) && row.cards.length > 0)
+  const streamingRows = rows.filter((row): row is StreamingRow => isStreamingRow(row.id) && row.cards.length > 0)
   const extraRows = rows.filter((row) => !standardRows.has(row.id) && !isStreamingRow(row.id) && row.cards.length > 0)
 
-  const heroPool = trendingWeek.length > 0 ? trendingWeek : allCards
-  const withBackdrop = heroPool.filter((card) => Boolean(card.backdrop))
+  // Preserve original weekly ranks when skipping backdrop-less titles; fallback slides carry no weekly rank.
+  const heroPool: HeroSlide[] =
+    trendingWeek.length > 0 ? trendingWeek.map((card, index) => ({ card, rank: index + 1 })) : allCards.map((card) => ({ card }))
+  const withBackdrop = heroPool.filter(({ card }) => Boolean(card.backdrop))
   const heroSlides = (withBackdrop.length >= 3 ? withBackdrop : heroPool).slice(0, 6)
-  const heroKeys = new Set(heroSlides.map(cardKey))
+  const heroKeys = new Set(heroSlides.map(({ card }) => cardKey(card)))
 
   const topTen = trendingWeek.slice(0, 10)
 
