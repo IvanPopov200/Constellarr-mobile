@@ -135,6 +135,7 @@ each cold link and push must land in.
 | `/music/artists/[id]` | `routes.artist(id)` | Library |
 | `/music/albums/[id]` | `routes.album(id)` | Library |
 | `/downloads` | Downloads tab | Downloads |
+| `/downloads/policy` | `routes.downloadsPolicy` — speed cap and weekly schedule | Downloads |
 | `/downloads/[protocol]/[id]` | one Usenet job or torrent, `usenet` or `torrent` | Downloads |
 | `/more` | More tab, links to Calendar and Requests | shared |
 | `/calendar` | `routes.calendar` | Calendar |

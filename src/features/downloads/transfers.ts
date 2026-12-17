@@ -8,6 +8,19 @@ import { failureText } from '@/ui/transfer-failure'
 // active: working, waiting, paused, or seeding; attention: a failure someone should look at; finished: history.
 export type Group = 'active' | 'attention' | 'finished'
 
+export type TransferAction =
+  | 'pause'
+  | 'resume'
+  | 'retry'
+  | 'reimport'
+  | 'cancel'
+  | 'reject'
+  | 'dismiss'
+  | 'stopSeeding'
+  | 'recheck'
+  | 'remove'
+  | 'delete'
+
 // One Usenet job or torrent in the shape the queue shows.
 export type Transfer = {
   id: string
@@ -28,6 +41,8 @@ export type Transfer = {
   addedAt: string
   finishedAt: string
   uploadRate?: number
+  private?: boolean
+  actions: TransferAction[]
 }
 
 const stage = (label: string, live = false): Status => (live ? { label, tone: 'signal', live } : { label, tone: 'neutral' })
@@ -66,6 +81,41 @@ function finishedStage(link: JobLink | undefined): { status: Status; group: Grou
   return { status: finished, group: 'finished' }
 }
 
+function jobActions(job: Job): TransferAction[] {
+  const active = job.status !== 'completed' && job.status !== 'failed' && job.status !== 'cancelled'
+  const failed = job.status === 'failed' && !job.replaced
+  const actions: TransferAction[] = []
+  if (job.status === 'paused') actions.push('resume')
+  if (active && job.status !== 'paused') actions.push('pause')
+  if (failed || job.status === 'cancelled') actions.push('retry')
+  if (active) {
+    actions.push('cancel')
+    if (job.link) actions.push('reject')
+  }
+  if (failed) actions.push('dismiss')
+  return actions
+}
+
+function torrentActions(job: TorrentJob): TransferAction[] {
+  const extracting = job.processing?.state === 'pending' || job.processing?.state === 'running'
+  const finished = (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') && !extracting
+  const stopped = job.status === 'failed' || job.status === 'cancelled'
+  const actions: TransferAction[] = []
+  if (job.processing?.state === 'failed') actions.push('reimport')
+  if (stopped) actions.push('retry')
+  if (job.status === 'paused') actions.push('resume')
+  if (!finished && job.status !== 'paused') actions.push('pause')
+  if (job.status === 'seeding') actions.push('stopSeeding')
+  if (!finished && job.status !== 'seeding') {
+    actions.push('cancel')
+    if (job.link && job.status !== 'completed') actions.push('reject')
+  } else {
+    actions.push('remove', 'delete')
+  }
+  if (job.status !== 'cancelled' && job.status !== 'metadata') actions.push('recheck')
+  return actions
+}
+
 // paused is the queue-wide pause or the disk-space hold, which keeps waiting and running work from moving.
 export function fromJob(job: Job, paused: boolean): Transfer {
   const remaining = job.bytesTotal - job.bytesDone
@@ -82,6 +132,7 @@ export function fromJob(job: Job, paused: boolean): Transfer {
     error: job.error ? failureText(job.error) : undefined,
     addedAt: job.createdAt,
     finishedAt: job.finishedAt ?? job.updatedAt,
+    actions: jobActions(job),
   }
   const percent = job.bytesTotal > 0 ? percentOf(job.bytesDone, job.bytesTotal) : percentOf(job.segmentsDone, job.segmentsTotal)
   const active = (status: Status) => ({ ...base, status, group: 'active' as const, percent })
@@ -128,6 +179,8 @@ export function fromTorrent(job: TorrentJob, paused: boolean): Transfer {
     addedAt: job.addedAt,
     finishedAt: job.completedAt ?? job.updatedAt,
     uploadRate: job.uploadRate,
+    private: job.private,
+    actions: torrentActions(job),
   }
   const percent = job.status === 'completed' || job.status === 'seeding' ? 100 : job.bytesTotal > 0 ? percentOf(job.bytesDone, job.bytesTotal) : percentOf(job.piecesDone, job.piecesTotal)
   const active = (status: Status) => ({ ...base, status, group: 'active' as const, percent })

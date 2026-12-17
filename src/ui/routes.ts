@@ -27,6 +27,7 @@ export const routes = {
   calendar: '/calendar' as Href,
   requests: '/requests' as Href,
   request: (id: string): Href => ({ pathname: '/requests/[id]', params: { id } }),
+  downloadsPolicy: '/downloads/policy' as Href,
 }
 
 // Opens the linked title's release picker directly, narrowing TV to the linked season (and single episode when unambiguous).

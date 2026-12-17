@@ -27,6 +27,11 @@ export function useQueue() {
   return { usenet, torrents, policy }
 }
 
+export function usePolicy() {
+  const client = useApi()
+  return useQuery({ queryKey: keys.policy, queryFn: ({ signal }) => transferLoaders.policy(client, signal), refetchInterval: usePollInterval(10_000) })
+}
+
 export function useStorage() {
   const client = useApi()
   const { can } = useSession()

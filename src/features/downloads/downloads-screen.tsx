@@ -1,24 +1,30 @@
+import { useRouter } from 'expo-router'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 
-import type { DownloadStorage } from '@/api/downloads'
+import type { DownloadStorage, TransferPolicy } from '@/api/downloads'
 import { useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
+import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
 import { EmptyState } from '@/ui/empty-state'
 import { describeError } from '@/ui/errors'
 import { formatBytes, formatSpeed } from '@/ui/format'
+import { Icon } from '@/ui/icon'
 import { List } from '@/ui/list'
 import { ProgressBar } from '@/ui/progress'
 import { QueryView } from '@/ui/query-view'
+import { routes } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
 import { SectionHeader } from '@/ui/section-header'
 import { Segmented } from '@/ui/segmented'
 import { SkeletonRows } from '@/ui/skeleton'
 import { Text } from '@/ui/text'
+import { queuePauseLabel, useClearFinishedTorrents, useQueuePause, useTransferAction } from '@/features/downloads/actions'
+import { describePolicy } from '@/features/downloads/policy'
 import { refetchEnabled, useQueue, useStorage } from '@/features/downloads/queries'
 import { TransferRow } from '@/features/downloads/transfer-row'
-import { buildQueue, shownHistory, type Transfer } from '@/features/downloads/transfers'
+import { buildQueue, shownHistory, type Transfer, type TransferAction } from '@/features/downloads/transfers'
 
 export function storageLine(storage: DownloadStorage) {
   const reserve = storage.reserveBytes > 0 ? ` · keeps ${formatBytes(storage.reserveBytes)} clear` : ''
@@ -38,26 +44,46 @@ export function DownloadsScreen() {
   return <Queue />
 }
 
-function Rows({ transfers }: { transfers: Transfer[] }) {
+function Rows({
+  transfers,
+  onAction,
+  pending,
+}: {
+  transfers: Transfer[]
+  onAction?: (transfer: Transfer, action: TransferAction) => void
+  pending?: { key: string; action: TransferAction } | null
+}) {
   return (
     <List>
-      {transfers.map((transfer) => (
-        <TransferRow key={`${transfer.protocol}:${transfer.id}`} transfer={transfer} />
-      ))}
+      {transfers.map((transfer) => {
+        const key = `${transfer.protocol}:${transfer.id}`
+        return <TransferRow key={key} transfer={transfer} onAction={onAction} busyAction={pending?.key === key ? pending.action : null} />
+      })}
     </List>
   )
 }
 
 function Queue() {
+  const router = useRouter()
   const { can } = useSession()
   const { usenet, torrents, policy } = useQueue()
   const storage = useStorage()
+  const queuePause = useQueuePause()
+  const transferAction = useTransferAction()
+  const clearFinished = useClearFinishedTorrents()
   const [view, setView] = useState<'queue' | 'finished'>('queue')
   const effective = policy.data?.effective
+  const notice = policy.data ? describePolicy(policy.data) : null
   const queue = buildQueue(usenet.data, torrents.data, effective?.paused)
+  const clearableTorrents = (torrents.data ?? []).filter((job) => job.status === 'completed' && job.processing?.state !== 'pending' && job.processing?.state !== 'running')
   const refresh = () => refetchEnabled(usenet, torrents, policy, storage)
   const upload = queue.active.reduce((sum, transfer) => sum + (transfer.uploadRate ?? 0), 0)
   const speed = queue.active.reduce((sum, transfer) => sum + transfer.bytesPerSecond, 0)
+  const canControl = can('downloads.write')
+  const canViewPolicy = can('settings.read') || can('settings.write')
+  const runRowAction = (transfer: Transfer, action: TransferAction) => {
+    void transferAction.run(transfer, action)
+  }
 
   return (
     <Screen onRefresh={refresh}>
@@ -68,12 +94,23 @@ function Queue() {
           {() => (
             <>
               {torrents.isError && <Callout tone="warning" title="Torrents could not be loaded">{describeError(torrents.error).note}</Callout>}
-              {effective?.paused && (
-                <Callout tone="warning" title={effective.held ? 'Waiting for disk space' : 'Transfers are paused'}>
-                  {effective.reason}
+              {policy.isError && <Callout tone="warning" title="Download controls could not be loaded">{describeError(policy.error).note}</Callout>}
+              {notice && (
+                <Callout tone={notice.tone} title={notice.title}>
+                  {notice.detail || undefined}
                 </Callout>
               )}
               {queue.active.length > 0 && <QueueBanner speed={speed} upload={upload} />}
+              {policy.data && (canControl || canViewPolicy) && (
+                <ControlsBar
+                  policy={policy.data}
+                  canControl={canControl}
+                  canViewPolicy={canViewPolicy}
+                  pausing={queuePause.busy}
+                  onTogglePause={() => void queuePause.toggle(policy.data!)}
+                  onOpenPolicy={() => router.push(routes.downloadsPolicy)}
+                />
+              )}
               <Segmented
                 options={[
                   { value: 'queue', label: 'Queue', count: queue.active.length + queue.attention.length },
@@ -87,13 +124,13 @@ function Queue() {
                   {queue.attention.length > 0 && (
                     <View style={styles.section}>
                       <SectionHeader title="Needs attention" />
-                      <Rows transfers={queue.attention} />
+                      <Rows transfers={queue.attention} onAction={runRowAction} pending={transferAction.pending} />
                     </View>
                   )}
                   {queue.active.length > 0 ? (
                     <View style={styles.section}>
                       {queue.attention.length > 0 && <SectionHeader title="In progress" />}
-                      <Rows transfers={queue.active} />
+                      <Rows transfers={queue.active} onAction={runRowAction} pending={transferAction.pending} />
                     </View>
                   ) : queue.attention.length === 0 && (
                     <EmptyState title="Nothing downloading" note="Releases grabbed for a movie, series, or album appear here with live progress." />
@@ -101,6 +138,17 @@ function Queue() {
                 </>
               ) : queue.finished.length > 0 ? (
                 <View style={styles.section}>
+                  {canControl && clearableTorrents.length > 0 && (
+                    <View style={styles.clearRow}>
+                      <Button
+                        label="Clear finished torrents"
+                        variant="outline"
+                        size="sm"
+                        busy={clearFinished.busy}
+                        onPress={() => void clearFinished.clear(clearableTorrents.map((job) => job.id))}
+                      />
+                    </View>
+                  )}
                   <Rows transfers={queue.finished} />
                   {queue.finished.length >= shownHistory && (
                     <Text variant="label" tone="faintForeground">
@@ -117,6 +165,58 @@ function Queue() {
         </QueryView>
       )}
     </Screen>
+  )
+}
+
+function ControlsBar({
+  policy,
+  canControl,
+  canViewPolicy,
+  pausing,
+  onTogglePause,
+  onOpenPolicy,
+}: {
+  policy: TransferPolicy
+  canControl: boolean
+  canViewPolicy: boolean
+  pausing: boolean
+  onTogglePause: () => void
+  onOpenPolicy: () => void
+}) {
+  const manual = policy.config.paused
+  return (
+    <View style={styles.controls}>
+      {canControl && (
+        <View style={styles.controlSlot}>
+          <Button
+            label={queuePauseLabel(policy)}
+            variant={manual ? 'primary' : 'outline'}
+            size="sm"
+            busy={pausing}
+            icon={
+              <Icon
+                ios={manual ? 'play.fill' : 'pause.fill'}
+                android={manual ? 'play_arrow' : 'pause'}
+                size={14}
+                tone={manual ? 'primaryForeground' : 'foreground'}
+              />
+            }
+            onPress={onTogglePause}
+          />
+        </View>
+      )}
+      {canViewPolicy && (
+        <View style={styles.controlSlot}>
+          <Button
+            label="Speed & schedule"
+            variant="outline"
+            size="sm"
+            icon={<Icon ios="gauge.with.needle" android="speed" size={15} tone="foreground" />}
+            onPress={onOpenPolicy}
+          />
+        </View>
+      )}
+    </View>
   )
 }
 
@@ -156,6 +256,9 @@ function StorageCard({ storage }: { storage: DownloadStorage }) {
 
 const styles = StyleSheet.create({
   section: { gap: space.md },
+  controls: { flexDirection: 'row', gap: space.sm },
+  controlSlot: { flex: 1 },
+  clearRow: { alignItems: 'flex-start' },
   banner: {
     flexDirection: 'row',
     alignItems: 'center',

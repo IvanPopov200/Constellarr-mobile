@@ -59,4 +59,42 @@ describe('TransferRow recovery action', () => {
     expect(screen.queryByText('Choose another release')).toBeNull()
     await second.unmount()
   })
+
+  it('offers inline pause/resume on active rows and retry on failed rows only with downloads.write', async () => {
+    const active = fromJob(
+      {
+        id: 'u2',
+        protocol: 'usenet',
+        releaseId: 'r2',
+        title: 'Heat.1995.1080p',
+        status: 'downloading',
+        bytesDone: 500,
+        bytesTotal: 1000,
+        segmentsDone: 0,
+        segmentsTotal: 0,
+        missingSegments: 0,
+        bytesPerSecond: 100,
+        createdAt: '2026-12-01T10:00:00Z',
+        updatedAt: '2026-12-01T10:05:00Z',
+        files: [],
+      },
+      false,
+    )
+    const onAction = jest.fn()
+    mockPermissions = ['downloads.read']
+    const readOnly = await render(<TransferRow transfer={active} onAction={onAction} />)
+    expect(screen.queryByLabelText('Pause Heat.1995.1080p')).toBeNull()
+    await readOnly.unmount()
+
+    mockPermissions = ['downloads.read', 'downloads.write']
+    const activeRow = await render(<TransferRow transfer={active} onAction={onAction} />)
+    await fireEvent.press(screen.getByLabelText('Pause Heat.1995.1080p'), { stopPropagation: jest.fn() })
+    expect(onAction).toHaveBeenCalledWith(active, 'pause')
+    await activeRow.unmount()
+
+    const failedRow = await render(<TransferRow transfer={failedTransfer} onAction={onAction} />)
+    await fireEvent.press(screen.getByLabelText('Retry Heat'), { stopPropagation: jest.fn() })
+    expect(onAction).toHaveBeenCalledWith(failedTransfer, 'retry')
+    await failedRow.unmount()
+  })
 })

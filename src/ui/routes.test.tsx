@@ -51,6 +51,7 @@ describe('tab routes', () => {
     ['/movies/7', '(library)', ['library/index', 'movies/[id]']],
     ['/explore/movie/603', '(explore)', ['explore/index', 'explore/[type]/[tmdbId]']],
     ['/requests/4', '(more)', ['more/index', 'requests/[id]']],
+    ['/downloads/policy', '(downloads)', ['downloads/index', 'downloads/policy']],
     ['/downloads/torrent/abc', '(downloads)', ['downloads/index', 'downloads/[protocol]/[id]']],
     ['constellarr://movies/7', '(library)', ['library/index', 'movies/[id]']],
     ['constellarr://requests/4?__expo_disable_fab=1', '(more)', ['more/index', 'requests/[id]']],
@@ -80,8 +81,9 @@ describe('tab routes', () => {
     expect(state()).toEqual({ tab: '(more)', stack: ['more/index', 'calendar/index', 'movies/[id]'] })
 
     await act(() => router.navigate('/downloads'))
+    await testRouter.push('/downloads/policy')
     await testRouter.push('/downloads/usenet/12')
-    expect(state()).toEqual({ tab: '(downloads)', stack: ['downloads/index', 'downloads/[protocol]/[id]'] })
+    expect(state()).toEqual({ tab: '(downloads)', stack: ['downloads/index', 'downloads/policy', 'downloads/[protocol]/[id]'] })
   })
 })
 

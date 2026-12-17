@@ -99,6 +99,16 @@ describe('fromJob', () => {
   it('falls back to segments when the size is not known yet', () => {
     expect(fromJob(job({ bytesTotal: 0, bytesDone: 0, segmentsDone: 3, segmentsTotal: 4 }), false).percent).toBe(75)
   })
+
+  it('derives per-job actions by state and library link', () => {
+    expect(fromJob(job({ link: movie }), false).actions).toEqual(['pause', 'cancel', 'reject'])
+    expect(fromJob(job(), false).actions).toEqual(['pause', 'cancel'])
+    expect(fromJob(job({ status: 'paused', link: movie }), false).actions).toEqual(['resume', 'cancel', 'reject'])
+    expect(fromJob(job({ status: 'failed' }), false).actions).toEqual(['retry', 'dismiss'])
+    expect(fromJob(job({ status: 'failed', replaced: true }), false).actions).toEqual([])
+    expect(fromJob(job({ status: 'cancelled' }), false).actions).toEqual(['retry'])
+    expect(fromJob(job({ status: 'completed' }), false).actions).toEqual([])
+  })
 })
 
 describe('fromTorrent', () => {
@@ -120,6 +130,16 @@ describe('fromTorrent', () => {
   it('names metadata and checking stages', () => {
     expect(fromTorrent(torrent({ status: 'metadata' }), false).status.label).toBe('Finding metadata')
     expect(fromTorrent(torrent({ status: 'checking' }), false).status.label).toBe('Checking')
+  })
+
+  it('derives torrent actions across downloading, seeding, paused, failed, and completed states', () => {
+    expect(fromTorrent(torrent({ link: movie }), false).actions).toEqual(['pause', 'cancel', 'reject', 'recheck'])
+    expect(fromTorrent(torrent({ status: 'metadata' }), false).actions).toEqual(['pause', 'cancel'])
+    expect(fromTorrent(torrent({ status: 'paused' }), false).actions).toEqual(['resume', 'cancel', 'recheck'])
+    expect(fromTorrent(torrent({ status: 'seeding' }), false).actions).toEqual(['pause', 'stopSeeding', 'remove', 'delete', 'recheck'])
+    expect(fromTorrent(torrent({ status: 'completed', processing: { state: 'failed' } }), false).actions).toEqual(['reimport', 'remove', 'delete', 'recheck'])
+    expect(fromTorrent(torrent({ status: 'failed' }), false).actions).toEqual(['retry', 'remove', 'delete', 'recheck'])
+    expect(fromTorrent(torrent({ status: 'cancelled' }), false).actions).toEqual(['retry', 'remove', 'delete'])
   })
 })
 
