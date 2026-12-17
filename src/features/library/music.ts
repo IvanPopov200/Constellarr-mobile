@@ -1,6 +1,7 @@
 import type { Album, Artist, MonitorOption, MusicRelease } from '@/api/music'
 import { formatBytes, parseInstant } from '@/ui/format'
 import { statuses, type Status } from '@/ui/status'
+import { failureText } from '@/ui/transfer-failure'
 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
 
@@ -19,7 +20,7 @@ export function albumStatus(album: Album, now = new Date()): Status {
     case 'cutoff-unmet':
       return statuses.upgradeWanted
     case 'failed':
-      return statuses.failed(album.error)
+      return statuses.failed(failureText(album.error) || undefined)
     case 'available':
       return statuses.downloaded
   }

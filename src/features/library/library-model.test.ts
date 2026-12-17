@@ -62,7 +62,10 @@ describe('movie state', () => {
 
   it('labels with the shared vocabulary, including progress, the release day, and the reason', () => {
     expect(movieStatus(movie({ status: 'downloading', progress: 42.7 }))).toEqual(statuses.downloading(42))
-    expect(movieStatus(movie({ status: 'failed', error: 'no space left' }))).toEqual(statuses.failed('no space left'))
+    expect(movieStatus(movie({ status: 'failed', error: 'no space left' }))).toEqual(statuses.failed('No space left'))
+    expect(movieStatus(movie({ status: 'failed', error: 'damaged blocks exceed 3 available PAR2 repair blocks' }))).toEqual(
+      statuses.failed('Too many articles are missing for PAR2 repair to rebuild this release.'),
+    )
     // Released long ago but below the minimum availability: coming soon without a past date.
     expect(movieStatus(movie({ status: 'missing' }))).toEqual(statuses.comingSoon(null))
   })

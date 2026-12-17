@@ -1,15 +1,18 @@
-import { Stack, useLocalSearchParams } from 'expo-router'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { StyleSheet, View } from 'react-native'
 
 import type { Job, TorrentJob, TorrentPeer } from '@/api/downloads'
 import { useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
+import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
 import { EmptyState } from '@/ui/empty-state'
 import { ErrorState } from '@/ui/query-view'
 import { formatBytes, formatDuration, formatRelative, formatSpeed, unknown } from '@/ui/format'
+import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
 import { ProgressBar } from '@/ui/progress'
+import { jobReleasesHref } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
 import { SectionHeader } from '@/ui/section-header'
 import { SkeletonRows } from '@/ui/skeleton'
@@ -41,6 +44,7 @@ export function TransferScreen() {
 }
 
 function TransferDetails() {
+  const router = useRouter()
   const { can } = useSession()
   const params = useLocalSearchParams<{ protocol: string; id: string }>()
   const torrent = params.protocol === 'torrent'
@@ -85,6 +89,13 @@ function TransferDetails() {
         <Callout tone="danger" title="Why it failed">
           {transfer.error}
         </Callout>
+      )}
+      {transfer.group === 'attention' && transfer.link && can('library.read') && can('library.write') && (
+        <Button
+          label="Choose another release"
+          icon={<Icon ios="magnifyingglass" android="search" size={15} tone="primaryForeground" />}
+          onPress={() => router.push(jobReleasesHref(transfer.link!))}
+        />
       )}
       {(list.isError || (torrent && detail.isError)) && <Callout tone="warning">Some transfer details could not be refreshed.</Callout>}
       {can('library.read') && transfer.link && (

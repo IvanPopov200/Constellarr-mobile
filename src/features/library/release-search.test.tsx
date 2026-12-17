@@ -14,14 +14,14 @@ const pressAlert = (label: string) => {
   return buttons.find((button) => button.text === label)?.onPress?.()
 }
 
-async function setup(releases: Release[]) {
+async function setup(releases: Release[], extra: { autoSearch?: boolean; variant?: 'primary' | 'outline' } = {}) {
   const queries = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { gcTime: Infinity } } })
   const invalidate = jest.spyOn(queries, 'invalidateQueries')
   const search = jest.fn(async () => ({ releases, failures: [{ indexer: 'Library index', error: 'timed out' }] }))
   const grab = jest.fn(async () => ({}))
   const rendered = await render(
     <QueryClientProvider client={queries}>
-      <ReleaseSearch label="Choose a release" root="movies" search={search} grab={grab} hasFiles />
+      <ReleaseSearch label="Choose a release" root="movies" search={search} grab={grab} hasFiles {...extra} />
     </QueryClientProvider>,
   )
   return { queries, invalidate, search, grab, ...rendered }
@@ -63,6 +63,17 @@ it('never offers an override for a release the server blocks and respects cancel
   await waitFor(() => expect(Alert.alert).toHaveBeenCalled())
   await act(async () => { await pressAlert('Cancel') })
   expect(grab).not.toHaveBeenCalled()
+  await unmount()
+  queries.clear()
+})
+
+it('starts searching immediately when opened with autoSearch and does not re-run when results close', async () => {
+  const { queries, search, unmount } = await setup([release(1)], { autoSearch: true })
+  await screen.findByText('Release 1')
+  expect(search).toHaveBeenCalledTimes(1)
+  await fireEvent.press(screen.getByText('Close results'))
+  await waitFor(() => expect(screen.queryByText('Release 1')).toBeNull())
+  expect(search).toHaveBeenCalledTimes(1)
   await unmount()
   queries.clear()
 })

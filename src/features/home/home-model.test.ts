@@ -188,6 +188,24 @@ describe('needs attention', () => {
   it('is empty when nothing needs anyone', () => {
     expect(attentionItems({ alerts: [], jobs: [job({})], torrents: [torrent({})] })).toEqual([])
   })
+
+  it('adds a direct release-picker link only for linked failures when the account may choose releases', () => {
+    const linked = job({
+      id: 'u-miss',
+      status: 'failed',
+      error: 'too many missing articles',
+      finishedAt: '2026-12-07T12:00:00Z',
+      link: { mediaType: 'tv', libraryId: 's1', title: 'Severance', episodes: [{ season: 2, episode: 3 }], import: 'pending' },
+    })
+    const unlinked = job({ id: 'u-hand', status: 'failed', error: 'release rejected by user', finishedAt: '2026-12-07T11:00:00Z' })
+    const allowed = attentionItems({ jobs: [linked, unlinked], chooseRelease: true })
+    expect(allowed[0]).toMatchObject({
+      detail: 'This release is missing or incomplete on the configured Usenet servers.',
+      releaseHref: { pathname: '/tv/[id]/season/[season]', params: { id: 's1', season: '2', releases: '1', episode: '3' } },
+    })
+    expect(allowed[1]).toMatchObject({ detail: 'Release rejected and blocklisted.', releaseHref: undefined })
+    expect(attentionItems({ jobs: [linked], chooseRelease: false })[0].releaseHref).toBeUndefined()
+  })
 })
 
 const title = { imdbId: 'tt1', title: 'Heat', year: 1995, type: 'movie', released: '1995-12-15', rating: null, votes: 0, runtime: 0, directors: null, cast: null, genres: null, languages: null, countries: null, certification: '', poster: '/heat.jpg', plot: '' }

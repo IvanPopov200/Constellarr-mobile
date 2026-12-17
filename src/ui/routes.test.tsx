@@ -7,6 +7,7 @@ import * as nativeIntent from '@/app/+native-intent'
 import { parseLink } from '@/session/setup'
 import * as tabs from '@/app/(tabs)/_layout'
 import * as tabStack from '@/app/(tabs)/(home,explore,library,downloads,more)/_layout'
+import { jobReleasesHref } from '@/ui/routes'
 
 // The app's real route files with empty screens, and the real tab and stack layouts.
 const files = getMockContext('src/app').keys()
@@ -81,6 +82,32 @@ describe('tab routes', () => {
     await act(() => router.navigate('/downloads'))
     await testRouter.push('/downloads/usenet/12')
     expect(state()).toEqual({ tab: '(downloads)', stack: ['downloads/index', 'downloads/[protocol]/[id]'] })
+  })
+})
+
+describe('jobReleasesHref', () => {
+  it('opens the release picker on the matching movie, album, season, episode, or series route', () => {
+    expect(jobReleasesHref({ mediaType: 'movie', libraryId: 'm1' })).toEqual({ pathname: '/movies/[id]', params: { id: 'm1', releases: '1' } })
+    expect(jobReleasesHref({ mediaType: 'music', libraryId: 'a1' })).toEqual({ pathname: '/music/albums/[id]', params: { id: 'a1', releases: '1' } })
+    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 2, episode: 4 }] })).toEqual({
+      pathname: '/tv/[id]/season/[season]',
+      params: { id: 's1', season: '2', releases: '1', episode: '4' },
+    })
+    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 2, episode: 1 }, { season: 2, episode: 2 }] })).toEqual({
+      pathname: '/tv/[id]/season/[season]',
+      params: { id: 's1', season: '2', releases: '1' },
+    })
+    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 1, episode: 1 }, { season: 2, episode: 1 }] })).toEqual({
+      pathname: '/tv/[id]',
+      params: { id: 's1', releases: '1' },
+    })
+    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1' })).toEqual({ pathname: '/tv/[id]', params: { id: 's1', releases: '1' } })
+  })
+
+  it('pushes release-picker recovery links inside the Downloads tab', async () => {
+    const state = await at('/downloads')
+    await act(() => router.push(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 2, episode: 4 }] })))
+    expect(state()).toEqual({ tab: '(downloads)', stack: ['downloads/index', 'tv/[id]/season/[season]'] })
   })
 })
 

@@ -315,6 +315,7 @@ function Mark({ tone }: { tone: AttentionItem['tone'] }) {
 }
 
 export function Attention({ items }: { items: AttentionItem[] }) {
+  const router = useRouter()
   return (
     <Section title="Needs attention">
       <List>
@@ -322,7 +323,30 @@ export function Attention({ items }: { items: AttentionItem[] }) {
           <ListRow
             key={item.key}
             title={item.title}
-            subtitle={item.detail}
+            subtitle={
+              item.releaseHref ? (
+                <View style={styles.attentionBody}>
+                  <Text variant="label" tone="mutedForeground">
+                    {item.detail}
+                  </Text>
+                  <View style={styles.attentionAction}>
+                    <Button
+                      label="Choose another release"
+                      accessibilityLabel={`Choose another release for ${item.title}`}
+                      variant="outline"
+                      size="sm"
+                      icon={<Icon ios="magnifyingglass" android="search" size={14} tone="foreground" />}
+                      onPress={(event) => {
+                        event.stopPropagation()
+                        router.push(item.releaseHref!)
+                      }}
+                    />
+                  </View>
+                </View>
+              ) : (
+                item.detail
+              )
+            }
             wrap
             leading={item.kind ? <Poster src={item.poster} title={item.title} kind={item.kind} width={38} /> : <Mark tone={item.tone} />}
             href={item.href}
@@ -466,6 +490,8 @@ const styles = StyleSheet.create({
   mark: { width: 38, height: 38, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   markDanger: { backgroundColor: 'rgba(255,69,58,0.14)' },
   markSignal: { backgroundColor: 'rgba(255,159,10,0.14)' },
+  attentionBody: { gap: space.xs + 2 },
+  attentionAction: { alignSelf: 'flex-start', paddingTop: space.xs },
   download: { backgroundColor: colors.raised },
   transfer: { gap: space.xs + 2, paddingTop: 2 },
   meta: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },

@@ -10,6 +10,7 @@ import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
 import { BackdropArtwork } from '@/ui/cinematic'
+import { Callout } from '@/ui/callout'
 import { EmptyState } from '@/ui/empty-state'
 import { formatBytes, formatDuration } from '@/ui/format'
 import { List, ListRow } from '@/ui/list'
@@ -20,6 +21,7 @@ import { Screen } from '@/ui/screen'
 import { SectionHeader } from '@/ui/section-header'
 import { StatusLabel, statuses } from '@/ui/status'
 import { Text } from '@/ui/text'
+import { failureText } from '@/ui/transfer-failure'
 
 function Tracks({ album }: { album: Album }) {
   const rows = trackRows(album)
@@ -60,13 +62,15 @@ function Tracks({ album }: { album: Album }) {
   ))
 }
 
-function AlbumView({ album }: { album: Album }) {
+function AlbumView({ album, openReleases }: { album: Album; openReleases: boolean }) {
   const { can } = useSession()
   const router = useRouter()
   const client = useApi()
   const { width } = useWindowDimensions()
   const rows = trackRows(album)
   const seconds = rows.reduce((total, row) => total + row.duration, 0)
+  const failed = album.status === 'failed'
+  const reason = failureText(album.error)
   const facts = [
     rows.length > 0 ? `${plural(rows.length, 'song')}${seconds > 0 ? `, ${Math.round(seconds / 60)} min` : ''}` : '',
     album.format.toUpperCase(),
@@ -97,17 +101,24 @@ function AlbumView({ album }: { album: Album }) {
                 {facts}
               </Text>
             )}
-            <StatusLabel status={albumStatus(album)} wrap />
+            <StatusLabel status={failed && reason ? statuses.failed() : albumStatus(album)} wrap />
           </View>
         </View>
       </View>
+      {failed && (
+        <Callout tone="danger" title="Download failed">
+          {reason || 'The download could not complete.'}
+        </Callout>
+      )}
       {can('library.write') && (
         <ReleaseSearch
-          label="Choose a release"
+          label={failed ? 'Choose another release' : 'Choose a release'}
           root="music"
           search={() => searchAlbum(client, album.id)}
           grab={(release) => grabRelease(client, album.id, release.id, !release.decision.allowed)}
           hasFiles={album.size > 0}
+          variant={failed ? 'primary' : 'outline'}
+          autoSearch={openReleases}
         />
       )}
       <Tracks album={album} />
@@ -116,13 +127,13 @@ function AlbumView({ album }: { album: Album }) {
 }
 
 export function AlbumScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>()
+  const { id, releases } = useLocalSearchParams<{ id: string; releases?: string }>()
   const client = useApi()
   const query = useQuery({ queryKey: ['music', 'album', id], queryFn: ({ signal }) => loadAlbum(client, id, signal), refetchInterval: usePollInterval(libraryPoll) })
   return (
     <Screen onRefresh={query.refetch} bleedTop={Boolean(query.data)}>
       <Stack.Screen options={{ title: query.data?.title ?? '', headerLargeTitle: false }} />
-      <QueryView query={query}>{(album) => <AlbumView album={album} />}</QueryView>
+      <QueryView query={query}>{(album) => <AlbumView album={album} openReleases={releases === '1'} />}</QueryView>
     </Screen>
   )
 }

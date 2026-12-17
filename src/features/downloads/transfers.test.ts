@@ -75,6 +75,16 @@ describe('fromJob', () => {
     expect(transfer.status).toEqual({ label: 'Failed — Missing segment(s)', tone: 'destructive' })
   })
 
+  it('translates missing-article, PAR2, and user-rejection failures into clear sentences', () => {
+    expect(fromJob(job({ status: 'failed', error: 'too many missing articles (30 missing)' }), false).error).toBe(
+      'This release is missing or incomplete on the configured Usenet servers.',
+    )
+    expect(fromJob(job({ status: 'failed', error: 'damaged blocks exceed 4 available PAR2 repair blocks' }), false).error).toBe(
+      'Too many articles are missing for PAR2 repair to rebuild this release.',
+    )
+    expect(fromTorrent(torrent({ status: 'failed', error: 'release rejected by user' }), false).error).toBe('Release rejected and blocklisted.')
+  })
+
   it('files a replaced failure under history, quietly', () => {
     const transfer = fromJob(job({ status: 'failed', replaced: true }), false)
     expect(transfer).toMatchObject({ group: 'finished', status: { label: 'Failed', tone: 'faint' } })

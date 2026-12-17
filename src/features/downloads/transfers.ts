@@ -3,6 +3,7 @@ import type { Href } from 'expo-router'
 import type { Job, JobLink, TorrentJob } from '@/api/downloads'
 import { routes } from '@/ui/routes'
 import { statuses, type Status } from '@/ui/status'
+import { failureText } from '@/ui/transfer-failure'
 
 // active: working, waiting, paused, or seeding; attention: a failure someone should look at; finished: history.
 export type Group = 'active' | 'attention' | 'finished'
@@ -39,10 +40,7 @@ const cancelled: Status = { label: 'Cancelled', tone: 'faint' }
 const importFailed = 'The library could not import this download.'
 
 // Server errors are lower-case Go errors, and the repair stage's end in advice that only fits beside a Retry button.
-export function sentence(text: string) {
-  const trimmed = text.replace(/; retry the download$/i, '')
-  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
-}
+export const sentence = (text: string) => failureText(text)
 
 const code = (season: number, episode: number) => `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`
 
@@ -84,7 +82,7 @@ export function fromJob(job: Job, paused: boolean): Transfer {
     bytesTotal: job.bytesTotal,
     bytesPerSecond: job.bytesPerSecond,
     remainingSeconds: job.status === 'downloading' && job.bytesPerSecond > 0 && remaining > 0 ? remaining / job.bytesPerSecond : null,
-    error: job.error ? sentence(job.error) : undefined,
+    error: job.error ? failureText(job.error) : undefined,
     addedAt: job.createdAt,
     finishedAt: job.finishedAt ?? job.updatedAt,
   }
@@ -118,7 +116,7 @@ export function fromJob(job: Job, paused: boolean): Transfer {
 
 export function fromTorrent(job: TorrentJob, paused: boolean): Transfer {
   const name = job.title || job.name || job.infoHash
-  const error = job.processing?.state === 'failed' ? sentence(job.processing.error || 'The download could not be prepared for import.') : job.error ? sentence(job.error) : undefined
+  const error = job.processing?.state === 'failed' ? failureText(job.processing.error || 'The download could not be prepared for import.') : job.error ? failureText(job.error) : undefined
   const base = {
     id: job.id,
     protocol: 'torrent' as const,

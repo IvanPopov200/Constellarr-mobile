@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 
 import { errorIndexerFailures, type Release, type SearchResults } from '@/api/movies'
@@ -24,30 +24,43 @@ type Props<T extends Candidate> = {
   search: () => Promise<SearchResults<T>>
   grab: (release: T) => Promise<unknown>
   hasFiles: boolean
+  variant?: 'primary' | 'outline'
+  autoSearch?: boolean
 }
 
 const batch = 20
 const facts = (release: Candidate) => 'album' in release ? releaseDetail(release) : releaseFacts(release)
 
-// Contact indexers only on request. The server checks the chosen ID again before starting the download.
-export function ReleaseSearch<T extends Candidate>({ label, root, search, grab, hasFiles }: Props<T>) {
+// Contact indexers only on request (or when opened directly from a "Choose another release" link).
+// The server checks the chosen ID again before starting the download.
+export function ReleaseSearch<T extends Candidate>({ label, root, search, grab, hasFiles, variant = 'outline', autoSearch = false }: Props<T>) {
   const queries = useQueryClient()
   const [filter, setFilter] = useState('')
   const [limit, setLimit] = useState(batch)
   const [choosing, setChoosing] = useState(false)
-  const results = useMutation({ mutationFn: search })
   const download = useMutation({ mutationFn: grab })
+  const results = useMutation({
+    mutationFn: search,
+    onMutate: () => {
+      download.reset()
+      setLimit(batch)
+      setFilter('')
+    },
+  })
+  const mutate = results.mutate
+  const autoRan = useRef(false)
+  useEffect(() => {
+    if (!autoSearch || autoRan.current) return
+    autoRan.current = true
+    mutate()
+  }, [autoSearch, mutate])
+
   const releases = results.data?.releases
   const warning = indexerWarning(results.data?.failures ?? errorIndexerFailures(results.error))
   const term = filter.trim().toLowerCase()
   const matching = term ? releases?.filter((item) => `${item.title} ${facts(item)}`.toLowerCase().includes(term)) : releases
 
-  const start = () => {
-    download.reset()
-    setLimit(batch)
-    setFilter('')
-    results.mutate()
-  }
+  const start = () => results.mutate()
   const choose = async (release: T) => {
     if (choosing || !canGrab(release)) return
     setChoosing(true)
@@ -67,7 +80,7 @@ export function ReleaseSearch<T extends Candidate>({ label, root, search, grab, 
 
   return (
     <View style={{ gap: space.md }}>
-      <Button label={releases ? 'Search again' : label} variant="outline" busy={results.isPending} disabled={choosing} onPress={start} />
+      <Button label={releases ? 'Search again' : label} variant={releases ? 'outline' : variant} busy={results.isPending} disabled={choosing} onPress={start} />
       {download.isSuccess && <Callout tone="success" title="Download queued">{download.variables.title}</Callout>}
       {results.error && <ErrorState error={results.error} onRetry={start} />}
       {warning && <Callout tone="warning">{warning}</Callout>}

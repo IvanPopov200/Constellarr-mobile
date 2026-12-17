@@ -3,6 +3,7 @@ import type { MediaFile, Movie } from '@/api/movies'
 import type { Episode, Series } from '@/api/tv'
 import { parseInstant } from '@/ui/format'
 import { statuses, type Status } from '@/ui/status'
+import { failureText } from '@/ui/transfer-failure'
 
 // One presentational state per title, shared by labels, filters, and sorting.
 export type State = 'downloaded' | 'upgrade' | 'missing' | 'soon' | 'downloading' | 'importing' | 'paused' | 'failed' | 'unmonitored'
@@ -115,7 +116,7 @@ const statusOf: Record<State, (detail: Detail) => Status> = {
   downloading: ({ progress }) => statuses.downloading(progress),
   importing: () => statuses.importing,
   paused: () => statuses.paused,
-  failed: ({ error }) => statuses.failed(error),
+  failed: ({ error }) => statuses.failed(failureText(error) || undefined),
   unmonitored: () => statuses.unmonitored,
 }
 

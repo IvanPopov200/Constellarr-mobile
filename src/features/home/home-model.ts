@@ -12,9 +12,10 @@ import type { PlaybackTarget } from '@/api/playback'
 import type { MediaRequest, RequestList } from '@/api/requests'
 import type { Series } from '@/api/tv'
 import { formatDate, formatDuration, parseInstant } from '@/ui/format'
-import { routes } from '@/ui/routes'
+import { jobReleasesHref, routes } from '@/ui/routes'
 import { statuses, type Status } from '@/ui/status'
 import { movieState, movieStatus, seriesState, seriesStatus, type State } from '@/ui/title-status'
+import { failureText } from '@/ui/transfer-failure'
 
 type MediaKind = 'movie' | 'tv' | 'music'
 
@@ -184,7 +185,7 @@ function torrentStatus(torrent: TorrentJob, percent: number, held: boolean): Sta
 
 // Needs attention
 
-export type AttentionItem = { key: string; title: string; detail: string; tone: 'destructive' | 'signal'; href?: Href; poster?: string; kind?: MediaKind }
+export type AttentionItem = { key: string; title: string; detail: string; tone: 'destructive' | 'signal'; href?: Href; releaseHref?: Href; poster?: string; kind?: MediaKind }
 
 // Each rule in the web app's words, and where on the phone it can be dealt with; the rest is fixed in the web app.
 const rules: Record<string, { title: string; href?: Href }> = {
@@ -198,10 +199,10 @@ const rules: Record<string, { title: string; href?: Href }> = {
 export const shownFailures = 3
 
 // downloads says whether the account may open Downloads, where some alerts are dealt with.
-type AttentionInput = { alerts?: Alert[]; jobs?: Job[]; torrents?: TorrentJob[]; diskHold?: string; downloads?: boolean }
+type AttentionInput = { alerts?: Alert[]; jobs?: Job[]; torrents?: TorrentJob[]; diskHold?: string; downloads?: boolean; chooseRelease?: boolean }
 
 // Firing alerts, most severe first, then a disk-space hold, then the latest failed downloads; only what someone can act on.
-export function attentionItems({ alerts = [], jobs = [], torrents = [], diskHold, downloads = true }: AttentionInput): AttentionItem[] {
+export function attentionItems({ alerts = [], jobs = [], torrents = [], diskHold, downloads = true, chooseRelease = false }: AttentionInput): AttentionItem[] {
   const severity = { critical: 0, warning: 1, info: 2 }
   const items: AttentionItem[] = [...alerts]
     .sort((a, b) => (severity[a.severity] ?? 1) - (severity[b.severity] ?? 1))
@@ -218,14 +219,14 @@ export function attentionItems({ alerts = [], jobs = [], torrents = [], diskHold
     ...jobs.flatMap((job) => {
       const importFailed = job.status === 'completed' && job.link?.import === 'failed'
       if (!(job.status === 'failed' && !job.replaced) && !importFailed) return []
-      return [failure('usenet', job.id, job.link, job.title, importFailed ? undefined : job.error, job.finishedAt ?? job.updatedAt)]
+      return [failure('usenet', job.id, job.link, job.title, importFailed ? undefined : job.error, job.finishedAt ?? job.updatedAt, chooseRelease)]
     }),
     ...torrents.flatMap((torrent) => {
       const importFailed = (torrent.status === 'seeding' || torrent.status === 'completed') && torrent.link?.import === 'failed'
       const processing = torrent.processing?.state === 'failed'
       if (torrent.status !== 'failed' && !processing && !importFailed) return []
       const error = processing ? torrent.processing?.error || 'The download could not be prepared for import.' : importFailed ? undefined : torrent.error
-      return [failure('torrent', torrent.id, torrent.link, torrent.title || torrent.name, error, torrent.completedAt ?? torrent.updatedAt)]
+      return [failure('torrent', torrent.id, torrent.link, torrent.title || torrent.name, error, torrent.completedAt ?? torrent.updatedAt, chooseRelease)]
     }),
   ].sort((a, b) => time(b.at) - time(a.at) || a.key.localeCompare(b.key))
   items.push(...failures.slice(0, shownFailures).map(({ at: _, ...item }) => item))
@@ -234,9 +235,19 @@ export function attentionItems({ alerts = [], jobs = [], torrents = [], diskHold
   return items
 }
 
-function failure(protocol: 'usenet' | 'torrent', id: string, link: JobLink | undefined, name: string, error: string | undefined, at: string) {
-  const detail = error === undefined ? 'The library could not import this download.' : sentence(error.replace(/; retry the download$/i, '')) || 'The download failed.'
-  return { key: `${protocol}:${id}`, title: link ? linkTitle(link) : name, detail, tone: 'destructive' as const, href: transferHref(protocol, id), poster: link?.poster, kind: link?.mediaType, at }
+function failure(protocol: 'usenet' | 'torrent', id: string, link: JobLink | undefined, name: string, error: string | undefined, at: string, chooseRelease: boolean) {
+  const detail = error === undefined ? 'The library could not import this download.' : failureText(error) || 'The download failed.'
+  return {
+    key: `${protocol}:${id}`,
+    title: link ? linkTitle(link) : name,
+    detail,
+    tone: 'destructive' as const,
+    href: transferHref(protocol, id),
+    releaseHref: chooseRelease && link ? jobReleasesHref(link) : undefined,
+    poster: link?.poster,
+    kind: link?.mediaType,
+    at,
+  }
 }
 
 // Recently added
@@ -368,7 +379,7 @@ function pickSpotlight(rows: ExploreRow[], continueWatching: JellyfinItem[], rec
 const isExploreFailure = (error: unknown) => !(error instanceof ApiError && error.status === 503)
 
 // Everything Home shows, from only what the account may read now; nothing is true only when every section answered empty.
-export function homeView(sections: Sections, queries: HomeQueries, today: string) {
+export function homeView(sections: Sections, queries: HomeQueries, today: string, chooseRelease = false) {
   const { downloads, recent } = sections
   const jobs = usable(downloads, queries.usenet)
   const torrents = usable(downloads, queries.torrents)
@@ -396,7 +407,7 @@ export function homeView(sections: Sections, queries: HomeQueries, today: string
     exploreLoading,
     exploreError,
     spotlight: pickSpotlight(exploreRows, continueWatching, recentPart.rows),
-    attention: attentionItems({ alerts: usable(sections.alerts, queries.alerts), jobs, torrents, diskHold: effective?.held ? effective.reason : undefined, downloads }),
+    attention: attentionItems({ alerts: usable(sections.alerts, queries.alerts), jobs, torrents, diskHold: effective?.held ? effective.reason : undefined, downloads, chooseRelease: sections.recent && chooseRelease }),
     alertsError: sections.alerts && queries.alerts.isError ? queries.alerts.error : undefined,
     // The policy says whether transfers are paused or held, so its failure is the section's too.
     transfers: part(downloads, [queries.usenet, queries.torrents, queries.policy], () => activeTransfers(jobs, torrents, effective?.paused)),

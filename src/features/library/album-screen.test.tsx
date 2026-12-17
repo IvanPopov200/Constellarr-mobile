@@ -8,6 +8,7 @@ import { album as loadAlbum, grabRelease, searchAlbum, type Album, type MusicRel
 import { AlbumScreen } from './album-screen'
 
 let mockCanWrite = true
+let mockParams: { id: string; releases?: string } = { id: 'alb-1' }
 
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
 jest.mock('@/ui/poster', () => ({ Poster: () => null, artworkSource: () => null }))
@@ -16,7 +17,7 @@ jest.mock('@/session/live', () => ({ usePollInterval: () => false }))
 jest.mock('@/session/session', () => ({ useApi: () => ({}), useSession: () => ({ can: (perm: string) => perm !== 'library.write' || mockCanWrite }) }))
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
-  useLocalSearchParams: () => ({ id: 'alb-1' }),
+  useLocalSearchParams: () => mockParams,
   useRouter: () => ({ push: jest.fn() }),
 }))
 jest.mock('@/api/music', () => ({
@@ -70,6 +71,7 @@ async function open() {
 
 beforeEach(() => {
   mockCanWrite = true
+  mockParams = { id: 'alb-1' }
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined)
   jest.mocked(loadAlbum).mockResolvedValue(sampleAlbum)
   jest.mocked(searchAlbum).mockReset()
@@ -101,6 +103,20 @@ describe('album releases', () => {
     await screen.findByText('Homogenic')
     expect(screen.queryByText('Search automatically')).toBeNull()
     expect(screen.queryByText('Choose a release')).toBeNull()
+    await unmount()
+    queries.clear()
+  })
+
+  it('shows the formatted failure callout, promotes Choose another release, and auto-searches when opened with releases=1', async () => {
+    mockParams = { id: 'alb-1', releases: '1' }
+    const release = { id: 'flac-8', title: 'Homogenic 24bit FLAC', size: 555000, album: 'Homogenic', decision: { format: 'flac', allowed: true, reasons: null, overridable: true } } as MusicRelease
+    jest.mocked(loadAlbum).mockResolvedValue({ ...sampleAlbum, status: 'failed', error: 'too many missing articles' })
+    jest.mocked(searchAlbum).mockResolvedValue({ releases: [release], failures: [] })
+    const { queries, unmount } = await open()
+    await screen.findByText('Download failed')
+    await screen.findByText('This release is missing or incomplete on the configured Usenet servers.')
+    await screen.findByText('Homogenic 24bit FLAC')
+    expect(searchAlbum).toHaveBeenCalledTimes(1)
     await unmount()
     queries.clear()
   })

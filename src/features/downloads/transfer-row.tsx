@@ -1,12 +1,15 @@
-import type { Href } from 'expo-router'
+import { useRouter, type Href } from 'expo-router'
 import { StyleSheet, View } from 'react-native'
 
+import { useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
+import { Button } from '@/ui/button'
 import { formatBytes, formatDuration, formatSpeed } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { ListRow } from '@/ui/list'
 import { Poster } from '@/ui/poster'
 import { ProgressBar } from '@/ui/progress'
+import { jobReleasesHref } from '@/ui/routes'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 import type { Transfer } from '@/features/downloads/transfers'
@@ -32,9 +35,12 @@ export function TransferArt({ transfer, width }: { transfer: Transfer; width: nu
 
 // Fixed lines per row: the bar stays while a transfer is in the queue and the figures are tabular, so ticks never move the layout.
 export function TransferRow({ transfer }: { transfer: Transfer }) {
+  const router = useRouter()
+  const { can } = useSession()
   const figures = liveFigures(transfer)
   const size = transfer.bytesTotal > 0 ? formatBytes(transfer.bytesTotal) : ''
   const rightMeta = figures || size
+  const chooseHref = transfer.group === 'attention' && transfer.link && can('library.read') && can('library.write') ? jobReleasesHref(transfer.link) : null
   return (
     <ListRow
       title={transfer.title}
@@ -52,6 +58,21 @@ export function TransferRow({ transfer }: { transfer: Transfer }) {
               </Text>
             ) : null}
           </View>
+          {chooseHref && (
+            <View style={styles.action}>
+              <Button
+                label="Choose another release"
+                accessibilityLabel={`Choose another release for ${transfer.title}`}
+                variant="outline"
+                size="sm"
+                icon={<Icon ios="magnifyingglass" android="search" size={14} tone="foreground" />}
+                onPress={(event) => {
+                  event.stopPropagation()
+                  router.push(chooseHref)
+                }}
+              />
+            </View>
+          )}
         </View>
       }
       href={transferHref(transfer)}
@@ -66,4 +87,5 @@ const styles = StyleSheet.create({
   meta: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
   status: { flexShrink: 1 },
   figures: { flexShrink: 0, marginLeft: 'auto', fontVariant: ['tabular-nums'] },
+  action: { alignSelf: 'flex-start', paddingTop: space.xs },
 })

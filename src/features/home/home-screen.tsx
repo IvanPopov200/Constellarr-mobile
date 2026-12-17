@@ -36,9 +36,10 @@ export function HomeScreen() {
 
 function Home({ sections }: { sections: Sections }) {
   const router = useRouter()
+  const { can } = useSession()
   const today = isoDay(new Date())
   const home = useHome(sections, today)
-  const view = homeView(sections, home, today)
+  const view = homeView(sections, home, today, can('library.write'))
 
   if (view.nothing) {
     return (
