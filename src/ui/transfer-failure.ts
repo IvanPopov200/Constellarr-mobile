@@ -1,9 +1,4 @@
-// Formats backend transfer failure reasons into plain sentences and spots release-specific Usenet/rejection failures.
-export function isMissingReleaseError(error: string | null | undefined) {
-  return /missing segment|missing articles|damaged blocks exceed|release is unavailable|release rejected/i.test(error ?? '')
-}
-
-// Mirrors Constellarr/frontend/src/components/torrents-shared.ts so mobile and web explain failed releases identically.
+// Formats backend transfer failure reasons into plain sentences, mirroring Constellarr/frontend/src/components/torrents-shared.ts.
 export function failureText(error: string | null | undefined) {
   const raw = (error ?? '').trim()
   if (!raw) return ''

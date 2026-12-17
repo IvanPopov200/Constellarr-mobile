@@ -1,4 +1,4 @@
-import { failureText, isMissingReleaseError } from '@/ui/transfer-failure'
+import { failureText } from '@/ui/transfer-failure'
 
 describe('failureText', () => {
   it.each([
@@ -15,18 +15,5 @@ describe('failureText', () => {
     [undefined, ''],
   ])('formats %p cleanly', (input, expected) => {
     expect(failureText(input)).toBe(expected)
-  })
-})
-
-describe('isMissingReleaseError', () => {
-  it('identifies release-specific failures and leaves infrastructure errors alone', () => {
-    expect(isMissingReleaseError('too many missing articles')).toBe(true)
-    expect(isMissingReleaseError('damaged blocks exceed 5 available PAR2 repair blocks')).toBe(true)
-    expect(isMissingReleaseError('missing segment(s) and no PAR2')).toBe(true)
-    expect(isMissingReleaseError('release is unavailable')).toBe(true)
-    expect(isMissingReleaseError('release rejected by user')).toBe(true)
-    expect(isMissingReleaseError('no space left on device')).toBe(false)
-    expect(isMissingReleaseError('authentication failed')).toBe(false)
-    expect(isMissingReleaseError(undefined)).toBe(false)
   })
 })

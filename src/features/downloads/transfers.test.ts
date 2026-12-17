@@ -1,5 +1,5 @@
 import type { Job, JobLink, TorrentJob } from '@/api/downloads'
-import { buildQueue, fromJob, fromTorrent, linkLabel, sentence, shownHistory } from '@/features/downloads/transfers'
+import { buildQueue, fromJob, fromTorrent, linkLabel, shownHistory } from '@/features/downloads/transfers'
 
 // The status primitive animates live work; these tests only read its words.
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
@@ -152,9 +152,5 @@ describe('labels', () => {
     expect(linkLabel({ ...show, episodes: [1, 2, 3].map((episode) => ({ season: 1, episode })) })).toBe('The Show · S01E01–E03')
     expect(linkLabel({ ...show, episodes: [{ season: 1, episode: 1 }, { season: 2, episode: 1 }] })).toBe('The Show · 2 episodes')
     expect(linkLabel({ mediaType: 'music', libraryId: 'a1', title: 'Album', artist: 'Artist', import: 'pending' })).toBe('Artist – Album')
-  })
-
-  it('turns server errors into sentences', () => {
-    expect(sentence('par2 failed; retry the download')).toBe('Par2 failed')
   })
 })

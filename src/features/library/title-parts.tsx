@@ -20,6 +20,7 @@ import { SectionHeader } from '@/ui/section-header'
 import { SkeletonRows } from '@/ui/skeleton'
 import { StatusLabel, type Status } from '@/ui/status'
 import { Text } from '@/ui/text'
+import { failureText } from '@/ui/transfer-failure'
 
 import { fileName, sentence, streamSummary } from './library-model'
 import { usePlaybackSupported, useStreams, useSubtitles } from './queries'
@@ -192,7 +193,7 @@ export function HistorySection({ query, only }: { query: UseQueryResult<HistoryE
                   key={entry.id}
                   wrap
                   title={sentence((entry.type || 'event').replace(/[-_]/g, ' '))}
-                  subtitle={entry.message ? sentence(entry.message) : undefined}
+                  subtitle={entry.message ? (entry.type === 'download-failed' ? failureText(entry.message.replace(/^download failed:\s*/i, '')) : sentence(entry.message)) : undefined}
                   trailing={
                     <Text variant="label" tone="mutedForeground">
                       {formatRelative(entry.createdAt)}

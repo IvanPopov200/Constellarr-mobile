@@ -39,9 +39,6 @@ const seeding = stage('Seeding')
 const cancelled: Status = { label: 'Cancelled', tone: 'faint' }
 const importFailed = 'The library could not import this download.'
 
-// Server errors are lower-case Go errors, and the repair stage's end in advice that only fits beside a Retry button.
-export const sentence = (text: string) => failureText(text)
-
 const code = (season: number, episode: number) => `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`
 
 // "Heat", "The Show · S01E02", "The Show · S01E02–E04", "The Show · 5 episodes", "Artist – Album".
