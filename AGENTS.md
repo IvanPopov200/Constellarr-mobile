@@ -95,10 +95,11 @@ docs/               lasting documentation
 
 `Constellarr` is the server this app talks to; nothing in it is fixed. When an
 endpoint is missing, awkward for a phone, or a concept is wrong, do not paper
-over it in the app. Open an issue in the private `IvanPopov200/Constellarr-backlog`
-repository describing what the app needs and why, label it `ready` when an agent
-could start without asking and `needs-input` when the owner must decide, and
-build against the agreed shape.
+over it in the app. Open an issue in Plane (workspace `constellarr`, project
+`Constellarr` / `CONST`) labeled `core` (plus `mobile` if both sides need
+coordinated work), describing what the app needs and why, label it `ready` when
+an agent could start without asking and `needs-input` when the owner must decide,
+and build against the agreed shape.
 
 ## Repository workflow
 
@@ -107,6 +108,11 @@ build against the agreed shape.
   each one so durable progress is on the remote.
 - When the work is complete and the checks pass, merge into the latest `main`
   and push.
+- Issue tracking lives in Plane (workspace `constellarr`, project `Constellarr` /
+  `CONST`), with this repository tagged `mobile`. Move an issue to `In Progress`
+  when starting work, swap `ready` for `needs-input` with a comment if an owner
+  decision is needed, reference the issue ID (e.g. `CONST-12`) in commits or PRs
+  when relevant, and move it to `Done` with a link to the change after merging.
 - Keep temporary plans, checklists, scratch notes, and status logs untracked.
 - Dependencies, generated native projects, build output, and credentials stay
   untracked.
