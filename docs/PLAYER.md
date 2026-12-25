@@ -315,7 +315,9 @@ silence, a gap between tracks; the patch ends each FLAC item at the file's preci
 conversions alone. AVQueuePlayer also drops a failed item without a word and could be left playing nothing, so the
 patch has every item report its own failure and goes on to the next track that has not failed. Once playback runs,
 the library stops AVQueuePlayer waiting for stalls, for gapless joins, and in that mode it halts for good when it
-reaches a conversion that has not buffered yet, so the patch keeps it waiting while a conversion is queued. The library's own log
+reaches a conversion that has not buffered yet, so the patch keeps it waiting while a conversion is queued. After the end of
+the queue AVQueuePlayer holds no item and ExoPlayer ignores play, so on both platforms the patch makes Play, or a tap on the
+song the queue ended on, start that song again. The library's own log
 lines printed stream addresses, token included, in debug builds; the patch takes the addresses out on iOS and prints
 Android's playback errors by code, since their message can name the address. Both libraries
 follow a redirect from Jellyfin's address, as libVLC does, with the same consequence for the token described above.
