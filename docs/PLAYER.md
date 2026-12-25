@@ -133,7 +133,9 @@ name the Jellyfin item of each track Jellyfin has, by the file's `path` and the 
 `artistPlayback` in `src/api/music.ts`), and the sign-in is `/playback/session`, shared with films through
 `src/api/jellyfin.ts` with every rule above: no redirects, the token never logged or put in a route, `maySendSecret`
 before it first goes to Jellyfin, and the password step. Both answer 404 when Jellyfin has none of it and when the
-server is too old to have the route, which the app cannot tell apart and says so.
+server is too old to have the route, which the app cannot tell apart and says so. For about a minute after an import
+Jellyfin is still adding the album, so the answer may be a 404 or a short list: it is never reused, each press asks
+again, and the page says Jellyfin is still adding the songs it lacks.
 
 The library already names each file's `format` and whether it is `lossless`, so the stream is chosen without asking:
 `playsOriginal` is one table of what each platform's engine opens, and those files play from

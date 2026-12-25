@@ -52,7 +52,7 @@ describe('music client', () => {
   })
 
   it.each([
-    [404, 'Jellyfin has not picked this album up yet, or this Constellarr server is too old to play music.'],
+    [404, 'Jellyfin is still adding this album. A new album takes about a minute; if this stays, Constellarr may need updating to play music.'],
     [409, 'Your account is not linked to a Jellyfin user, or Jellyfin is not connected. Ask an administrator to check the Jellyfin connection in Constellarr.'],
     [403, 'Your account is not allowed to play from the library.'],
   ])('answers %i for an album in its own words, never the server\'s', async (status, message) => {

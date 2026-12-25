@@ -88,7 +88,7 @@ export function PlayControls({ title, actions, songs, note }: { title: string; a
         <Text variant="label" tone="mutedForeground">
           {playbackNote(supported)}
         </Text>
-      ) : note ? (
+      ) : note && !actions.problem ? (
         <Text variant="label" tone="mutedForeground">
           {note}
         </Text>

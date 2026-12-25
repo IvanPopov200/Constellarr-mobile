@@ -101,10 +101,11 @@ function AlbumView({ album, openReleases }: { album: Album; openReleases: boolea
   const actions = useMusicActions()
   const rows = trackRows(album)
   const onDisk = rows.some((row) => row.hasFile)
-  const playbackQuery = { queryKey: ['music', 'album', album.id, 'playback'] as const, queryFn: ({ signal }: { signal?: AbortSignal }) => albumPlayback(client, album.id, signal) }
+  // Never fresh: right after an import Jellyfin is still adding the album, so each press asks again.
+  const playbackQuery = { queryKey: ['music', 'album', album.id, 'playback'] as const, queryFn: ({ signal }: { signal?: AbortSignal }) => albumPlayback(client, album.id, signal), staleTime: 0 }
   const playback = useQuery({ ...playbackQuery, enabled: usePlaybackSupported() === 'supported' && onDisk })
   const { songs, missing } = playback.data ? albumSongs(album, playback.data) : { songs: [], missing: 0 }
-  const none = 'Jellyfin has not picked this album up yet.'
+  const none = 'Jellyfin is still adding this album. Press Play again in a minute.'
   const playNote = playback.error
     ? playback.error instanceof ApiError
       ? playback.error.message
@@ -112,9 +113,9 @@ function AlbumView({ album, openReleases }: { album: Album; openReleases: boolea
     : playback.data && songs.length === 0
       ? none
       : missing > 0
-        ? `Jellyfin does not have ${missing === 1 ? 'one of these songs yet, so Play leaves it' : `${missing} of these songs yet, so Play leaves them`} out.`
+        ? `Jellyfin is still adding ${missing === 1 ? 'one of these songs, so Play leaves it' : `${missing} of these songs, so Play leaves them`} out for now.`
         : undefined
-  // The newest answer on press, so a song Jellyfin picked up since the page opened plays too.
+  // A fresh answer on press, so a song Jellyfin added since the page opened plays too.
   const load = async () => {
     const { songs: latest } = albumSongs(album, await queries.fetchQuery(playbackQuery))
     if (latest.length === 0) throw new ApiError('notFound', none)
