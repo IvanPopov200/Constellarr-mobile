@@ -316,7 +316,8 @@ conversions alone. AVQueuePlayer also drops a failed item without a word and cou
 patch has every item report its own failure and goes on to the next track that has not failed. Once playback runs,
 the library stops AVQueuePlayer waiting for stalls, for gapless joins, and in that mode it halts for good when it
 reaches a conversion that has not buffered yet, so the patch keeps it waiting while a conversion is queued. The library's own log
-lines printed stream addresses, token included, in debug builds; the patch takes the addresses out. Both libraries
+lines printed stream addresses, token included, in debug builds; the patch takes the addresses out on iOS and prints
+Android's playback errors by code, since their message can name the address. Both libraries
 follow a redirect from Jellyfin's address, as libVLC does, with the same consequence for the token described above.
 
 ### What plays as the original file

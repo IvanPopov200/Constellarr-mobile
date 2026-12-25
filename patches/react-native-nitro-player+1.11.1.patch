@@ -1,3 +1,17 @@
+diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt
+index ea646a3..98ecabe 100644
+--- a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt
++++ b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt
+@@ -16,7 +16,8 @@ import com.margelo.nitro.nitroplayer.TrackPlayerState
+ internal const val MAX_CONSECUTIVE_SOURCE_ERRORS = 3
+ 
+ internal fun TrackPlayerCore.handlePlayerError(error: PlaybackException) {
+-    NitroPlayerLogger.log("TrackPlayer") { "Player error: ${error.errorCodeName} - ${error.message}" }
++    // The message can name the stream's address, which carries the token.
++    NitroPlayerLogger.log("TrackPlayer") { "Player error: ${error.errorCodeName} (${error.errorCode})" }
+     // Still waiting for its URL: updateTracks re-prepares it, skipping would cascade through the window
+     if (getCurrentTrack()?.url?.isEmpty() == true) {
+         checkUpcomingTracksForUrls(lookaheadCount, force = true)
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
 index 6f03f10..1bb9f59 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
