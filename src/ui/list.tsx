@@ -19,6 +19,11 @@ export function List({ children }: { children: ReactNode }) {
   )
 }
 
+// One row of a List drawn by a FlatList, for lists too long to mount at once: index and count give it its corners and hairline.
+export function ListItem({ index, count, children }: { index: number; count: number; children: ReactNode }) {
+  return <View style={[styles.item, index > 0 && styles.separator, index === 0 && styles.first, index === count - 1 && styles.last]}>{children}</View>
+}
+
 type RowProps = {
   title: string
   // A string is truncated with the title; pass a node such as a StatusLabel to lay it out yourself.
@@ -32,10 +37,12 @@ type RowProps = {
   href?: Href
   onPress?: () => void
   disabled?: boolean
+  // A control of its own after trailing, such as a song's Menu, kept outside the row's button so screen readers reach both.
+  menu?: ReactNode
 }
 
 // One row: optional leading media, a title over a secondary line, and trailing detail; href or onPress make it pressable.
-export function ListRow({ title, subtitle, leading, trailing, wrap = false, chevron = false, tone = 'foreground', href, onPress, disabled }: RowProps) {
+export function ListRow({ title, subtitle, leading, trailing, wrap = false, chevron = false, tone = 'foreground', href, onPress, disabled, menu }: RowProps) {
   const router = useRouter()
   const lines = wrap ? undefined : 1
   const content = (
@@ -58,24 +65,44 @@ export function ListRow({ title, subtitle, leading, trailing, wrap = false, chev
     </>
   )
   // Static rows use a View so trailing buttons stay accessible instead of being swallowed by a disabled Pressable.
-  if (!href && !onPress) return <View style={[styles.row, disabled && styles.disabled]}>{content}</View>
+  if (!href && !onPress) {
+    return (
+      <View style={[styles.row, disabled && styles.disabled]}>
+        {content}
+        {menu}
+      </View>
+    )
+  }
   // Not Link asChild: it drops the Pressable's style function, which collapses the row.
-  return (
+  const row = (
     <Pressable
       onPress={href ? () => router.push(href) : onPress}
       disabled={disabled}
       accessibilityRole="button"
-      style={({ pressed }) => [styles.row, pressed && styles.pressed, disabled && styles.disabled]}>
+      style={({ pressed }) => [styles.row, menu !== undefined && styles.beforeMenu, pressed && styles.pressed, disabled && styles.disabled]}>
       {content}
     </Pressable>
+  )
+  if (menu === undefined) return row
+  return (
+    <View style={styles.withMenu}>
+      {row}
+      <View style={styles.menu}>{menu}</View>
+    </View>
   )
 }
 
 const styles = StyleSheet.create({
   list: { backgroundColor: colors.card, borderRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, overflow: 'hidden' },
   separator: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  item: { backgroundColor: colors.card, borderLeftWidth: StyleSheet.hairlineWidth, borderRightWidth: StyleSheet.hairlineWidth, borderColor: colors.border, overflow: 'hidden' },
+  first: { borderTopWidth: StyleSheet.hairlineWidth, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl },
+  last: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomLeftRadius: radius.xl, borderBottomRightRadius: radius.xl },
   row: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.sm + 2 },
   pressed: { backgroundColor: 'rgba(255,255,255,0.06)' },
+  withMenu: { flexDirection: 'row', alignItems: 'center' },
+  beforeMenu: { flex: 1, paddingRight: space.md },
+  menu: { paddingRight: space.lg },
   disabled: { opacity: 0.4 },
   body: { flex: 1, minWidth: 0, gap: 2 },
   title: { fontWeight: '500' },

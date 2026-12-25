@@ -75,9 +75,9 @@ function Tracks({ album, songs, actions }: { album: Album; songs: Song[]; action
                         {formatDuration(row.duration)}
                       </Text>
                     )}
-                    {song && <SongMenu song={song} actions={actions} />}
                   </View>
                 }
+                menu={song && <SongMenu song={song} actions={actions} />}
               />
             )
           })}
