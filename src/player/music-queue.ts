@@ -53,6 +53,10 @@ type Dependencies = {
 export type MusicQueue = ReturnType<typeof createMusicQueue>
 
 const failuresToStop = 3
+
+// Formats whose original file failed on this phone during this run: songs in them convert from then on. The table guesses;
+// a phone's own decoders and system version decide.
+const refused = new Set<string>()
 // Songs asked about in one request, which keeps the address short.
 const batch = 100
 // How long, in milliseconds, the first song waits for its loudness before it starts without it; Jellyfin usually answers well within it.
@@ -171,7 +175,7 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     loaded.forEach((track) => handed.set(track.id, track.volume))
     level()
   }
-  const enter = (songs: Song[]) => songs.map((song): QueueEntry => ({ ...song, id: `${launch}-${++entries}`, converted: !playsOriginal(song.format) }))
+  const enter = (songs: Song[]) => songs.map((song): QueueEntry => ({ ...song, id: `${launch}-${++entries}`, converted: !playsOriginal(song.format) || refused.has(song.format.toLowerCase()) }))
   const shuffled = <T>(list: T[]) => {
     const copy = [...list]
     for (let i = copy.length - 1; i > 0; i--) {
@@ -306,8 +310,10 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     if (!entry) return
     const at = generation
     const playing = id === currentId
-    stranded ??= { id, position: playing ? progress.position : 0 }
-    if (playing) failures++
+    const position = playing ? progress.position : 0
+    stranded ??= { id, position }
+    // Only a song already converted is lost; an original still has its conversion to try.
+    if (playing && entry.converted) failures++
     try {
       renewal ??= renew().finally(() => (renewal = null))
       if (await renewal) return
@@ -321,7 +327,9 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
       return snapshot.notice?.message === message ? undefined : note(message)
     }
     if (at !== generation) return
-    if (failures >= failuresToStop) return note(`Music stopped, because ${failuresToStop} songs in a row could not play.`)
+    // The server answered, so the file itself failed: an original gets one try as a conversion before it counts.
+    if (!entry.converted) return convert(entry, position)
+    if (playing && failures >= failuresToStop) return note(`Music stopped, because ${failuresToStop} songs in a row could not play.`)
     if (snapshot.queue.findIndex((item) => item.id === id) > snapshot.index) skipped.push(entry)
     else note(`“${entry.title}” could not play, so it was skipped.`)
   }
@@ -334,6 +342,26 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     await engine.replaceSources(Object.fromEntries(snapshot.queue.map((item) => [item.id, audioSource(signedIn, item, item.id)])))
     if (await goBack()) await engine.play()
     return true
+  }
+
+  // Back to the converted song when playback was on it or went past it because it failed.
+  async function convert(entry: QueueEntry, position: number) {
+    const { format } = entry
+    refused.add(format.toLowerCase())
+    const at = generation
+    const signedIn = await jellyfin()
+    if (at !== generation) return
+    const change = (item: QueueEntry) => (item.format === format && !item.converted ? { ...item, converted: true } : item)
+    const queue = snapshot.queue.map(change)
+    unshuffled = unshuffled?.map(change) ?? null
+    const changed = queue.filter((item, index) => item !== snapshot.queue[index])
+    publish({ queue })
+    if (changed.length > 0) await engine.replaceSources(Object.fromEntries(changed.map((item) => [item.id, audioSource(signedIn, item, item.id)])))
+    if (snapshot.queue.findIndex((item) => item.id === entry.id) > snapshot.index && snapshot.state !== 'ended') return
+    if (stranded?.id === entry.id) stranded = null
+    await engine.skipTo(entry.id)
+    if (position > 0) await engine.seek(position)
+    await engine.play()
   }
 
   // Back to the first song that failed, where it had got to, when playback was on it, has gone past it, or ended; a song

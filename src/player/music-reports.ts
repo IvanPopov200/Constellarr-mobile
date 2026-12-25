@@ -38,8 +38,9 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
     const resumed = current === null ? undefined : failed.get(current)
     if (resumed) {
       failed.delete(resumed.id)
-      // Jellyfin counts every start, so a resumed listen that already counted reopens its session with progress alone.
-      play = { ...resumed, paused: !playing, failed: false, jumped: true }
+      // Jellyfin counts every start, so a resumed listen that already counted reopens its session with progress alone. It may
+      // come back as a conversion, which needs its play session named.
+      play = { ...resumed, converted: find(resumed.id)?.converted ?? resumed.converted, paused: !playing, failed: false, jumped: true }
       return
     }
     const listen = current === null ? undefined : find(current)

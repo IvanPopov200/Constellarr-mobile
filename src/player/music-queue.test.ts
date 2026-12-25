@@ -58,6 +58,7 @@ const song = (key: string, format = 'flac'): Song => ({
   artistId: 'a1',
 })
 const songs = (...keys: string[]) => keys.map((key) => song(key))
+const conversions = (...keys: string[]) => keys.map((key) => song(key, 'wavpack'))
 
 let tokens = 0
 // library is what Jellyfin knows about songs and albums, answered after late milliseconds.
@@ -232,9 +233,33 @@ describe('music queue', () => {
       return all
     }
 
+    it('tries an original that fails once as a conversion, and converts its format from then on', async () => {
+      const { queue, music, emit, engine, flush } = steady()
+      await music.play([song('1', 'alac'), song('2', 'alac'), song('3')])
+      const [first, second] = queue.getSnapshot().queue
+      emit().onProgress?.(9, 200)
+      emit().onError?.(first.id, 'failed')
+      emit().onTrack?.(second.id)
+      await flush()
+      const sources = engine.replaceSources.mock.calls[0][0]
+      expect(Object.keys(sources)).toEqual([first.id, second.id])
+      expect(sources[first.id]).toContain('/main.m3u8')
+      expect(queue.getSnapshot().queue.map((entry) => entry.converted)).toEqual([true, true, false])
+      expect(engine.skipTo).toHaveBeenCalledWith(first.id)
+      expect(engine.seek).toHaveBeenCalledWith(9)
+      expect(queue.getSnapshot().notice).toBeNull()
+      // The conversion failing too is a skip, and the next queue starts the format converted.
+      emit().onTrack?.(first.id)
+      emit().onError?.(first.id, 'failed')
+      await flush()
+      expect(queue.getSnapshot().notice?.message).toBe('“Song 1” could not play, so it was skipped.')
+      await music.play([song('4', 'alac')])
+      expect(queue.getSnapshot().queue[0].converted).toBe(true)
+    })
+
     it('tells about a skipped song without retrying, and stops after three in a row', async () => {
       const { queue, music, emit, engine, flush } = steady()
-      await music.play(songs('1', '2', '3', '4'))
+      await music.play(conversions('1', '2', '3', '4'))
       const ids = queue.getSnapshot().queue.map((entry) => entry.id)
       emit().onError?.(ids[0], 'failed')
       await flush()
@@ -251,7 +276,7 @@ describe('music queue', () => {
 
     it('starts the count again once music plays', async () => {
       const { queue, music, emit, flush } = steady()
-      await music.play(songs('1', '2', '3', '4'))
+      await music.play(conversions('1', '2', '3', '4'))
       const ids = queue.getSnapshot().queue.map((entry) => entry.id)
       emit().onError?.(ids[0], 'failed')
       emit().onTrack?.(ids[1])
@@ -266,7 +291,7 @@ describe('music queue', () => {
 
     it('tells about a failed song ahead when playback passes it', async () => {
       const { queue, music, emit, flush } = steady()
-      await music.play(songs('1', '2', '3'))
+      await music.play(conversions('1', '2', '3'))
       const ids = queue.getSnapshot().queue.map((entry) => entry.id)
       emit().onError?.(ids[1], 'failed')
       await flush()
@@ -277,7 +302,7 @@ describe('music queue', () => {
 
     it('counts the failed songs ahead that the end of the queue passes', async () => {
       const { queue, music, emit, flush } = steady()
-      await music.play(songs('1', '2', '3'))
+      await music.play(conversions('1', '2', '3'))
       const ids = queue.getSnapshot().queue.map((entry) => entry.id)
       emit().onError?.(ids[1], 'failed')
       emit().onError?.(ids[2], 'failed')
@@ -288,7 +313,7 @@ describe('music queue', () => {
 
     it('tries again from the first failure when Play is pressed after a stop', async () => {
       const { queue, music, emit, engine, flush } = steady()
-      await music.play(songs('1', '2'))
+      await music.play(conversions('1', '2'))
       const ids = queue.getSnapshot().queue.map((entry) => entry.id)
       emit().onProgress?.(30, 200)
       emit().onError?.(ids[0], 'failed')

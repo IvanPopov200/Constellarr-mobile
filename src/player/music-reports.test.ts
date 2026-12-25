@@ -37,7 +37,7 @@ function setup(songs: Partial<Listen>[] = [{}]) {
       return [url.replace('https://jf.example/Sessions/Playing', '') || 'start', body.ItemId, body.PositionTicks / 1e7, body.IsPaused, body.Failed, body.PlaySessionId]
     })
   const tokens = () => fetcher.mock.calls.map(([, init]) => /Token="([^"]+)"/.exec(String((init?.headers as Record<string, string>).Authorization))?.[1])
-  return { events, account, fetcher, play, at, start, settle, sent, tokens }
+  return { events, account, fetcher, listens, play, at, start, settle, sent, tokens }
 }
 
 describe('music reports', () => {
@@ -224,6 +224,21 @@ describe('music reports', () => {
       ['/Progress', 'it0', 31, false, undefined, undefined],
       ['/Stopped', 'it0', 31, false, false, undefined],
     ])
+  })
+
+  it('names the play session once a failed original comes back as a conversion', async () => {
+    const { events, listens, at, play, start, sent } = setup([{}, {}])
+    await start()
+    await play(31)
+    events.onError?.('q0', 'This song could not be played.')
+    await start('q1')
+    listens[0].converted = true
+    events.onTrack?.('q0')
+    await at(31)
+    await play(10)
+    const resumed = sent().filter(([, item]) => item === 'it0').slice(2)
+    expect(resumed.length).toBeGreaterThan(0)
+    expect(resumed.every((report) => report[5] === 'q0')).toBe(true)
   })
 
   it('reports with the sign-in that is current when each report goes out', async () => {
