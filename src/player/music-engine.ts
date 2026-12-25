@@ -28,7 +28,9 @@ export type RepeatMode = 'off' | 'all' | 'one'
 export type MusicEvents = {
   // The engine moved to another place in the queue, by itself or when asked; null when the queue was cleared.
   onTrack?: (id: string | null) => void
-  onState?: (state: MusicState) => void
+  // failed: the engine paused by itself because songs failed. A pause by the person, the lock screen, unplugged headphones or a
+  // call comes without it.
+  onState?: (state: MusicState, failed?: boolean) => void
   // sought: the position moved because someone sought, not by playing.
   onProgress?: (position: number, duration: number, sought?: boolean) => void
   // A song that could not play: the current one or one still ahead, once per song until its source is replaced, it is

@@ -248,7 +248,7 @@ describe('events', () => {
     await loaded('a', 'b', 'c', 'd')
     changeState('stopped', 'error')
     expect(events.onError).toHaveBeenLastCalledWith('a', 'This song could not be played.')
-    expect(events.onState).toHaveBeenLastCalledWith('paused')
+    expect(events.onState).toHaveBeenLastCalledWith('paused', true)
     changeTrack(native('b'))
     changeState('stopped', 'error')
     changeTrack(native('c'))
@@ -256,6 +256,21 @@ describe('events', () => {
     changeState('stopped', 'error')
     expect(player.pause).toHaveBeenCalled()
     Platform.OS = 'ios'
+  })
+
+  it('tells its own pause after three failures in a row apart from every other pause', async () => {
+    await loaded('a', 'b', 'c', 'd')
+    changeState('playing')
+    changeState('paused', 'user_action')
+    changeState('playing')
+    for (const id of ['a', 'b', 'c']) {
+      changeTrack(native(id))
+      changeTrack(native(id), 'error')
+    }
+    changeState('paused')
+    changeState('playing')
+    changeState('paused')
+    expect(events.onState.mock.calls).toEqual([['playing'], ['paused'], ['playing'], ['paused', true], ['playing'], ['paused']])
   })
 
   it('counts failures in a row only until music plays', async () => {

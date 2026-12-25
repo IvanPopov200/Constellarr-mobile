@@ -73,11 +73,19 @@ const setLevel = (target = 1, over = 0) => {
   else step()
 }
 
+// Set from the moment the engine pauses itself because songs failed until that pause arrives.
+let failing = false
 const setState = (next: MusicState) => {
   if (next === state) return
   state = next
+  const failed = failing && next === 'paused'
+  if (next === 'paused' || next === 'playing') failing = false
   watch()
-  each((events) => events.onState?.(next))
+  each((events) => (failed ? events.onState?.(next, true) : events.onState?.(next)))
+}
+const stopFailing = () => {
+  failing = true
+  void TrackPlayer.pause().catch(() => undefined)
 }
 
 // A song that neither plays nor fails, as when the server stops answering or iOS opens a file it cannot decode, counts as
@@ -94,7 +102,8 @@ const stalled = () => {
   const id = current
   if (id === null) return
   fail(id)
-  void (queue.at(-1)?.id === id ? TrackPlayer.pause() : TrackPlayer.skipToNext()).catch(() => undefined)
+  if (queue.at(-1)?.id === id) stopFailing()
+  else void TrackPlayer.skipToNext().catch(() => undefined)
 }
 
 // The library saves its playlists and restores them at launch; a queue never outlives the app.
@@ -128,6 +137,7 @@ TrackPlayer.onPlaybackStateChange((next, reason) => {
   // library's error states can arrive after the patch has moved on, so they are left out.
   if (reason === 'error') {
     if (Platform.OS !== 'android' || current === null) return
+    failing = true
     setState('paused')
     return fail(current)
   }
@@ -159,7 +169,7 @@ const fail = (id: string) => {
   if (id === current) {
     failed = id
     // Android stops by itself after three in a row; iOS would race through the rest of the queue.
-    if (++failures === 3) void TrackPlayer.pause().catch(() => undefined)
+    if (++failures === 3) stopFailing()
   }
   if (reported.has(id)) return
   reported.add(id)
@@ -337,6 +347,7 @@ export const musicEngine: MusicEngine = {
   // Silence comes at once; emptying waits its turn.
   clear: () => {
     pauses++
+    failing = false
     void TrackPlayer.pause().catch(() => undefined)
     return clearQueue()
   },
@@ -386,6 +397,7 @@ export const musicEngine: MusicEngine = {
   play: () => playQueued(pauses),
   pause: () => {
     pauses++
+    failing = false
     return TrackPlayer.pause().catch(redacted)
   },
   seek: serial((seconds) => TrackPlayer.seek(Math.max(0, seconds))),
