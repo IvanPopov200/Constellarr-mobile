@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import Constants from 'expo-constants'
+import { Image } from 'expo-image'
 import { Linking, Platform, StyleSheet, View } from 'react-native'
 
 import { serverVersion } from '@/api/operations'
@@ -133,6 +134,11 @@ export function MoreScreen() {
             return <ListRow key={path} title={title} chevron onPress={() => void Linking.openURL(url).catch(() => notify('Cannot open page', url))} />
           })}
         </List>
+        {/* TMDB's API terms require this notice and its logo. */}
+        <View style={styles.credit}>
+          <Image source={require('@/assets/images/tmdb.svg')} style={styles.creditLogo} contentFit="contain" accessible accessibilityLabel="TMDB" />
+          <Text variant="caption" tone="faintForeground" style={styles.creditText}>This product uses the TMDB API but is not endorsed or certified by TMDB.</Text>
+        </View>
       </View>
 
       <Button label="Sign out" variant="outline" onPress={leave} />
@@ -154,6 +160,9 @@ const styles = StyleSheet.create({
   profileInfo: { flex: 1, minWidth: 0, gap: space.xs + 2 },
   roles: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
   section: { gap: space.sm },
+  credit: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingTop: space.xs },
+  creditLogo: { width: 76, height: 10 },
+  creditText: { flex: 1 },
   iconWrap: {
     width: 34,
     height: 34,
