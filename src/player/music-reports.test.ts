@@ -114,7 +114,8 @@ describe('music reports', () => {
     events.onState?.('playing')
     await settle()
     expect(sent()).toEqual([
-      ['start', 'it0', 30, false, undefined, undefined],
+      // Listening counts again from the first sample after the resume.
+      ['start', 'it0', 31, false, undefined, undefined],
       ['/Progress', 'it0', 35, true, undefined, undefined],
       ['/Progress', 'it0', 35, false, undefined, undefined],
     ])
@@ -239,6 +240,46 @@ describe('music reports', () => {
     const resumed = sent().filter(([, item]) => item === 'it0').slice(2)
     expect(resumed.length).toBeGreaterThan(0)
     expect(resumed.every((report) => report[5] === 'q0')).toBe(true)
+  })
+
+  it('counts no listening across a pause, whatever the person sought meanwhile', async () => {
+    const { events, play, start, settle, sent } = setup()
+    await start()
+    await play(2)
+    events.onState?.('paused')
+    await jest.advanceTimersByTimeAsync(45_000)
+    events.onProgress?.(35, 0, true)
+    events.onState?.('playing')
+    await settle()
+    await play(1)
+    expect(sent()).toEqual([])
+  })
+
+  it('takes a seek back to the start for a seek, not a repeat, and a rewind in a song of unknown length too', async () => {
+    const { events, at, play, start, sent } = setup([{}, { duration: 0 }])
+    await start()
+    await play(178)
+    events.onProgress?.(0, 180, true)
+    await play(30)
+    await start('q1')
+    await play(40)
+    await at(2)
+    await play(30)
+    expect(sent().filter(([event]) => event === 'start').map(([, item]) => item)).toEqual(['it0', 'it1'])
+  })
+
+  it('closes a song that fails with nothing after it, once, and carries on its listen when it plays again', async () => {
+    const { events, play, start, settle, sent } = setup([{ converted: true }])
+    await start()
+    await play(10)
+    events.onError?.('q0', 'This song could not be played.')
+    events.onState?.('paused')
+    events.onState?.('paused')
+    await settle()
+    expect(sent()).toEqual([['/Stopped', 'it0', 10, false, true, 'q0']])
+    events.onState?.('playing')
+    await play(21)
+    expect(sent().filter(([event]) => event === 'start')).toEqual([['start', 'it0', 31, false, undefined, 'q0']])
   })
 
   it('reports with the sign-in that is current when each report goes out', async () => {
