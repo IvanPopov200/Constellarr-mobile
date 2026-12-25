@@ -17,7 +17,6 @@ import { Text } from '@/ui/text'
 // iOS 26 holds the mini player in the tab bar's own accessory; older iOS and Android get our bar above the tab bar.
 export const usesAccessory = Platform.OS === 'ios' && Number.parseInt(String(Platform.Version), 10) >= 26
 
-
 function useKeyboardOpen() {
   const [open, setOpen] = useState(false)
   useEffect(() => {
@@ -45,19 +44,20 @@ function ProgressLine() {
   )
 }
 
-// Artwork, song and artist, play or pause and next; the rest opens Now Playing. compact is the accessory inline with the tab bar.
-function MiniPlayer({ compact = false, progress = false }: { compact?: boolean; progress?: boolean }) {
+// Artwork, song and artist, play or pause and next; the rest opens Now Playing. In the iOS accessory it fits the capsule iOS
+// draws, and compact is the accessory inline with the tab bar.
+function MiniPlayer({ accessory = false, compact = false, progress = false }: { accessory?: boolean; compact?: boolean; progress?: boolean }) {
   const { current, next } = useMusic()
   if (!current) return null
   return (
-    <View style={styles.player}>
+    <View style={[styles.player, accessory && styles.inAccessory]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${current.title}, ${current.artist}`}
         accessibilityHint="Opens Now Playing"
         onPress={() => router.push(routes.nowPlaying)}
-        style={({ pressed }) => [styles.open, pressed && styles.pressed]}>
-        <Poster src={current.cover} title={current.album} kind="music" width={compact ? 28 : 40} rounded={radius.sm} />
+        style={({ pressed }) => [styles.open, accessory && styles.openInAccessory, pressed && styles.pressed]}>
+        <Poster src={current.cover} title={current.album} kind="music" width={accessory ? (compact ? 24 : 32) : 40} rounded={radius.sm} />
         <View style={styles.titles}>
           <Text variant="section" numberOfLines={1} maxFontSizeMultiplier={1.4}>
             {current.title}
@@ -78,7 +78,7 @@ function MiniPlayer({ compact = false, progress = false }: { compact?: boolean; 
 
 // The content of NativeTabs.BottomAccessory, which iOS mounts once per placement, so everything it shows comes from the queue.
 export function MusicAccessory() {
-  return <MiniPlayer compact={NativeTabs.BottomAccessory.usePlacement() === 'inline'} />
+  return <MiniPlayer accessory compact={NativeTabs.BottomAccessory.usePlacement() === 'inline'} />
 }
 
 // Below each tab's stack: the queue's notice and, without the iOS accessory, the mini player. The stack ends above them, so no
@@ -111,6 +111,8 @@ const styles = StyleSheet.create({
   dock: { gap: space.sm, paddingHorizontal: space.sm, paddingBottom: space.sm, backgroundColor: colors.background },
   bar: { borderRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.borderStrong, backgroundColor: colors.raised, overflow: 'hidden' },
   player: { flex: 1, minHeight: 56, flexDirection: 'row', alignItems: 'center', paddingRight: space.xs },
+  inAccessory: { minHeight: 0 },
+  openInAccessory: { paddingVertical: 0, paddingLeft: space.sm, gap: space.sm },
   open: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.sm, paddingLeft: space.md },
   pressed: { opacity: 0.6 },
   titles: { flex: 1, minWidth: 0 },

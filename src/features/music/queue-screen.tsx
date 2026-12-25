@@ -1,7 +1,7 @@
 import { Stack } from 'expo-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
-import { GestureDetector, GestureStateManager, usePanGesture } from 'react-native-gesture-handler'
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import Animated, { scrollTo, useAnimatedRef, useAnimatedStyle, useFrameCallback, useScrollOffset, useSharedValue, type SharedValue } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { scheduleOnRN } from 'react-native-worklets'
@@ -70,10 +70,11 @@ function Row({ entry, index, count, current, height, drag }: { entry: QueueEntry
         style={({ pressed }) => [styles.song, pressed && styles.pressed]}>
         <Song entry={entry} playing={playing} played={index < current} />
       </Pressable>
-      <Pressable accessible={false} hitSlop={8} onPress={() => act('remove')} style={({ pressed }) => [styles.remove, pressed && styles.pressed]}>
+      {/* The row's actions offer these to screen readers. */}
+      <Pressable accessibilityElementsHidden importantForAccessibility="no-hide-descendants" hitSlop={8} onPress={() => act('remove')} style={({ pressed }) => [styles.remove, pressed && styles.pressed]}>
         <Icon ios="xmark" android="close" size={14} tone="faintForeground" />
       </Pressable>
-      <View style={styles.handle} accessible={false}>
+      <View style={styles.handle} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <Icon ios="line.3.horizontal" android="drag_handle" size={18} tone="faintForeground" />
       </View>
     </Animated.View>
@@ -93,7 +94,9 @@ export function QueueScreen() {
   const to = useSharedValue(-1)
   const finger = useSharedValue(0)
   const grab = useSharedValue(0)
-  const view = useSharedValue({ width: 0, height: 0 })
+  // Whether a finger holds a row; the rows stay where they were dropped until the queue has their new order.
+  const holding = useSharedValue(false)
+  const visible = useSharedValue(0)
   const count = useSharedValue(music.queue.length)
   const [held, setHeld] = useState(-1)
   useEffect(() => count.set(music.queue.length), [count, music.queue.length])
@@ -117,18 +120,16 @@ export function QueueScreen() {
   const lifted = music.queue[held]
 
   const drag = usePanGesture({
-    manualActivation: true,
-    onTouchesDown: (event) => {
-      const touch = event.allTouches[0]
-      if (touch && touch.x >= view.get().width - handle && touch.y + scroll.get() < count.get() * height) GestureStateManager.activate(event.handlerTag)
-      else GestureStateManager.fail(event.handlerTag)
-    },
+    // Only the column of handles takes the drag, at once, before the list can take the touch for scrolling.
+    hitSlop: { right: 0, width: handle },
+    minDistance: 0,
     onActivate: (event) => {
       const row = rowAt(event.y + scroll.get(), height, count.get())
       grab.set(event.y + scroll.get() - row * height)
       finger.set(event.y)
       from.set(row)
       to.set(row)
+      holding.set(true)
       scheduleOnRN(setHeld, row)
     },
     onUpdate: (event) => {
@@ -136,16 +137,18 @@ export function QueueScreen() {
       to.set(rowAt(event.y + scroll.get(), height, count.get()))
     },
     onFinalize: () => {
-      if (from.get() >= 0) scheduleOnRN(drop, from.get(), to.get())
+      if (!holding.get()) return
+      holding.set(false)
+      scheduleOnRN(drop, from.get(), to.get())
     },
   })
 
   // Near the top or bottom edge the list scrolls under the held row, so a song can travel the whole queue.
   useFrameCallback(() => {
-    if (from.get() < 0) return
-    const step = edgeScroll(finger.get(), view.get().height)
+    if (!holding.get()) return
+    const step = edgeScroll(finger.get(), visible.get())
     if (step === 0) return
-    const end = Math.max(0, count.get() * height + bottom - view.get().height)
+    const end = Math.max(0, count.get() * height + bottom - visible.get())
     const y = Math.min(Math.max(scroll.get() + step, 0), end)
     scrollTo(list, 0, y, false)
     to.set(rowAt(finger.get() + y, height, count.get()))
@@ -160,7 +163,7 @@ export function QueueScreen() {
   }
 
   return (
-    <View style={styles.screen} onLayout={({ nativeEvent }) => view.set({ width: nativeEvent.layout.width, height: nativeEvent.layout.height })}>
+    <View style={styles.screen} onLayout={({ nativeEvent }) => visible.set(nativeEvent.layout.height)}>
       <Stack.Screen
         options={{
           headerRight: () => (
