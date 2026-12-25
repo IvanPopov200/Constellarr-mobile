@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import { PlayerQueue, TrackPlayer, type RepeatMode as NitroRepeat, type TrackItem } from 'react-native-nitro-player'
 
 import type { MusicEngine, MusicEvents, MusicState, MusicTrack, RepeatMode } from '@/player/music-engine'
@@ -14,11 +15,12 @@ const each = (send: (events: MusicEvents) => void) => listeners.forEach(send)
 let playlist: string | null = null
 let queue: Entry[] = []
 let current: string | null = null
+// The track playback is on, when it failed; the failures in a row of the track playback was on; and the failures already told.
 let failed: string | null = null
+let failures = 0
+let reported = new Set<string>()
 let state: MusicState = 'idle'
-let wanted = false
 let over = false
-let position = 0
 let generation = 0
 // The player's volume, 0 to 1, and the one it is set or fading to.
 let level = 1
@@ -67,40 +69,49 @@ const purge = () => Promise.all(PlayerQueue.getAllPlaylists().map(({ id }) => Pl
 const ready = purge().catch(() => undefined)
 
 // Its listeners cannot be removed, so each is registered once here and fanned out to subscribers.
-TrackPlayer.onChangeTrack((track) => {
+TrackPlayer.onChangeTrack((track, reason) => {
   const id = entry(track.id)?.id
   if (id === undefined) return
+  // The iOS patch reports a track that failed this way, and moves on by itself.
+  if (reason === 'error') return fail(id)
   over = false
   if (id === current) return
   current = id
   setLevel(entry(track.id)?.volume)
   failed = null
-  position = 0
   each((events) => events.onTrack?.(id))
 })
 
 TrackPlayer.onPlaybackStateChange((next, reason) => {
-  if (reason === 'error') return fail()
+  // Android reports a failure as a state while still on the track that failed, then moves on by itself. On iOS the
+  // library's error states can arrive after the patch has moved on, so they are left out.
+  if (reason === 'error') {
+    if (Platform.OS !== 'android' || current === null) return
+    setState('paused')
+    return fail(current)
+  }
   // The library reports the end of the queue as paused on iOS and stopped on Android, both with reason end; iOS then reports paused and buffering without one.
   if (reason === 'end') over = true
   else if (over && next !== 'playing') return
   else if (next === 'playing') over = false
-  wanted = next === 'playing' || next === 'buffering'
   setState(next === 'playing' || next === 'buffering' ? next : over ? 'ended' : queue.length ? 'paused' : 'idle')
 })
 
 TrackPlayer.onPlaybackProgressChange((seconds, duration) => {
-  position = seconds
+  if (seconds > 0) failures = 0
   const known = Number.isFinite(duration) && duration > 0 ? duration : (queue.find((e) => e.id === current)?.duration ?? 0)
   each((events) => events.onProgress?.(seconds, known))
 })
 
 // The library tells only that playback failed, never why, so the message is ours.
-const fail = () => {
-  setState('paused')
-  const id = current
-  if (id === null || failed === id) return
-  failed = id
+const fail = (id: string) => {
+  if (id === current) {
+    failed = id
+    // Android stops by itself after three in a row; iOS would race through the rest of the queue.
+    if (++failures === 3) void TrackPlayer.pause().catch(() => undefined)
+  }
+  if (reported.has(id)) return
+  reported.add(id)
   each((events) => events.onError?.(id, 'This song could not be played.'))
 }
 
@@ -125,6 +136,8 @@ const load: MusicEngine['load'] = guarded(async (tracks, { index = 0, position: 
   playlist = await PlayerQueue.createPlaylist('Queue')
   queue = tracks.map((track) => ({ ...track, key: track.id }))
   current = failed = null
+  failures = 0
+  reported = new Set()
   over = false
   await PlayerQueue.addTracksToPlaylist(playlist, queue.map(item))
   setLevel(queue[index]?.volume)
@@ -177,18 +190,19 @@ export const musicEngine: MusicEngine = {
   }),
   replaceSources: guarded(async (sources) => {
     const changed = queue.filter((e) => sources[e.id] !== undefined && sources[e.id] !== e.source)
-    changed.forEach((e) => (e.source = sources[e.id]))
-    const retry = changed.find((e) => e.id === failed)
-    await TrackPlayer.updateTracks(changed.filter((e) => e !== retry).map(item))
-    if (retry === undefined) return
-    // The library keeps the playing track's address, so the failed one comes back under a fresh id right after itself and takes its place.
-    const [old, resume, play] = [retry.key, position, wanted]
-    retry.key = `${retry.id}~${++generation}`
+    changed.forEach((e) => {
+      e.source = sources[e.id]
+      reported.delete(e.id)
+    })
+    const stuck = changed.find((e) => e.id === failed)
+    await TrackPlayer.updateTracks(changed.filter((e) => e !== stuck).map(item))
+    if (stuck === undefined) return
+    // The library keeps the address of the track it is on, so the failed one comes back under a fresh id right after itself and takes its place.
+    const old = stuck.key
+    stuck.key = `${stuck.id}~${++generation}`
     failed = null
-    await PlayerQueue.addTracksToPlaylist(live(), [item(retry)], queue.indexOf(retry) + 1)
+    await PlayerQueue.addTracksToPlaylist(live(), [item(stuck)], queue.indexOf(stuck) + 1)
     await PlayerQueue.removeTracksFromPlaylist(live(), [old])
-    if (resume > 0) await TrackPlayer.seek(resume)
-    if (play) await TrackPlayer.play()
   }),
   play: guarded(() => TrackPlayer.play()),
   pause: guarded(() => TrackPlayer.pause()),
@@ -197,7 +211,10 @@ export const musicEngine: MusicEngine = {
   previous: guarded(() => TrackPlayer.skipToPrevious()),
   skipTo: guarded(async (id) => {
     const index = queue.findIndex((e) => e.id === id)
-    if (index !== -1) await TrackPlayer.skipToIndex(index)
+    if (index === -1) return
+    // Asked for again, a song that failed may fail again and say so.
+    reported.delete(id)
+    await TrackPlayer.skipToIndex(index)
   }),
   setRepeat: guarded((mode) => TrackPlayer.setRepeatMode(repeats[mode])),
   subscribe: (events) => {

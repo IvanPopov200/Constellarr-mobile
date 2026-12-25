@@ -73,10 +73,12 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
   // What reports sign in with; a song that began under it keeps it, so its stop still goes out after the queue is cleared.
   let account: Account = { session: null }
   let approved: string | null = null
-  // The entry that already had a fresh sign-in for its failure, the failures in a row, and whether the queue skipped past one.
-  let renewedFor: string | null = null
+  // The first song that failed and where it had got to, until music plays from there on; the failures in a row of the song
+  // playing; the one renewal every failure waits for; and failed songs ahead, told about when playback passes them.
+  let stranded: { id: string; position: number } | null = null
   let failures = 0
-  let skipping = false
+  let renewal: Promise<boolean> | null = null
+  let skipped: QueueEntry[] = []
   // Bumped by play and clear, so work that waited for a sign-in does not land in a queue that has since been replaced.
   let generation = 0
   // Entry ids name Jellyfin conversions, so they stay unique across launches.
@@ -188,8 +190,9 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     approved = null
     unshuffled = null
     currentId = null
-    renewedFor = null
+    stranded = null
     failures = 0
+    skipped = []
     setProgress({ position: 0, duration: 0 })
     publish({ queue: [], state: 'idle', notice: null })
   }
@@ -220,8 +223,9 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     const loaded = tracks(order, signedIn, order, shuffle)
     unshuffled = shuffle ? list : null
     currentId = first.id
-    renewedFor = null
+    stranded = null
     failures = 0
+    skipped = []
     setProgress({ position: 0, duration: first.duration })
     publish({ queue: order, shuffle, state: 'buffering', notice: null })
     await engine.load(loaded, { index: start })
@@ -280,8 +284,8 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
   async function toggle() {
     const { state, queue } = snapshot
     if (state === 'playing' || state === 'buffering') return engine.pause()
-    if (state === 'ended' && queue.length > 0) await engine.skipTo(queue[0].id)
     failures = 0
+    if (!(await goBack()) && state === 'ended' && queue.length > 0) await engine.skipTo(queue[0].id)
     await engine.play()
   }
 
@@ -295,34 +299,61 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     await engine.clear()
   }
 
-  // A failure first gets a fresh sign-in, since an expired one fails every song, and the engine starts the song again where it
-  // was. A song that still fails is skipped; failuresToStop in a row stop playback instead of racing through the queue.
+  // The engine has already gone on by itself. A failure asks for the sign-in again; the server returns the same token while it
+  // still works, so only a new one means it had expired, and then the queue gets new addresses and goes back to where it was.
   async function failed(id: string) {
     const entry = snapshot.queue.find((item) => item.id === id)
     if (!entry) return
     const at = generation
-    if (renewedFor !== id) {
-      renewedFor = id
-      try {
-        const signedIn = await jellyfin(true)
-        if (at !== generation) return
-        await engine.replaceSources(Object.fromEntries(snapshot.queue.map((item) => [item.id, audioSource(signedIn, item, item.id)])))
-      } catch (error) {
-        if (at !== generation) return
-        await engine.pause()
-        note(error instanceof ApiError ? error.message : 'Music stopped, because the Jellyfin sign-in could not be renewed.')
-      }
-      return
-    }
-    failures++
-    if (failures >= failuresToStop) {
+    const playing = id === currentId
+    stranded ??= { id, position: playing ? progress.position : 0 }
+    if (playing) failures++
+    try {
+      renewal ??= renew().finally(() => (renewal = null))
+      if (await renewal) return
+    } catch (error) {
+      if (at !== generation) return
+      // A song ahead can wait: the one playing may still finish, and the engine stops by itself at a song that fails.
+      if (!playing) return void skipped.push(entry)
       await engine.pause()
-      return note(`Music stopped, because ${failuresToStop} songs in a row could not play.`)
+      const message = error instanceof ApiError ? error.message : 'Music stopped, because the Jellyfin sign-in could not be renewed.'
+      // Every song that fails while the network is gone asks again; the person hears it once.
+      return snapshot.notice?.message === message ? undefined : note(message)
     }
-    note(`“${entry.title}” could not play, so it was skipped.`)
-    if (snapshot.queue.at(-1)?.id === id && snapshot.repeat === 'off') return engine.pause()
-    skipping = true
-    await engine.next()
+    if (at !== generation) return
+    if (failures >= failuresToStop) return note(`Music stopped, because ${failuresToStop} songs in a row could not play.`)
+    if (snapshot.queue.findIndex((item) => item.id === id) > snapshot.index) skipped.push(entry)
+    else note(`“${entry.title}” could not play, so it was skipped.`)
+  }
+
+  async function renew() {
+    const at = generation
+    const before = (await session?.catch(() => null))?.accessToken
+    const signedIn = await jellyfin(true)
+    if (signedIn.accessToken === before || at !== generation) return false
+    await engine.replaceSources(Object.fromEntries(snapshot.queue.map((item) => [item.id, audioSource(signedIn, item, item.id)])))
+    if (await goBack()) await engine.play()
+    return true
+  }
+
+  // Back to the first song that failed, where it had got to, when playback was on it, has gone past it, or ended; a song
+  // still ahead plays in its turn.
+  async function goBack() {
+    const back = stranded
+    const at = back ? snapshot.queue.findIndex((item) => item.id === back.id) : -1
+    if (!back || at === -1 || (at > snapshot.index && snapshot.state !== 'ended')) return false
+    stranded = null
+    await engine.skipTo(back.id)
+    if (back.position > 0) await engine.seek(back.position)
+    return true
+  }
+
+  // A failed song ahead is told about once playback passes where it was.
+  const announce = (index: number) => {
+    const passed = skipped.filter((entry) => snapshot.queue.indexOf(entry) < index)
+    if (passed.length === 0) return
+    skipped = skipped.filter((entry) => !passed.includes(entry))
+    note(passed.length === 1 ? `“${passed[0].title}” could not play, so it was skipped.` : `${passed.length} songs could not play, so they were skipped.`)
   }
 
   // The engine's own events: where it is, whether it plays, how far, and what failed.
@@ -336,16 +367,23 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
       onTrack: (id) => {
         if (id === null) return reset()
         if (id === currentId) return
-        // A song reached by skipping a failure does not end the run of failures; any other move does.
-        if (!skipping) failures = 0
-        skipping = false
-        renewedFor = null
         currentId = id
         setProgress({ position: 0, duration: snapshot.queue.find((entry) => entry.id === id)?.duration ?? 0 })
         publish({})
+        announce(snapshot.index)
       },
-      onState: (state) => publish({ state }),
-      onProgress: (position, duration) => setProgress({ position, duration }),
+      onState: (state) => {
+        publish({ state })
+        if (state === 'ended') announce(Infinity)
+      },
+      onProgress: (position, duration) => {
+        // Music that plays ends a run of failures, and from the first song that failed on there is nothing to go back to.
+        if (position > 0) {
+          failures = 0
+          if (stranded && snapshot.queue.findIndex((item) => item.id === stranded?.id) <= snapshot.index) stranded = null
+        }
+        setProgress({ position, duration })
+      },
       onError: (id) => void failed(id).catch(() => note('Music stopped, because a song could not play.')),
     })
     return () => {
