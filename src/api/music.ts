@@ -148,6 +148,9 @@ export const artistPlayback = (client: ApiClient, id: string, signal?: AbortSign
     .get<{ albums: AlbumPlayback[] | null }>(artistPath(id, '/playback'), { signal })
     .then(({ albums }) => (albums ?? []).map(playbackLists), setupFailed('item', `Jellyfin is still adding this artist’s albums.${soon}`))
 
+// A Constellarr album and the Jellyfin album that holds it.
+export type HeldAlbum = { albumId: string; artistId: string; itemId: string }
+
 // Every playable album, for playing favourites and the whole library.
 export const musicPlayback = async (client: ApiClient, signal?: AbortSignal) =>
-  (await client.get<{ albums: { albumId: string; artistId: string; itemId: string }[] | null }>('/music/playback', { signal }).catch(setupFailed('item', `Jellyfin is still adding the music library.${soon}`))).albums ?? []
+  (await client.get<{ albums: HeldAlbum[] | null }>('/music/playback', { signal }).catch(setupFailed('item', `Jellyfin is still adding the music library.${soon}`))).albums ?? []
