@@ -1,9 +1,9 @@
-import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { ApiError } from '@/api/client'
 import { audioItems, favouriteItems, saveFavourite, unencryptedRefused, type JellyfinSession } from '@/api/jellyfin'
 import type { Account } from '@/player/account'
-import { favouritesKey, marksKey, reading, setFavourite, toggleFavourite, type Marks } from '@/player/favourite-marks'
+import { favouritesKey, marksKey, reading, toggleFavourite, type Marks } from '@/player/favourite-marks'
 import { useQueue } from '@/player/music'
 import { maySendSecret } from '@/session/consent'
 import { sendsInTheClear } from '@/session/setup'
@@ -114,14 +114,6 @@ export function useToggleFavourite() {
     }
   }
 }
-
-// A favourite set from the lock screen, for the song's account and with the sign-in it was playing under, both captured at
-// the press; a refusal comes back as the message to show, and an ended account as nothing.
-export const saveFromLockScreen = (queries: QueryClient, account: Account, session: JellyfinSession, itemId: string, on: boolean) =>
-  setFavourite(queries, itemId, on, (wanted) => saveFavourite(session, itemId, wanted, account.signal), account).then(
-    () => undefined,
-    (error: unknown) => (account.signal.aborted ? undefined : error instanceof ApiError ? error.message : 'Jellyfin did not save the favourite. Try again.'),
-  )
 
 // The Favourites view's songs and albums from Jellyfin: null when reading them would ask the person something, until show()
 // asks it.

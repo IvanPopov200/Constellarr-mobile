@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 
-import { favouritesKey, marksKey, reading, setFavourite, toggleFavourite, type Marks } from '@/player/favourite-marks'
+import { favouritesKey, marksKey, reading, saveFromLockScreen, setFavourite, toggleFavourite, type Marks } from '@/player/favourite-marks'
 
 // A write Jellyfin answers when the test says so.
 function writes() {
@@ -158,5 +158,36 @@ describe('favourite marks', () => {
     await Promise.all(presses)
     expect(read).not.toHaveBeenCalled()
     expect(write.mock.calls).toEqual([[true]])
+  })
+
+  it('changes nothing and says nothing once its account has ended, for a write or an answer under way', async () => {
+    const { queries, marks, flush } = setup()
+    const account = new AbortController()
+    const owner = { signal: account.signal }
+    const heard = reading(queries, owner)
+    const { write, calls } = writes()
+    const saved = setFavourite(queries, 's1', true, write, owner)
+    expect(marks().s1).toBe(true)
+    await flush()
+    account.abort()
+    queries.setQueryData(marksKey, { s1: false })
+    calls[0].refuse()
+    await expect(saved).resolves.toBeUndefined()
+    heard([{ Id: 's2', UserData: { IsFavorite: true } }])
+    await expect(setFavourite(queries, 's1', true, write, owner)).resolves.toBeUndefined()
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(marks()).toEqual({ s1: false })
+  })
+
+  it('saves a lock screen press with the sign-in it was made under, telling a refusal but not an ended account', async () => {
+    const { queries } = setup()
+    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) => new Response('', { status: 500 }))
+    globalThis.fetch = fetcher as unknown as typeof fetch
+    const session = { serverURL: 'https://jf.example', userId: 'u1', accessToken: 'held' }
+    const account = new AbortController()
+    await expect(saveFromLockScreen(queries, { signal: account.signal }, session, 's1', true)).resolves.toBe('Jellyfin answered 500.')
+    expect(fetcher.mock.calls[0][1]?.signal).toBe(account.signal)
+    account.abort()
+    await expect(saveFromLockScreen(queries, { signal: account.signal }, session, 's1', false)).resolves.toBeUndefined()
   })
 })

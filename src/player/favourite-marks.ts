@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 
-import type { AudioItem } from '@/api/jellyfin'
+import { ApiError } from '@/api/client'
+import { saveFavourite, type AudioItem, type JellyfinSession } from '@/api/jellyfin'
 
 // Every heart reads this one cache entry: whether each Jellyfin song or album the app has heard about is a favourite.
 export const marksKey = ['playback', 'favourite-marks'] as const
@@ -125,3 +126,11 @@ export function toggleFavourite(queries: QueryClient, itemId: string, read: () =
     },
   )
 }
+
+// A favourite set from the lock screen, for the song's account and with the sign-in it was playing under, both captured at
+// the press; a refusal comes back as the message to show, and an ended account as nothing.
+export const saveFromLockScreen = (queries: QueryClient, account: Owner, session: JellyfinSession, itemId: string, on: boolean) =>
+  setFavourite(queries, itemId, on, (wanted) => saveFavourite(session, itemId, wanted, account.signal), account).then(
+    () => undefined,
+    (error: unknown) => (account.signal.aborted ? undefined : error instanceof ApiError ? error.message : 'Jellyfin did not save the favourite. Try again.'),
+  )
