@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
 import type { ReactNode } from 'react'
-import { Pressable } from 'react-native'
+import { Platform, Pressable } from 'react-native'
 
 import { ApiError } from '@/api/client'
 import type { MusicEvents } from '@/player/music-engine'
 import { maySendSecret } from '@/session/consent'
 import { notify } from '@/ui/confirm'
+import { SongMenu } from '@/features/library/music-play'
 import { FavouriteButton } from '@/ui/favourite-button'
 
 import { useFavouriteMarks } from './favourites'
@@ -17,6 +18,8 @@ import type { Song } from './music-queue'
 jest.mock('@/player', () => ({ ...jest.requireActual('@/player/favourites'), ...jest.requireActual('@/player/music') }))
 jest.mock('@/session/consent', () => ({ maySendSecret: jest.fn(async () => true) }))
 jest.mock('@/ui/confirm', () => ({ notify: jest.fn() }))
+jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
+jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default)
 const mockSession = { client: null as { get: jest.Mock } | null, connection: { serverURL: 'https://constellarr.example' } }
 jest.mock('@/session/session', () => ({ useSession: () => mockSession, useApi: () => mockSession.client }))
 const mockSubscribers = new Set<MusicEvents>()
@@ -167,6 +170,19 @@ describe('favourites', () => {
     await screen.findByText('Connect playback to Jellyfin')
     expect(notify).not.toHaveBeenCalled()
     expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it.each(['ios', 'android'] as const)('closes a song’s menu before its heart asks for the password on %s, since iOS shows no sheet over a sheet', async (os) => {
+    Platform.OS = os
+    mockSession.client = { get: jest.fn(async () => Promise.reject(new ApiError('invalid', 'Quick Connect is off', 409, { passwordRequired: true }))) }
+    await render(tree(<SongMenu song={song} actions={{ pending: undefined, run: jest.fn(), problem: null }} />))
+    await fireEvent.press(screen.getByLabelText('More for Alpha'))
+    await fireEvent.press(await screen.findByLabelText('Favourite Alpha'))
+    await waitFor(() => expect(screen.queryByText('Play next')).toBeNull())
+    if (os === 'android') await screen.findByText('Connect playback to Jellyfin')
+    // On iOS the sheet waits for the menu's onDismiss, which only a real modal sends.
+    else expect(screen.queryByText('Connect playback to Jellyfin')).toBeNull()
+    Platform.OS = 'ios'
   })
 
   it('reuses what the queue heard, follows the hearts on the lock screen, saves a press there, and stops with sign-out', async () => {
