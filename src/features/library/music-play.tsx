@@ -15,9 +15,10 @@ import { Menu, type MenuItem } from '@/ui/menu'
 import { Text } from '@/ui/text'
 
 // One music action at a time on a page: which control is busy, and the failure with its way forward, the Jellyfin password
-// step included, which retries the action once Constellarr has the password. Each press hands its work a signal that aborts
-// when the page goes or the account it was made for ends, so a Play still looking up its songs, or a password step finished
-// late, starts nothing for anyone.
+// step included, which retries the action once Constellarr has the password. Each press is an attempt that ends when the page
+// goes, the account it was made for ends, or the person closes or dismisses its password step; its work gets the attempt's
+// signal, and only a living attempt retries, so a Play still looking up its songs, or a password answered after Close, starts
+// nothing for anyone.
 export function useMusicActions() {
   const account = useAccount()
   const page = useRef<AbortController>(null)
@@ -27,39 +28,42 @@ export function useMusicActions() {
     return () => open.abort()
   }, [])
   const [pending, setPending] = useState<string>()
-  const [failure, setFailure] = useState<{ error: unknown; signal: AbortSignal; retry: () => void }>()
+  const [failure, setFailure] = useState<{ error: unknown; attempt: AbortController; retry: () => void }>()
   // Only the latest press shows its spinner and its failure; an older one that ends later changes neither.
   const latest = useRef(0)
   const life = () => {
-    const press = new AbortController()
+    const attempt = new AbortController()
     for (const signal of [page.current?.signal, account()?.signal]) {
-      if (signal?.aborted) press.abort()
-      signal?.addEventListener('abort', () => press.abort(), { once: true })
+      if (signal?.aborted) attempt.abort()
+      signal?.addEventListener('abort', () => attempt.abort(), { once: true })
     }
-    return press.signal
+    return attempt
   }
   const run = async (key: string, work: (signal: AbortSignal) => Promise<unknown>) => {
     const press = ++latest.current
-    const signal = life()
+    const attempt = life()
     setPending(key)
     setFailure(undefined)
     try {
-      await work(signal)
+      await work(attempt.signal)
     } catch (error) {
-      if (press === latest.current) setFailure({ error, signal, retry: () => void run(key, work) })
+      if (press === latest.current) setFailure({ error, attempt, retry: () => void (attempt.signal.aborted || run(key, work)) })
     } finally {
       if (press === latest.current) setPending(undefined)
     }
   }
-  const dismiss = () => setFailure(undefined)
+  const dismiss = () => {
+    failure?.attempt.abort()
+    setFailure(undefined)
+  }
   const problem = !failure ? null : needs(failure.error, 'passwordRequired') ? (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={dismiss}>
       <View style={styles.sheet}>
         <JellyfinPassword
           note={failure.error.message}
-          signal={() => failure.signal}
+          signal={() => failure.attempt.signal}
           onConnected={() => {
-            dismiss()
+            setFailure(undefined)
             failure.retry()
           }}
           onClose={dismiss}

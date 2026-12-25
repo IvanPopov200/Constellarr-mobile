@@ -1,8 +1,8 @@
 import { ApiError } from '@/api/client'
 import { artworkURL, audioItems, audioSource, playsOriginal, type AudioItem, type JellyfinSession } from '@/api/jellyfin'
-import type { Account } from '@/player/account'
+import { inTime, type Account } from '@/player/account'
 import { volumes } from '@/player/loudness'
-import type { MusicEngine, MusicState, MusicTrack, RepeatMode } from '@/player/music-engine'
+import { QueueLostError, type MusicEngine, type MusicState, type MusicTrack, type RepeatMode } from '@/player/music-engine'
 import { createMusicReports } from '@/player/music-reports'
 
 // One song as a screen hands it over.
@@ -58,18 +58,19 @@ export type Songs = Song[] | ((signal: AbortSignal) => Promise<Song[]>)
 export type MusicQueue = ReturnType<typeof createMusicQueue>
 
 const failuresToStop = 3
-
-// Formats whose original file failed on this phone during this run: songs in them convert from then on. The table guesses;
-// a phone's own decoders and system version decide.
-const refused = new Set<string>()
 // Songs asked about in one request, which keeps the address short.
 const batch = 100
 // How long, in milliseconds, the first song waits for its loudness before it starts without it; Jellyfin usually answers well within it.
 const loudnessWait = 300
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+// Waits ms, or less once signal aborts, leaving no timer behind.
+const wait = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true })
+  })
 
 // One queue, from the press that made it until it is replaced or cleared, with everything begun for it. Its hold gives out only
-// sign-ins Jellyfin has answered under, and once the run ends, or its account does, the hold is let go and its work stops.
+// sign-ins Jellyfin has answered under, and once the run ends, or its account does, the hold is let go.
 type Run = ReturnType<typeof createRun>
 function createRun(account: Account | null, shuffle: boolean) {
   const lifetime = new AbortController()
@@ -79,6 +80,7 @@ function createRun(account: Account | null, shuffle: boolean) {
   lifetime.signal.addEventListener('abort', () => (hold?.release(), account?.signal.removeEventListener('abort', end)))
   if (account?.signal.aborted) end()
   return {
+    account,
     signal: lifetime.signal,
     end,
     hold,
@@ -99,15 +101,14 @@ function createRun(account: Account | null, shuffle: boolean) {
     stranded: null as { id: string; position: number } | null,
     failures: 0,
     skipped: [] as QueueEntry[],
+    // The order the engine has confirmed, and the changes sent to it that it has not answered yet, in the order they were sent.
+    settled: [] as string[],
+    changes: [] as ((ids: string[]) => string[])[],
   }
 }
 
-// What a step of a run that has ended throws; whatever took the step stops there without a word.
+// What act throws for a run that is no longer the person's; whatever was going on for it stops there without a word.
 const over = Symbol('over')
-const step = <T>(run: Run, work: Promise<T> | T) =>
-  Promise.resolve(work).finally(() => {
-    if (run.signal.aborted) throw over
-  })
 const quietly = (error: unknown) => {
   if (error !== over) throw error
 }
@@ -134,8 +135,16 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   const listeners = new Set<() => void>()
   const progressListeners = new Set<() => void>()
   let currentId: string | null = null
-  // Whether the person wants music playing; a song gone back to after a failure plays only then.
+  // The song the engine last said it is on, also one the queue had taken out by then.
+  let engineOn: string | null = null
+  // Whether the person wants music playing: set by what they press and by the engine starting, taken back by any pause that is
+  // not a failure, whoever made it. Nothing starts playback without it.
   let wanted = false
+  // Pauses asked of the engine and not done yet: music that starts meanwhile was asked for before them.
+  let pausing = 0
+  // Formats whose original file failed on this phone: songs in them convert from then on. The table guesses; a phone's own
+  // decoders and system version decide.
+  const refused = new Set<string>()
   // Entry ids name Jellyfin conversions, so they stay unique across launches.
   const launch = `${Date.now().toString(36)}${Math.floor(random() * 1e6).toString(36)}`
   let entries = 0
@@ -153,15 +162,67 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     progressListeners.forEach((listener) => listener())
   }
   const note = (message: string) => publish({ notice: { id: ++notices, message } })
+  // The engine emptied itself, as it does after a call it could not finish in time: the queue goes too, and the person is told.
+  const lost = () => {
+    // An empty queue has nothing to lose, as when next is pressed with nothing queued.
+    if (current.queue.length === 0) return Promise.resolve()
+    const cleared = clear().catch(() => undefined)
+    note('The music engine stopped answering, so the queue was cleared.')
+    return cleared
+  }
+  // A call that changes nothing the person sees needs no word when refused, unless the engine lost the queue.
+  const lostFor = (run: Run) => (error: unknown) => void (error instanceof QueueLostError && alive(run) && lost())
   // Controls report a refusal instead of throwing into a press handler.
   const control =
     <A extends unknown[]>(work: (...args: A) => Promise<unknown>) =>
     (...args: A) =>
-      work(...args).then(() => undefined, (error: unknown) => error !== over && note('Music did not respond. Try again.'))
-  // An engine call that changes what is queued and fails leaves the engine's queue unknown, so both are cleared rather than
-  // the app showing a queue that may not be there.
-  const change = (run: Run, work: Promise<void>) => step(run, work.catch((error: unknown) => Promise.resolve(run === current && clear()).then(() => Promise.reject(error))))
-  const signedIn = (run: Run, fresh = false) => step(run, run.hold ? run.hold.signedIn(fresh) : Promise.reject(new ApiError('unauthorized', 'Connect to your server to play music.')))
+      work(...args).then(
+        () => undefined,
+        (error: unknown) => (error === over ? undefined : error instanceof QueueLostError ? lost() : note('Music did not respond. Try again.')),
+      )
+
+  // The one way work for a run reaches anything outside it: the engine, Jellyfin, a cache or the screen. It acts only while the
+  // run is still the pending or current one and its account lives, checked in the same tick as the effect, so nothing begun for
+  // one queue or person can land in another however late its awaits come back.
+  const alive = (run: Run) => !run.signal.aborted && (run === current || run === pending) && run.account === account
+  const act = <T>(run: Run, effect: () => T): T => {
+    if (!alive(run)) throw over
+    return effect()
+  }
+  // The only way music starts, and only while the person wants it.
+  const start = (run: Run) => act(run, () => (wanted ? engine.play() : undefined))
+  // An engine call that changes what is queued, with the same change to a list of ids. When the call fails the queue becomes
+  // what the engine has, its confirmed order with the changes still on their way, or is cleared when the engine lost it, and
+  // the person is told which.
+  const change = (run: Run, edit: (ids: string[]) => string[], work: Promise<void>, undo?: () => void) => {
+    const known = run.queue.map((entry): [string, QueueEntry] => [entry.id, entry])
+    const done = () => run.changes.splice(run.changes.indexOf(edit), 1)
+    run.changes.push(edit)
+    return work.then(
+      () => void (done(), (run.settled = edit(run.settled))),
+      async (error: unknown) => {
+        done()
+        if (!alive(run)) throw over
+        if (error instanceof QueueLostError) await lost()
+        else {
+          undo?.()
+          const entries = new Map([...known, ...run.queue.map((entry): [string, QueueEntry] => [entry.id, entry])])
+          run.queue = run.changes.reduce((ids, later) => later(ids), run.settled).flatMap((id) => entries.get(id) ?? [])
+          const ids = new Set(run.queue.map((entry) => entry.id))
+          // The engine may have gone on to a song the change took out and now brings back.
+          if (engineOn !== null && ids.has(engineOn)) currentId = engineOn
+          const kept = run.unshuffled?.filter((entry) => ids.has(entry.id))
+          if (kept) run.unshuffled = [...kept, ...run.queue.filter((entry) => !kept.some((item) => item.id === entry.id))]
+          publish()
+          note('Music did not respond, so the queue is as it was.')
+        }
+        throw over
+      },
+    )
+  }
+  const arranged = (order: string[]) => (ids: string[]) => [...order.filter((id) => ids.includes(id)), ...ids.filter((id) => !order.includes(id))]
+
+  const signedIn = (run: Run, fresh = false) => (run.hold ? run.hold.signedIn(fresh) : Promise.reject(new ApiError('unauthorized', 'Connect to your server to play music.')))
   const enter = (songs: Song[]) => songs.map((song): QueueEntry => ({ ...song, id: `${launch}-${++entries}`, converted: !playsOriginal(song.format) || refused.has(song.format.toLowerCase()) }))
   const shuffled = <T>(list: T[]) => {
     const copy = [...list]
@@ -171,6 +232,7 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     }
     return copy
   }
+  // Addresses carry the token, so they are made only inside act, in the tick they are handed over.
   const sources = (session: JellyfinSession, list: QueueEntry[]) => Object.fromEntries(list.map((entry) => [entry.id, audioSource(session, entry, entry.id)]))
   const tracks = (run: Run, list: QueueEntry[], session: JellyfinSession) => {
     const levels = volumes(run.queue, run.shuffle, run.items)
@@ -184,22 +246,23 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   // album's is on the way, and only for songs still queued. Resolves when the first batch is in; a batch that fails changes nothing.
   function measure(run: Run, list: QueueEntry[], session: JellyfinSession) {
     const ids = [...new Set(list.map((entry) => entry.itemId))].filter((id) => !run.items.has(id))
-    const ask = (some: string[]) => step(run, audioItems(session, some, run.signal, fetcher))
+    const ask = (some: string[]) => act(run, () => audioItems(session, some, run.signal, fetcher))
     const measured = async (some: string[]) => {
-      await step(run, undefined)
-      const heard = reading?.()
+      const heard = act(run, () => reading?.())
       const answered = await ask(some)
       const queued = new Set(run.queue.map((entry) => entry.itemId))
       const songs = answered.filter((song) => queued.has(song.Id))
       const albums = [...new Set(songs.flatMap((song) => (song.AlbumId && !run.items.has(song.AlbumId) ? [song.AlbumId] : [])))]
       const found = [...songs, ...(albums.length ? await ask(albums) : [])]
-      found.forEach((item) => run.items.set(item.Id, item))
-      heard?.(found)
-      if (run === current) level()
+      act(run, () => {
+        found.forEach((item) => run.items.set(item.Id, item))
+        heard?.(found)
+        if (run === current) level()
+      })
     }
     const first = measured(ids.slice(0, batch)).catch(() => undefined)
     void (async () => {
-      for (let i = batch; i < ids.length && !run.signal.aborted; i += batch) await first.then(() => measured(ids.slice(i, i + batch))).catch(() => undefined)
+      for (let i = batch; i < ids.length && alive(run); i += batch) await first.then(() => measured(ids.slice(i, i + batch))).catch(() => undefined)
     })()
     return first
   }
@@ -216,7 +279,7 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
       // A volume no longer known, such as an album's after shuffling, plays unchanged again.
       changed[id] = volume ?? 1
     }
-    if (Object.keys(changed).length) engine.setVolumes(changed).catch(() => undefined)
+    if (Object.keys(changed).length) engine.setVolumes(changed).catch(lostFor(run))
   }
   // Hands the engine each queued entry's favourite that changed, for the lock screen.
   function heart() {
@@ -228,13 +291,14 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
       changed[entry.id] = on
       run.hearts.set(entry.id, on)
     }
-    if (Object.keys(changed).length) engine.setFavourites(changed).catch(() => undefined)
+    if (Object.keys(changed).length) engine.setFavourites(changed).catch(lostFor(run))
   }
-  const handOver = (run: Run, loaded: MusicTrack[]) => {
-    loaded.forEach((track) => run.handed.set(track.id, track.volume))
-    level()
-    heart()
-  }
+  const handOver = (run: Run, loaded: MusicTrack[]) =>
+    act(run, () => {
+      loaded.forEach((track) => run.handed.set(track.id, track.volume))
+      level()
+      heart()
+    })
   // Forgets what belonged to songs no longer queued.
   function prune(run: Run) {
     const ids = new Set(run.queue.map((entry) => entry.id))
@@ -254,9 +318,15 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     return index
   }
 
+  // Ends a press that has not started; what was added to it goes to the queue playing, if there is one.
   const cancel = () => {
-    pending?.end()
+    const left = pending
     pending = null
+    left?.end()
+    const into = current
+    if (into.queue.length > 0)
+      for (const { songs, where } of left?.added ?? [])
+        void add(songs, where).catch((error: unknown) => error === over || !alive(into) || note(error instanceof ApiError ? error.message : 'Music did not respond. Try again.'))
   }
   // Puts run on the engine in place of the queue there; replace hands the engine over, and until it is done the songs of the
   // queue replaced may still play, so reports close them.
@@ -265,6 +335,7 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     old.end()
     current = run
     currentId = id
+    run.settled = run.queue.map((entry) => entry.id)
     wanted = id !== null
     setProgress({ position: 0, duration: run.queue.find((entry) => entry.id === id)?.duration ?? 0 })
     publish({ state: id === null ? 'idle' : 'buffering', notice: null })
@@ -276,33 +347,44 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   // The start is the person's from the press, before its songs are looked up: a later press, a clear, an account change, a
   // pause or the caller's signal ends it quietly, and the queue playing stays as it was. Additions made meanwhile join it.
   // Shuffle without an index starts anywhere; leaving shuffle out keeps the current setting. Rejects with an ApiError when the
-  // sign-in fails, such as when Jellyfin needs the password, redirects or refuses it.
+  // lookup or the sign-in fails or takes too long, such as when Jellyfin needs the password, redirects or refuses it.
   async function play(songs: Songs, options: { index?: number; shuffle?: boolean; signal?: AbortSignal } = {}) {
     cancel()
     const run = (pending = createRun(account, options.shuffle ?? snapshot.shuffle))
     const leave = () => run.end()
     options.signal?.addEventListener('abort', leave)
     if (options.signal?.aborted) run.end()
+    let refusal: ApiError | undefined
     try {
-      const chosen = await step(run, typeof songs === 'function' ? songs(run.signal) : songs)
-      if (chosen.length === 0) return run.end()
+      const chosen = typeof songs === 'function' ? await inTime(songs, 'The songs did not load within 10 seconds. Check your connection, then try again.', run.signal) : songs
+      if (chosen.length === 0 || !alive(run)) throw over
       const list = enter(chosen)
       const first = list[options.index ?? (run.shuffle ? Math.floor(random() * list.length) : 0)] ?? list[0]
       run.queue = run.shuffle ? [first, ...shuffled(list.filter((entry) => entry !== first))] : list
       run.unshuffled = run.shuffle ? list : null
       const session = await signedIn(run)
-      const start = run.queue.indexOf(first)
-      await step(run, Promise.race([measure(run, [...run.queue.slice(start), ...run.queue.slice(0, start)], session), wait(loudnessWait)]))
-      for (const { songs: more, where } of run.added) place(run, enter(more), where, first.id)
-      options.signal?.removeEventListener('abort', leave)
-      pending = null
-      const loaded = tracks(run, run.queue, session)
-      await change(run, takeOver(run, first.id, () => engine.load(loaded, { index: run.queue.indexOf(first) })))
-      handOver(run, loaded)
+      const begin = run.queue.indexOf(first)
+      await Promise.race([measure(run, [...run.queue.slice(begin), ...run.queue.slice(0, begin)], session), wait(loudnessWait, run.signal)])
+      const loaded = act(run, () => {
+        for (const { songs: more, where } of run.added) place(run, enter(more), where, first.id)
+        options.signal?.removeEventListener('abort', leave)
+        pending = null
+        const handed = tracks(run, run.queue, session)
+        return { handed, loading: takeOver(run, first.id, () => engine.load(handed, { index: run.queue.indexOf(first) })) }
+      })
+      // A queue the engine did not take is not shown, and the press says why.
+      await loaded.loading.catch(() => {
+        if (!alive(run)) throw over
+        void clear().catch(() => undefined)
+        throw (refusal = new ApiError('network', 'The music engine did not answer, so the music did not start. Try again.'))
+      })
+      handOver(run, loaded.handed)
     } catch (error) {
-      if (run !== current) run.end()
+      // A press that is no longer the person's ends quietly, whatever stopped it.
+      const ended = error !== refusal && !alive(run)
       if (pending === run) pending = null
-      quietly(error)
+      if (run !== current) run.end()
+      if (!ended) quietly(error)
     } finally {
       options.signal?.removeEventListener('abort', leave)
     }
@@ -313,13 +395,17 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     if (pending) return void pending.added.push({ songs, where })
     if (current.queue.length === 0) return play(songs)
     const run = current
-    const session = await signedIn(run)
-    const list = enter(songs)
-    const index = place(run, list, where, currentId)
-    void measure(run, list, session)
-    const loaded = tracks(run, list, session)
-    publish()
-    await change(run, engine.insert(loaded, index))
+    const session = await signedIn(run).catch((error: unknown) => Promise.reject(alive(run) ? error : over))
+    const { loaded, inserting } = act(run, () => {
+      const list = enter(songs)
+      const index = place(run, list, where, currentId)
+      void measure(run, list, session)
+      const handed = tracks(run, list, session)
+      publish()
+      const added = list.map((entry) => entry.id)
+      return { loaded: handed, inserting: change(run, (ids) => [...ids.slice(0, index), ...added, ...ids.slice(index)], engine.insert(handed, index)) }
+    })
+    await inserting
     handOver(run, loaded)
   }
 
@@ -328,14 +414,14 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     const entry = run.queue.find((item) => item.id === id)
     if (!entry) return
     if (run.queue.length === 1) return clear()
+    const changing = change(run, (ids) => ids.filter((item) => item !== id), engine.remove([id]))
     run.leaving.set(id, entry)
     run.queue = run.queue.filter((item) => item.id !== id)
-    run.unshuffled = run.unshuffled?.filter((entry) => entry.id !== id) ?? null
+    run.unshuffled = run.unshuffled?.filter((item) => item.id !== id) ?? null
     prune(run)
     publish()
-    await change(run, engine.remove([id]))
-    run.leaving.delete(id)
-    level()
+    await changing.finally(() => run.leaving.delete(id))
+    act(run, level)
   }
 
   async function move(from: number, to: number) {
@@ -344,10 +430,12 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     const [entry] = queue.splice(from, 1)
     if (!entry) return
     queue.splice(to, 0, entry)
+    const order = queue.map((item) => item.id)
+    const changing = change(run, arranged(order), engine.arrange(order))
     run.queue = queue
     publish()
-    await change(run, engine.arrange(queue.map((item) => item.id)))
-    level()
+    await changing
+    act(run, level)
   }
 
   // The current song stays where it is and keeps playing; on shuffles what follows it, off restores the order around it.
@@ -355,12 +443,16 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     const run = current
     if (on === run.shuffle) return
     const { queue, index } = snapshot
-    run.queue = on ? [...queue.slice(0, index + 1), ...shuffled(queue.slice(index + 1))] : (run.unshuffled ?? queue)
+    const order = on ? [...queue.slice(0, index + 1), ...shuffled(queue.slice(index + 1))] : (run.unshuffled ?? queue)
+    const before = { unshuffled: run.unshuffled, shuffle: run.shuffle }
+    const ids = order.map((entry) => entry.id)
+    const changing = order.length > 0 ? change(run, arranged(ids), engine.arrange(ids), () => Object.assign(run, before)) : Promise.resolve()
+    run.queue = order
     run.unshuffled = on ? queue : null
     run.shuffle = on
     publish()
-    if (run.queue.length > 0) await change(run, engine.arrange(run.queue.map((entry) => entry.id)))
-    level()
+    await changing
+    act(run, level)
   }
 
   async function toggle() {
@@ -368,15 +460,24 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     if (snapshot.state === 'playing' || snapshot.state === 'buffering') return pause()
     wanted = true
     run.failures = 0
-    if (!(await goBack(run)) && snapshot.state === 'ended' && run.queue.length > 0) await step(run, engine.skipTo(run.queue[0].id))
-    await step(run, engine.play())
+    if (!(await goBack(run)) && snapshot.state === 'ended' && run.queue.length > 0) await act(run, () => engine.skipTo(run.queue[0].id))
+    await start(run)
+  }
+
+  // A row of the queue plays the song it names, also from a pause.
+  async function skipTo(id: string) {
+    const run = current
+    wanted = true
+    await act(run, () => engine.skipTo(id))
+    await start(run)
   }
 
   // Also takes back a start still on its way and any wish to resume, such as when a film opens.
   async function pause() {
     cancel()
     wanted = false
-    await engine.pause()
+    pausing++
+    await engine.pause().finally(() => pausing--)
   }
 
   async function clear() {
@@ -396,29 +497,34 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     if (playing && entry.converted) run.failures++
     try {
       // A queue cleared in the same moment asks for no sign-in.
-      run.renewal ??= step(run, undefined).then(() => renew(run)).finally(() => (run.renewal = null))
-      if (await step(run, run.renewal)) return
+      run.renewal ??= Promise.resolve()
+        .then(() => act(run, () => renew(run)))
+        .finally(() => (run.renewal = null))
+      if (await run.renewal) return
     } catch (error) {
-      if (error === over) throw error
+      if (error === over || !alive(run)) throw over
+      if (error instanceof QueueLostError) throw error
       // A song ahead can wait: the one playing may still finish, and the engine stops by itself at a song that fails.
       if (!playing) return void run.skipped.push(entry)
-      await step(run, engine.pause())
       const message = error instanceof ApiError ? error.message : 'Music stopped, because the Jellyfin sign-in could not be renewed.'
+      await act(run, () => engine.pause())
       // Every song that fails while the network is gone asks again; the person hears it once.
-      return snapshot.notice?.message === message ? undefined : note(message)
+      return act(run, () => (snapshot.notice?.message === message ? undefined : note(message)))
     }
     // The server answered, so the file itself failed: an original gets one try as a conversion before it counts.
     if (!entry.converted) return convert(run, entry, position)
-    if (playing && run.failures >= failuresToStop) return note(`Music stopped, because ${failuresToStop} songs in a row could not play.`)
-    if (run.queue.indexOf(entry) > snapshot.index) run.skipped.push(entry)
-    else note(`“${entry.title}” could not play, so it was skipped.`)
+    act(run, () => {
+      if (playing && run.failures >= failuresToStop) return note(`Music stopped, because ${failuresToStop} songs in a row could not play.`)
+      if (run.queue.indexOf(entry) > snapshot.index) run.skipped.push(entry)
+      else note(`“${entry.title}” could not play, so it was skipped.`)
+    })
   }
 
   async function renew(run: Run) {
     const before = run.hold?.session
     const session = await signedIn(run, true)
     if (session.accessToken === before?.accessToken && session.serverURL === before.serverURL) return false
-    await step(run, engine.replaceSources(sources(session, run.queue)))
+    await act(run, () => engine.replaceSources(sources(session, run.queue)))
     await goBack(run)
     return true
   }
@@ -427,13 +533,16 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   async function convert(run: Run, entry: QueueEntry, position: number) {
     refused.add(entry.format.toLowerCase())
     const session = await signedIn(run)
-    const change = (item: QueueEntry) => (item.format === entry.format && !item.converted ? { ...item, converted: true } : item)
-    const before = run.queue
-    run.queue = run.queue.map(change)
-    run.unshuffled = run.unshuffled?.map(change) ?? null
-    const changed = run.queue.filter((item, index) => item !== before[index])
-    publish()
-    if (changed.length > 0) await step(run, engine.replaceSources(sources(session, changed)))
+    const replacing = act(run, () => {
+      const change = (item: QueueEntry) => (item.format === entry.format && !item.converted ? { ...item, converted: true } : item)
+      const before = run.queue
+      run.queue = run.queue.map(change)
+      run.unshuffled = run.unshuffled?.map(change) ?? null
+      const changed = run.queue.filter((item, index) => item !== before[index])
+      publish()
+      return changed.length > 0 ? engine.replaceSources(sources(session, changed)) : undefined
+    })
+    await replacing
     if (run.queue.findIndex((item) => item.id === entry.id) > snapshot.index && snapshot.state !== 'ended') return
     if (run.stranded?.id === entry.id) run.stranded = null
     await back(run, entry.id, position)
@@ -451,10 +560,9 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   }
   // Going back carries on the song's listen in the reports, and plays only while the person still wants music.
   async function back(run: Run, id: string, position: number) {
-    reports.returning(id)
-    await step(run, engine.skipTo(id))
-    if (position > 0) await step(run, engine.seek(position))
-    if (wanted) await step(run, engine.play())
+    await act(run, () => (reports.returning(id), engine.skipTo(id)))
+    if (position > 0) await act(run, () => engine.seek(position))
+    await start(run)
   }
 
   // A failed song ahead is told about once playback passes where it was.
@@ -466,15 +574,16 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     note(passed.length === 1 ? `“${passed[0].title}” could not play, so it was skipped.` : `${passed.length} songs could not play, so they were skipped.`)
   }
 
-  // A new account from the connection. One that ends by itself, because Constellarr handed over another Jellyfin user's
-  // sign-in, is replaced the same way, and its music ends.
+  // A new account from the connection. One that ends by itself, because Jellyfin named another user under the same connection,
+  // is replaced in the same step, and its music ends.
   function adopt() {
     const next = connection?.() ?? null
     account = next
     next?.signal.addEventListener('abort', () => {
       if (account !== next) return
       adopt()
-      void clear().then(() => note('Your Jellyfin account changed, so the music stopped.'), () => undefined)
+      void clear().catch(() => undefined)
+      note('Your Jellyfin account changed, so the music stopped.')
     })
   }
 
@@ -486,42 +595,52 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   }, fetcher)
 
   // The engine's own events, taken only for the queue on it: what it plays, whether it plays, how far, and what failed.
-  const start = () => {
-    const stops = [engine.subscribe(reports), engine.subscribe({
-      onTrack: (id) => {
-        if (id === currentId || !current.queue.some((entry) => entry.id === id)) return
-        currentId = id
-        setProgress({ position: 0, duration: current.queue.find((entry) => entry.id === id)?.duration ?? 0 })
-        publish()
-        announce(snapshot.index)
-      },
-      onState: (state) => {
-        publish({ state: current.queue.length > 0 ? state : 'idle' })
-        if (state === 'ended') announce(Infinity)
-      },
-      onProgress: (position, duration) => {
-        const run = current
-        // Music that plays ends a run of failures, and from the first song that failed on there is nothing to go back to,
-        // unless a renewal under way may still go back to it.
-        if (position > 0) {
-          run.failures = 0
-          if (run.stranded && !run.renewal && run.queue.findIndex((item) => item.id === run.stranded?.id) <= snapshot.index) run.stranded = null
-        }
-        setProgress({ position, duration })
-      },
-      onError: (id) => void failed(current, id).catch((error: unknown) => error !== over && note('Music stopped, because a song could not play.')),
-      onFavourite: (id, on) => {
-        const entry = current.queue.find((item) => item.id === id)
-        if (!entry) return
-        current.hearts.set(id, on)
-        favourite?.(entry.itemId, on)
-      },
-    })]
+  const begin = () => {
+    const stops = [
+      engine.subscribe(reports),
+      engine.subscribe({
+        onTrack: (id) => {
+          engineOn = id
+          if (id === currentId || !current.queue.some((entry) => entry.id === id)) return
+          currentId = id
+          setProgress({ position: 0, duration: current.queue.find((entry) => entry.id === id)?.duration ?? 0 })
+          publish()
+          announce(snapshot.index)
+        },
+        onState: (state, failed) => {
+          // Headphones unplugged, a call, the lock screen: any pause but a failure ends the wish to play, so a renewal does not
+          // start the music again through the speaker.
+          if (state === 'playing' && pausing === 0) wanted = true
+          else if (state === 'paused' && !failed) wanted = false
+          if (state === 'idle' && current.queue.length > 0) return void lost()
+          publish({ state: current.queue.length > 0 ? state : 'idle' })
+          if (state === 'ended') announce(Infinity)
+        },
+        onProgress: (position, duration) => {
+          const run = current
+          // Music that plays ends a run of failures, and from the first song that failed on there is nothing to go back to,
+          // unless a renewal under way may still go back to it.
+          if (position > 0) {
+            run.failures = 0
+            if (run.stranded && !run.renewal && run.queue.findIndex((item) => item.id === run.stranded?.id) <= snapshot.index) run.stranded = null
+          }
+          setProgress({ position, duration })
+        },
+        onError: (id) =>
+          void failed(current, id).catch((error: unknown) => (error === over ? undefined : error instanceof QueueLostError ? lost() : note('Music stopped, because a song could not play.'))),
+        onFavourite: (id, on) => {
+          const entry = current.queue.find((item) => item.id === id)
+          if (!entry) return
+          current.hearts.set(id, on)
+          favourite?.(entry.itemId, on)
+        },
+      }),
+    ]
     return () => stops.forEach((stop) => stop())
   }
 
   return {
-    start,
+    start: begin,
     // Where the queue's accounts come from; null while signed out. Each change ends the last account and its music.
     connect: (make: (() => Account) | null) => {
       const old = account
@@ -552,8 +671,8 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
       pause: control(pause),
       next: control(() => engine.next()),
       previous: control(() => engine.previous()),
-      seek: control((seconds: number) => engine.seek(seconds)),
-      skipTo: control((id: string) => engine.skipTo(id)),
+      seek: control((seconds: number) => act(current, () => engine.seek(seconds))),
+      skipTo: control(skipTo),
       move: control(move),
       remove: control(remove),
       clear: control(clear),

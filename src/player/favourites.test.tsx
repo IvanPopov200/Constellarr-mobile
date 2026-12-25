@@ -7,7 +7,7 @@ import { ApiError } from '@/api/client'
 import type { MusicEvents } from '@/player/music-engine'
 import { maySendSecret } from '@/session/consent'
 import { notify } from '@/ui/confirm'
-import { SongMenu } from '@/features/library/music-play'
+import { SongMenu, useMusicActions } from '@/features/library/music-play'
 import { FavouriteButton } from '@/ui/favourite-button'
 
 import { useFavouriteMarks } from './favourites'
@@ -56,6 +56,8 @@ const jellyfin = { held: new Set<string>(), refuse: false, gate: Promise.resolve
 const fetcher = jest.fn(async (url: string, init?: RequestInit) => {
   const { host, pathname, searchParams } = new URL(url)
   const json = (body: unknown) => new Response(JSON.stringify(body))
+  // A new sign-in's first request, which Jellyfin answers with the user the token belongs to.
+  if (pathname === '/Users/Me') return json({ Id: 'person' })
   if (pathname === '/Items') await Promise.all([jellyfin.reads, jellyfin.readsFrom[host]])
   if (pathname === '/Items') return json({ Items: (searchParams.get('ids') ?? '').split(',').map((Id) => ({ Id, UserData: { IsFavorite: jellyfin.held.has(Id) } })) })
   if (pathname.startsWith('/UserFavoriteItems/')) {
@@ -328,4 +330,34 @@ describe('favourites', () => {
       expect(jellyfin.held.has('s1')).toBe(false)
     })
   })
+})
+
+// A page that starts music through a press that needs the Jellyfin password, and a film that pauses music.
+function StartPage() {
+  const actions = useMusicActions()
+  const { play, pause } = useMusic()
+  return (
+    <>
+      <Pressable accessibilityLabel="Go" onPress={() => void actions.run('one', (signal) => play([song], { signal }))} />
+      <Pressable accessibilityLabel="Film" onPress={() => void pause()} />
+      {actions.problem}
+    </>
+  )
+}
+
+it('starts nothing when the password step was closed and a film opened before Constellarr answered', async () => {
+  const submitted = held()
+  mockSession.client = { ...signIn(), post: jest.fn(() => submitted.gate) }
+  mockSession.client.get.mockRejectedValueOnce(new ApiError('invalid', 'Quick Connect is off', 409, { passwordRequired: true }))
+  await render(tree(<StartPage />))
+  await fireEvent.press(screen.getByLabelText('Go'))
+  await screen.findByText('Connect playback to Jellyfin')
+  await fireEvent.changeText(screen.getByLabelText('Jellyfin password'), 'secret')
+  await fireEvent.press(screen.getByText('Connect'))
+  await waitFor(() => expect(mockSession.client?.post).toHaveBeenCalled())
+  await fireEvent.press(screen.getByText('Close'))
+  await fireEvent.press(screen.getByLabelText('Film'))
+  await submitted.release()
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 20)))
+  expect(mockEngine.load).not.toHaveBeenCalled()
 })

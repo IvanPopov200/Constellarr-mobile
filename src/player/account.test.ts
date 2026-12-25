@@ -100,15 +100,39 @@ it('refuses a sign-in whose first request is redirected, as a sign-in page in fr
   await expect(createAccount(async () => session('one'), yes).hold().signedIn()).rejects.toMatchObject({ kind: 'redirected' })
 })
 
-it('takes any other answer for Jellyfin, and gives up with a reason when none comes in time', async () => {
-  answer = () => new Response(null, { status: 404 })
-  await expect(createAccount(async () => session('one'), yes).hold().signedIn()).resolves.toEqual(session('one'))
+it.each([
+  ['a refusal', () => new Response(null, { status: 403 })],
+  ['a server error', () => new Response(null, { status: 502 })],
+  ['a page', () => new Response('<html>Sign in</html>', { status: 200 })],
+  ['no user', () => new Response('{}', { status: 200 })],
+])('takes %s for no answer, so the sign-in is not used', async (_name, page) => {
+  answer = page
+  await expect(createAccount(async () => session('one'), yes).hold().signedIn()).rejects.toBeInstanceOf(Error)
+})
+
+it('gives up with a reason when Constellarr or Jellyfin does not answer in time', async () => {
   jest.useFakeTimers()
   answer = (_url, init) => new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
-  const waiting = createAccount(async () => session('two'), yes).hold().signedIn()
-  const result = waiting.catch((error: unknown) => error)
+  const jellyfin = createAccount(async () => session('two'), yes).hold().signedIn().catch((error: unknown) => error)
+  const constellarr = createAccount((signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))), yes).hold().signedIn().catch((error: unknown) => error)
   await jest.advanceTimersByTimeAsync(firstAnswer)
-  expect(await result).toMatchObject({ kind: 'network', message: expect.stringContaining('10 seconds') })
+  expect(await jellyfin).toMatchObject({ kind: 'network', message: expect.stringContaining('Jellyfin did not answer') })
+  expect(await constellarr).toMatchObject({ kind: 'network', message: expect.stringContaining('Constellarr did not hand over') })
+})
+
+it('lets a hold released while its first answer is out change nothing when the answer comes', async () => {
+  let reply!: (response: Response) => void
+  answer = () => new Promise((resolve) => (reply = resolve))
+  const account = createAccount(async () => session('one'), yes)
+  const first = account.hold()
+  const asked = first.signedIn().catch((error: unknown) => error)
+  await new Promise(process.nextTick)
+  first.release()
+  reply(new Response(JSON.stringify({ Id: 'someone else' })))
+  await asked
+  answer = standard
+  expect(account.signal.aborted).toBe(false)
+  await expect(account.hold().signedIn()).resolves.toEqual(session('one'))
 })
 
 it('ends itself, keeping the old sign-in, when Jellyfin names another person', async () => {

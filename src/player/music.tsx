@@ -39,7 +39,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   useEffect(() => queue.setFavourites(marks ?? {}), [marks, queue])
   // One account per connection: signing out, or switching to another server or account, ends the last one and its music.
   useEffect(() => {
-    void queue.connect(client && (() => createAccount(() => jellyfinSession(client), (serverURL) => maySendSecret(serverURL, 'Jellyfin sign-in'))))
+    void queue.connect(client && (() => createAccount((signal) => jellyfinSession(client, signal), (serverURL) => maySendSecret(serverURL, 'Jellyfin sign-in'))))
     return () => void queue.connect(null)
   }, [client, queue])
   return <MusicContext value={queue}>{children}</MusicContext>

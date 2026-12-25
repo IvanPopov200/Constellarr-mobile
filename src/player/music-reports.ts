@@ -12,7 +12,7 @@ const countAfter = 30
 // The engine samples its clock every second, or every five on songs over an hour; a song left this close to its end finished.
 const endSlack = 6
 
-type Play = Listen & { position: number; length: number; sampled: number; listened: number; paused: boolean; started: boolean; reported: number; jumped: boolean; failed: boolean }
+type Play = Listen & { position: number; length: number; sampled: number; listened: number; paused: boolean; started: boolean; reported: number; jumped: boolean; failed: boolean; returned: boolean }
 
 // Start, progress and stop for each song, from the engine's own events, so it keeps going while the screen is locked.
 // returning tells it the queue is going back to a song that failed, which carries on that song's listen.
@@ -41,11 +41,11 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
     if (resumed) {
       // Jellyfin counts every start, so a resumed listen that already counted reopens its session with progress alone. It may
       // come back as a conversion, which needs its play session named.
-      play = { ...resumed, converted: find(resumed.id)?.converted ?? resumed.converted, paused: !playing, failed: false, jumped: true, sampled: 0 }
+      play = { ...resumed, converted: find(resumed.id)?.converted ?? resumed.converted, paused: !playing, failed: false, jumped: true, sampled: 0, returned: true }
       return
     }
     const listen = current === null ? undefined : find(current)
-    play = listen ? { ...listen, position: 0, length: listen.duration, sampled: 0, listened: 0, paused: !playing, started: false, reported: 0, jumped: false, failed: false } : null
+    play = listen ? { ...listen, position: 0, length: listen.duration, sampled: 0, listened: 0, paused: !playing, started: false, reported: 0, jumped: false, failed: false, returned: false } : null
   }
 
   // A song left before it counted reports nothing, but a converted one ends its conversion with a failed stop, which Jellyfin
@@ -55,6 +55,8 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
     play = null
     if (!p) return
     if (p.failed) failed.set(p.id, p)
+    // The song may have come back as a conversion since its report began.
+    p.converted = find(p.id)?.converted ?? p.converted
     const position = !p.failed && p.length > 0 && p.position >= p.length - endSlack ? p.length : p.position
     if (p.started || p.converted) send(p, 'stopped', { position, paused: p.paused, failed: p.failed || !p.started })
   }
@@ -86,8 +88,10 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
     },
     onProgress: (position, duration, sought = false) => {
       if (!play && playing) begin()
-      // Repeat one, or the engine going back to the start of a song that finished: it plays again, and counts again.
-      if (play?.sampled && !sought && play.length > 0 && position < play.position && play.position >= play.length - endSlack && position < endSlack) {
+      // Repeat one, or the engine going back to the start of a song that finished: it plays again, and counts again, also
+      // when it was resumed just before its end. A song gone back to after it failed waits for its first sample, which the
+      // seek to where it was may still be on its way to.
+      if (play && (play.sampled || !play.returned) && !sought && play.length > 0 && position < play.position && play.position >= play.length - endSlack && position < endSlack) {
         finish()
         begin()
       }
@@ -101,6 +105,7 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
       else if (p.sampled || sought) p.jumped = true
       p.position = position
       p.sampled = now
+      p.returned = false
       if (!p.started) {
         if (p.listened < (p.length > 0 ? Math.min(countAfter, p.length / 2) : countAfter)) return
         p.started = true

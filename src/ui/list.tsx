@@ -39,10 +39,12 @@ type RowProps = {
   disabled?: boolean
   // A control of its own after trailing, such as a song's Menu, kept outside the row's button so screen readers reach both.
   menu?: ReactNode
+  // What a screen reader says the row is doing, such as Playing, which leading or trailing only show.
+  status?: string
 }
 
 // One row: optional leading media, a title over a secondary line, and trailing detail; href or onPress make it pressable.
-export function ListRow({ title, subtitle, leading, trailing, wrap = false, chevron = false, tone = 'foreground', href, onPress, disabled, menu }: RowProps) {
+export function ListRow({ title, subtitle, leading, trailing, wrap = false, chevron = false, tone = 'foreground', href, onPress, disabled, menu, status }: RowProps) {
   const router = useRouter()
   const lines = wrap ? undefined : 1
   const content = (
@@ -79,6 +81,7 @@ export function ListRow({ title, subtitle, leading, trailing, wrap = false, chev
       onPress={href ? () => router.push(href) : onPress}
       disabled={disabled}
       accessibilityRole="button"
+      accessibilityValue={status === undefined ? undefined : { text: status }}
       style={({ pressed }) => [styles.row, menu !== undefined && styles.beforeMenu, pressed && styles.pressed, disabled && styles.disabled]}>
       {content}
     </Pressable>

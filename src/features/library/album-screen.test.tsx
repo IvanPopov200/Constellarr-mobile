@@ -170,6 +170,18 @@ describe('album playback', () => {
     queries.clear()
   })
 
+  it('tells screen readers which song is playing', async () => {
+    jest.mocked(loadAlbum).mockResolvedValue(owned)
+    jest.mocked(albumPlayback).mockResolvedValue({ albumId: 'alb-1', itemId: 'j', tracks: [{ trackId: 't1', path: '/1.flac', disc: 1, number: 1, itemId: 'j1' }, { trackId: 't2', path: '/2.flac', disc: 1, number: 2, itemId: 'j2' }] })
+    mockMusic.current = { albumId: 'alb-1', itemId: 'j2' }
+    const { queries, unmount } = await open()
+    const row = await screen.findByRole('button', { value: { text: 'Playing' } })
+    expect(row).toHaveTextContent(/Song t2/)
+    mockMusic.current = null
+    await unmount()
+    queries.clear()
+  })
+
   it('says Jellyfin is still adding the album when it has none of it, and asks again on the next press', async () => {
     jest.mocked(loadAlbum).mockResolvedValue(owned)
     const { queries, unmount } = await open()

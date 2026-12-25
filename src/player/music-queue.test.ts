@@ -1,7 +1,7 @@
 import { ApiError } from '@/api/client'
 import type { AudioItem } from '@/api/jellyfin'
 import { createAccount } from '@/player/account'
-import type { MusicEngine, MusicEvents, MusicTrack } from '@/player/music-engine'
+import { QueueLostError, type MusicEngine, type MusicEvents, type MusicTrack } from '@/player/music-engine'
 import { createMusicQueue, type Song } from '@/player/music-queue'
 
 // An engine that keeps its queue as ids and lets a test speak for it.
@@ -10,8 +10,8 @@ function fakeEngine() {
   // Speaks to every subscriber at once, as the real engine does.
   const events: Required<MusicEvents> = {
     onTrack: (id) => subscribers.forEach((e) => e.onTrack?.(id)),
-    onState: (state) => subscribers.forEach((e) => e.onState?.(state)),
-    onProgress: (position, duration) => subscribers.forEach((e) => e.onProgress?.(position, duration)),
+    onState: (state, failed) => subscribers.forEach((e) => e.onState?.(state, failed)),
+    onProgress: (position, duration, sought) => subscribers.forEach((e) => e.onProgress?.(position, duration, sought)),
     onError: (id, message) => subscribers.forEach((e) => e.onError?.(id, message)),
     onFavourite: (id, on) => subscribers.forEach((e) => e.onFavourite?.(id, on)),
   }
@@ -73,7 +73,7 @@ function setup({ random = (): number => 0.5, library = [] as AudioItem[], late =
   // Jellyfin answers every report; the reports themselves are tested in music-reports.test.ts.
   const fetcher = jest.fn(async (url: string, _init?: RequestInit) => {
     // verify answers a new sign-in's first request, which by default Jellyfin answers.
-    if (new URL(url).pathname === '/Users/Me') return (await verify(/Token="([^"]+)"/.exec(String((_init?.headers as Record<string, string>).Authorization))?.[1] ?? '')) || new Response(null, { status: 204 })
+    if (new URL(url).pathname === '/Users/Me') return (await verify(/Token="([^"]+)"/.exec(String((_init?.headers as Record<string, string>).Authorization))?.[1] ?? '')) || new Response(JSON.stringify({ Id: 'u1' }))
     const ids = new URL(url).pathname === '/Items' ? new URL(url).searchParams.get('ids')?.split(',') : undefined
     if (!ids) return new Response(null, { status: 204 })
     await new Promise((resolve) => setTimeout(resolve, typeof late === 'number' ? late : late(ids)))
@@ -524,6 +524,15 @@ describe('music queue', () => {
       expect(rest.map((entry) => changed[entry.id])).toEqual(rest.map((entry) => ({ 'jf-2': at(-4), 'jf-3': at(-6) })[entry.itemId]))
     })
 
+    it('clears the queue and says why when the engine lost it while volumes were handed over', async () => {
+      const { queue, music, engine } = setup({ library })
+      await music.play(songs('1', '2'))
+      engine.setVolumes.mockRejectedValueOnce(new QueueLostError())
+      await music.addToQueue([other])
+      await wait(20)
+      expect(queue.getSnapshot()).toMatchObject({ queue: [], notice: { message: expect.stringContaining('cleared') } })
+    })
+
     it('starts without loudness that comes late, then hands it over, the playing song included', async () => {
       // The songs answer at once, as the start needs; their album takes half a second.
       const { queue, music, engine } = setup({ library, late: (ids) => (ids.includes('al') ? 500 : 0) })
@@ -616,7 +625,7 @@ describe('music queue', () => {
     })
 
     it('takes a renewed sign-in for another Jellyfin user as a change of account, and closes the playing song under the old one', async () => {
-      const { queue, music, emit, engine, signIn, fetcher, flush } = setup()
+      const { queue, music, emit, engine, signIn, fetcher, flush } = setup({ verify: (token) => (token === 'theirs' ? new Response(JSON.stringify({ Id: 'someone else' })) : undefined) })
       await music.play(conversions('1', '2'))
       const [first] = queue.getSnapshot().queue
       const before = engine.load.mock.calls[0][0][0].source
@@ -885,6 +894,218 @@ describe('music queue', () => {
       await music.addToQueue(songs('2'))
       await flush()
       expect(asked().filter((id) => id === 'jf-2')).toHaveLength(2)
+    })
+  })
+
+  describe('sinks', () => {
+    const yields = async (count: number) => {
+      for (let i = 0; i < count; i++) await Promise.resolve()
+    }
+    // Whatever microtask a sign-out lands on, nothing reaches the engine for the account it ended.
+    const after = (engine: ReturnType<typeof fakeEngine>['engine'], signedOut: () => boolean) => {
+      const late: string[] = []
+      for (const name of ['load', 'insert', 'replaceSources', 'play', 'skipTo', 'seek'] as const) {
+        const real = engine[name].getMockImplementation()!
+        ;(engine[name] as jest.Mock).mockImplementation((...args: unknown[]) => (signedOut() && late.push(name), (real as (...a: unknown[]) => unknown)(...args)))
+      }
+      return late
+    }
+
+    it.each([0, 1, 2, 3, 4, 5, 6, 8])('hands nothing to the engine for an account signed out while loudness ran late, %i microtasks on', async (count) => {
+      jest.useFakeTimers()
+      try {
+        const { queue, music, engine } = setup({ gate: () => new Promise(() => undefined) })
+        let out = false
+        const late = after(engine, () => out)
+        const started = music.play(songs('1'))
+        await jest.advanceTimersByTimeAsync(10)
+        jest.advanceTimersByTime(290)
+        await yields(count)
+        out = true
+        await Promise.all([started, queue.connect(null)])
+        expect(late).toEqual([])
+        expect(queue.getSnapshot().queue).toEqual([])
+      } finally {
+        jest.useRealTimers()
+      }
+    })
+
+    it.each([0, 1, 2, 3, 4, 6])('adds nothing to the engine for an account signed out while the addition signed in, %i microtasks on', async (count) => {
+      const { queue, music, engine } = setup()
+      await music.play(songs('1'))
+      let out = false
+      const late = after(engine, () => out)
+      const adding = music.addToQueue(songs('2'))
+      await yields(count)
+      out = true
+      await Promise.all([adding, queue.connect(null)])
+      expect(late).toEqual([])
+    })
+
+    it.each([0, 1, 2, 3, 4, 6])('hands nothing to the engine once Jellyfin named another user in parallel, %i microtasks on', async (count) => {
+      let other: (response: Response) => void = () => undefined
+      let asked = 0
+      const { queue, music, engine, flush } = setup({ verify: () => (++asked === 2 ? new Promise<Response>((resolve) => (other = resolve)) : undefined), gate: () => new Promise(() => undefined) })
+      const old = queue.account()!
+      let out = false
+      const late = after(engine, () => out)
+      const started = music.play(songs('1'))
+      await flush()
+      const parallel = old.hold().signedIn().catch(() => undefined)
+      await flush()
+      other(new Response(JSON.stringify({ Id: 'someone else' })))
+      await yields(count)
+      out = old.signal.aborted
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      await Promise.all([started, parallel])
+      if (old.signal.aborted) expect(late).toEqual([])
+      expect(queue.account()).not.toBe(old)
+    })
+
+    it('does not play after the end when a film opened while the first song was being found', async () => {
+      const { queue, music, emit, engine } = setup()
+      await music.play(songs('1', '2'))
+      emit().onState('ended')
+      let skipped: () => void = () => undefined
+      engine.skipTo.mockImplementationOnce(() => new Promise<undefined>((resolve) => (skipped = () => resolve(undefined))))
+      engine.play.mockClear()
+      const replay = music.toggle()
+      await Promise.resolve()
+      await music.pause()
+      skipped()
+      await replay
+      expect(queue.getSnapshot().queue).toHaveLength(2)
+      expect(engine.play).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['takes back the wish to play on a pause the person, the system or a call made', false, 0],
+      ['keeps it on a pause because songs failed', true, 1],
+    ])('%s, so a renewal plays again only then', async (_name, failed, plays) => {
+      const { queue, music, emit, engine, flush } = setup()
+      await music.play(songs('1', '2'))
+      emit().onState('playing')
+      emit().onProgress(30, 200)
+      emit().onState('paused', failed)
+      engine.play.mockClear()
+      emit().onError(queue.getSnapshot().queue[0].id, 'failed')
+      await flush()
+      expect(engine.skipTo).toHaveBeenCalled()
+      expect(engine.play).toHaveBeenCalledTimes(plays)
+    })
+
+    it('puts a reorder the engine refused back as it was and says so, and clears only a queue the engine lost', async () => {
+      const { queue, music, engine, keys } = setup()
+      await music.play(songs('1', '2', '3'))
+      engine.arrange.mockRejectedValueOnce(new Error('The music engine did not answer.'))
+      await music.move(2, 1)
+      expect(keys()).toEqual(['1', '2', '3'])
+      expect(queue.getSnapshot().notice?.message).toContain('as it was')
+      engine.arrange.mockRejectedValueOnce(new QueueLostError())
+      await music.move(2, 1)
+      expect(queue.getSnapshot()).toMatchObject({ queue: [], notice: { message: expect.stringContaining('cleared') } })
+    })
+
+    it('gives what was added to a press that was then cancelled to the queue playing, and leaves no press behind an empty lookup', async () => {
+      const { music, keys } = setup()
+      await music.play(songs('1'))
+      let found: (list: Song[]) => void = () => undefined
+      const album = music.play(() => new Promise<Song[]>((resolve) => (found = resolve)))
+      await music.addToQueue(songs('2'))
+      await music.pause()
+      found(songs('9'))
+      await album
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(keys()).toEqual(['1', '2'])
+      await music.play(async () => [])
+      await music.addToQueue(songs('3'))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(keys()).toEqual(['1', '2', '3'])
+    })
+
+    it('says so when the songs take too long to load', async () => {
+      jest.useFakeTimers()
+      try {
+        const { music } = setup()
+        const started = music.play(() => new Promise<Song[]>(() => undefined)).catch((error: unknown) => error)
+        await jest.advanceTimersByTimeAsync(10_000)
+        expect(await started).toMatchObject({ message: expect.stringContaining('did not load within 10 seconds') })
+      } finally {
+        jest.useRealTimers()
+      }
+    })
+
+    it('clears the queue and says why when the engine lost it while new addresses were handed over', async () => {
+      const { queue, music, engine, emit, flush } = setup()
+      await music.play(songs('1', '2'))
+      engine.replaceSources.mockRejectedValueOnce(new QueueLostError())
+      emit().onError(queue.getSnapshot().queue[0].id, 'failed')
+      await flush()
+      expect(queue.getSnapshot()).toMatchObject({ queue: [], notice: { message: expect.stringContaining('cleared') } })
+    })
+
+    it('says nothing was lost when a control finds the engine empty with nothing queued', async () => {
+      const { queue, music, engine } = setup()
+      engine.next.mockRejectedValueOnce(new QueueLostError())
+      await music.next()
+      expect(queue.getSnapshot().notice).toBeNull()
+    })
+
+    it('says the music did not start when the engine refused the queue, and shows none', async () => {
+      const { queue, music, engine } = setup()
+      engine.load.mockRejectedValueOnce(new Error('The music engine did not answer.'))
+      await expect(music.play(songs('1', '2'))).rejects.toThrow('did not start')
+      expect(queue.getSnapshot().queue).toEqual([])
+    })
+
+    it('puts back a refused reorder around songs the engine took meanwhile', async () => {
+      const { music, engine, keys } = setup()
+      await music.play(songs('1', '2', '3'))
+      let refuse: () => void = () => undefined
+      engine.arrange.mockImplementationOnce(() => new Promise((_, reject) => (refuse = () => reject(new Error('The music engine did not answer.')))))
+      const moving = music.move(2, 1)
+      await music.addToQueue(songs('4'))
+      refuse()
+      await moving
+      expect(keys()).toEqual(['1', '2', '3', '4'])
+    })
+
+    it('follows the engine onto a song a refused removal brings back', async () => {
+      const { queue, music, engine, emit } = setup()
+      await music.play(songs('1', '2'))
+      const second = queue.getSnapshot().queue[1].id
+      let refuse: () => void = () => undefined
+      engine.remove.mockImplementationOnce(() => new Promise((_, reject) => (refuse = () => reject(new Error('The music engine did not answer.')))))
+      const removing = music.remove(second)
+      emit().onTrack(second)
+      refuse()
+      await removing
+      expect(queue.getSnapshot().current?.id).toBe(second)
+    })
+
+    it('does not take music that started before a pause for a wish to play', async () => {
+      const { music, engine, emit, flush } = setup()
+      await music.play(songs('1', '2'))
+      let paused: () => void = () => undefined
+      engine.pause.mockImplementationOnce(() => new Promise<undefined>((resolve) => (paused = () => resolve(undefined))))
+      const pausing = music.pause()
+      emit().onState('playing')
+      paused()
+      await pausing
+      engine.play.mockClear()
+      emit().onError(engine.load.mock.calls[0][0][0].id, 'failed')
+      await flush()
+      expect(engine.play).not.toHaveBeenCalled()
+    })
+
+    it('plays a row of the queue that is tapped, also from a pause', async () => {
+      const { queue, music, engine } = setup()
+      await music.play(songs('1', '2'))
+      await music.pause()
+      engine.play.mockClear()
+      await music.skipTo(queue.getSnapshot().queue[1].id)
+      expect(engine.skipTo).toHaveBeenCalledWith(queue.getSnapshot().queue[1].id)
+      expect(engine.play).toHaveBeenCalled()
     })
   })
 })

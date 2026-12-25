@@ -246,6 +246,34 @@ describe('music reports', () => {
     expect(resumed.every((report) => report[5] === 'q0')).toBe(true)
   })
 
+  it('ends the conversion of a song converted in place, without a track change, when the queue is cleared', async () => {
+    const { events, listens, play, start, settle, sent } = setup()
+    await start()
+    await play(5)
+    events.onError?.('q0', 'This song could not be played.')
+    listens[0].converted = true
+    await play(5)
+    events.onTrack?.(null)
+    await settle()
+    expect(sent()).toEqual([['/Stopped', 'it0', 10, false, true, 'q0']])
+  })
+
+  it('takes repeat one for a new play also when the song was resumed a second before its end', async () => {
+    const { events, start, settle, sent } = setup([{ duration: 20 }])
+    const second = async (position: number) => {
+      await jest.advanceTimersByTimeAsync(1000)
+      events.onProgress?.(position, 20)
+    }
+    await start()
+    events.onProgress?.(13, 20, true)
+    for (let position = 14; position <= 19; position++) await second(position)
+    events.onState?.('paused')
+    events.onState?.('playing')
+    for (let position = 0; position <= 7; position++) await second(position)
+    await settle()
+    expect(sent().filter(([event]) => event === 'start')).toEqual([])
+  })
+
   it('counts no listening across a pause, whatever the person sought meanwhile', async () => {
     const { events, play, start, settle, sent } = setup()
     await start()

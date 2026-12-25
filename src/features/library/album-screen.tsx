@@ -53,6 +53,7 @@ function Tracks({ album, songs, actions }: { album: Album; songs: Song[]; action
                 title={row.title}
                 subtitle={row.artist && row.artist !== album.artistName ? row.artist : undefined}
                 onPress={song && (() => void actions.run(row.key, (signal) => music.play(songs, { index, signal })))}
+                status={actions.pending === row.key ? 'Loading' : playing ? 'Playing' : undefined}
                 leading={
                   <View style={styles.number}>
                     {actions.pending === row.key ? (
@@ -110,8 +111,7 @@ function AlbumView({ album, openReleases }: { album: Album; openReleases: boolea
       : missing > 0
         ? `Jellyfin is still adding ${missing === 1 ? 'one of these songs, so Play leaves it' : `${missing} of these songs, so Play leaves them`} out for now.`
         : undefined
-  // A fresh answer on press, so a song Jellyfin added since the page opened plays too.
-  // A fresh answer on press, kept for the page only while the press lasts.
+  // A fresh answer on press, so a song Jellyfin added since the page opened plays too, kept for the page only while the press lasts.
   const load = async (signal: AbortSignal) => {
     const answer = await albumPlayback(client, album.id, signal)
     if (!signal.aborted) queries.setQueryData(playbackQuery.queryKey, answer)
