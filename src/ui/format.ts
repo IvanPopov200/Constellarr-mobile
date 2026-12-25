@@ -56,6 +56,14 @@ export function formatDate(iso: string | null | undefined, now = new Date()) {
   return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' })
 }
 
+// Seconds in, clock text out: 4:05, or 1:02:03 past the hour.
+export function formatClock(seconds: number) {
+  const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const [hours, minutes, rest] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+  return hours ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${minutes}:${pad(rest)}`
+}
+
 export function formatTime(iso: string | null | undefined) {
   const date = parseInstant(iso)
   return date ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : unknown

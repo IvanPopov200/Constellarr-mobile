@@ -10,12 +10,13 @@ import { loadPlayback } from '@/api/playback'
 import { JellyfinPassword } from '@/ui/jellyfin-password'
 import { Notice } from '@/features/player/notice'
 import { converted, PlaybackView } from '@/features/player/playback-view'
-import { formatTime, resumePoint } from '@/features/player/time'
+import { resumePoint } from '@/features/player/time'
 import { useMusic } from '@/player'
 import { targetFromParams } from '@/player/route'
 import { maySendSecret } from '@/session/consent'
 import { useApi } from '@/session/session'
 import { colors } from '@/theme/tokens'
+import { formatClock } from '@/ui/format'
 
 export function PlayerScreen() {
   const target = targetFromParams(useLocalSearchParams())
@@ -61,8 +62,8 @@ export function PlayerScreen() {
     content = (
       <Notice
         title={data.title}
-        note={`You stopped at ${formatTime(resume)}.`}
-        actions={[{ label: `Resume from ${formatTime(resume)}`, onPress: () => setStart(resume) }, { label: 'Start over', onPress: () => setStart(0) }, closeAction]}
+        note={`You stopped at ${formatClock(resume)}.`}
+        actions={[{ label: `Resume from ${formatClock(resume)}`, onPress: () => setStart(resume) }, { label: 'Start over', onPress: () => setStart(0) }, closeAction]}
       />
     )
   else
