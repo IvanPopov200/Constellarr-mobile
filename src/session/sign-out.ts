@@ -1,16 +1,24 @@
 import { revokeDevice } from '@/api/auth'
 import { ApiError, type ApiClient } from '@/api/client'
+import { reportsSent } from '@/api/playback'
 import type { Saved } from '@/session/storage'
 
 // token: revoked by the server; unrevoked when it could not be, so it may still work; kept when it was pasted, may be
 // shared with scripts, and was only forgotten. forgotten is false when the keystore kept the connection for the next launch.
 export type SignOut = { token: 'revoked' | 'unrevoked' | 'kept'; forgotten: boolean }
 
-// Forgets the connection first, which stops queries, the event stream, and checks at once, then revokes a token this app
-// minted with the client captured beforehand.
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+// How long, in milliseconds, music gets to notice the sign-out, and its last report to go out.
+const closing = 100
+const reporting = 2000
+
+// Forgets the connection first, which stops queries, the event stream, music, and checks at once, then revokes a token this app
+// minted with the client captured beforehand. Revoking also ends the Jellyfin sign-in, so the stopped song's report goes first.
 export async function signOut(connection: Saved, client: ApiClient, forget: (connection: Saved) => Promise<boolean>, timeoutMs = 5000): Promise<SignOut> {
   const forgotten = forget(connection)
   if (!connection.minted) return { token: 'kept', forgotten: await forgotten }
+  await wait(closing)
+  await Promise.race([reportsSent(), wait(reporting)])
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   const revoked = await revokeDevice(client, controller.signal).then(

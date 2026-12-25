@@ -1,4 +1,5 @@
 import { createClient } from '@/api/client'
+import { enqueueReport } from '@/api/playback'
 import { signOut, signOutNote } from '@/session/sign-out'
 import type { Saved } from '@/session/storage'
 
@@ -15,8 +16,22 @@ describe('signOut', () => {
     const fetcher = answering(204)
     const { forget, result } = run(minted, fetcher)
     expect(forget).toHaveBeenCalledWith(minted)
-    expect((fetcher as jest.Mock).mock.invocationCallOrder[0]).toBeGreaterThan(forget.mock.invocationCallOrder[0])
     await expect(result).resolves.toEqual({ token: 'revoked', forgotten: true })
+    expect((fetcher as jest.Mock).mock.invocationCallOrder[0]).toBeGreaterThan(forget.mock.invocationCallOrder[0])
+  })
+
+  it('revokes only after the song that stops has reported where, since that ends the Jellyfin sign-in', async () => {
+    const order: string[] = []
+    const fetcher = jest.fn(async () => (order.push('revoked'), new Response(null, { status: 204 }))) as unknown as typeof fetch
+    const { result } = run(minted, fetcher)
+    // Music hears of the sign-out a moment later, when the app has rendered it.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    void enqueueReport(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      order.push('reported')
+    })
+    await expect(result).resolves.toEqual({ token: 'revoked', forgotten: true })
+    expect(order).toEqual(['reported', 'revoked'])
   })
 
   it('never revokes a pasted token, which other apps or scripts may share', async () => {

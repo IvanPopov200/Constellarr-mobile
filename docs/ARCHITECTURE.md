@@ -143,7 +143,8 @@ against a fake engine; `src/player/music-engine.ts` is the seam to the engine.
   connect with instead only when the same API path moved to another base; a proxy
   that adds a slash, or a login page, gets no suggestion.
 - Signing out drops the connection, its queries, and the event stream at once,
-  then revokes the token in the background. Only tokens this app minted, by
+  then revokes the token in the background, after giving the last playback report up
+  to two seconds, since revoking also ends the Jellyfin sign-in it uses. Only tokens this app minted, by
   signing in or pairing, are revoked; a pasted token may be shared with scripts
   and is only forgotten. The saved connection records which it is (`minted`).
   A keystore that refuses to delete the connection is asked again; if it still

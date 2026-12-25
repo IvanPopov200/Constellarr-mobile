@@ -148,6 +148,9 @@ export function enqueueReport(report: (signal: AbortSignal) => Promise<unknown>)
   return reports
 }
 
+// Resolves when every report asked for so far has gone out or been given up.
+export const reportsSent = () => reports
+
 const reportPaths: Record<PlaybackEvent, string> = { start: '/Sessions/Playing', progress: '/Sessions/Playing/Progress', stopped: '/Sessions/Playing/Stopped' }
 
 // What a report names: a film's playback, or a song, which has a play session only while Jellyfin converts it.
