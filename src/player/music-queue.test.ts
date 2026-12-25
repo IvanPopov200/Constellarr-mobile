@@ -52,6 +52,7 @@ const song = (key: string, format = 'flac'): Song => ({
   duration: 200,
   cover: null,
   itemId: `jf-${key}`,
+  albumItemId: 'jf-album',
   format,
   lossless: format === 'flac' || format === 'wavpack',
   albumId: 'b1',
@@ -88,7 +89,7 @@ describe('music queue', () => {
     expect(queue.getSnapshot().queue[0].converted).toBe(false)
     const [tracks, options] = engine.load.mock.calls[0]
     expect(options).toEqual({ index: 1 })
-    expect(tracks[1]).toMatchObject({ title: 'Song 2', artworkURL: 'http://jf.example/Items/jf-2/Images/Primary?maxWidth=600' })
+    expect(tracks[1]).toMatchObject({ title: 'Song 2', artworkURL: 'http://jf.example/Items/jf-album/Images/Primary?maxWidth=600' })
     expect(tracks[1].artworkURL).not.toContain('token')
     expect(state.sources[tracks[1].id]).toContain('/Audio/jf-2/main.m3u8')
   })
