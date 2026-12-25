@@ -21,7 +21,14 @@ jest.mock('expo-router', () => ({
   useLocalSearchParams: () => mockParams,
   useRouter: () => ({ push: jest.fn() }),
 }))
-const mockMusic = { current: null as { albumId: string; itemId: string } | null, play: jest.fn(async () => undefined), playNext: jest.fn(), addToQueue: jest.fn() }
+// What a play started with, after looking its songs up the way the queue does.
+const mockPlayed = jest.fn()
+const mockMusic = {
+  current: null as { albumId: string; itemId: string } | null,
+  play: jest.fn(async (songs: unknown[] | (() => Promise<unknown[]>), options?: object) => mockPlayed(typeof songs === 'function' ? await songs() : songs, options)),
+  playNext: jest.fn(),
+  addToQueue: jest.fn(),
+}
 jest.mock('@/player', () => ({ useMusic: () => mockMusic, useFavourite: () => undefined, useFavouriteMarks: () => undefined, useToggleFavourite: () => jest.fn() }))
 jest.mock('@/features/library/queries', () => ({ ...jest.requireActual('@/features/library/queries'), usePlaybackSupported: () => 'supported' }))
 jest.mock('@/api/music', () => ({
@@ -83,6 +90,7 @@ beforeEach(() => {
   jest.mocked(grabRelease).mockReset()
   jest.mocked(albumPlayback).mockResolvedValue({ albumId: 'alb-1', itemId: 'j', tracks: [] })
   mockMusic.play.mockClear()
+  mockPlayed.mockClear()
 })
 
 afterEach(() => jest.restoreAllMocks())
@@ -141,11 +149,17 @@ describe('album playback', () => {
     await screen.findByText('Jellyfin is still adding one of these songs, so Play leaves it out for now.')
     await fireEvent.press(screen.getByText('Song t3'))
     await fireEvent.press(screen.getByText('Song t4'))
-    expect(mockMusic.play).not.toHaveBeenCalled()
+    expect(mockPlayed).not.toHaveBeenCalled()
     await fireEvent.press(screen.getByText('Song t2'))
-    await waitFor(() => expect(mockMusic.play).toHaveBeenCalledWith([expect.objectContaining({ key: 't1' }), expect.objectContaining({ key: 't2', itemId: 'j2' })], { index: 1 }))
+    await waitFor(() => expect(mockPlayed).toHaveBeenCalledWith([expect.objectContaining({ key: 't1' }), expect.objectContaining({ key: 't2', itemId: 'j2' })], expect.objectContaining({ index: 1 })))
     expect(screen.getAllByLabelText(/^More for/)).toHaveLength(2)
+    // Play hands the queue its lookup and a signal that aborts when the page goes, so a slow lookup cannot start later.
+    await fireEvent.press(screen.getByLabelText('Play Homogenic'))
+    const [lookup, options] = mockMusic.play.mock.calls.at(-1) as unknown as [() => Promise<unknown[]>, { signal: AbortSignal }]
+    expect(typeof lookup).toBe('function')
+    expect(options.signal.aborted).toBe(false)
     await unmount()
+    expect(options.signal.aborted).toBe(true)
     queries.clear()
   })
 
@@ -155,11 +169,11 @@ describe('album playback', () => {
     await screen.findByText('Jellyfin is still adding this album. Press Play again in a minute.')
     await fireEvent.press(screen.getByLabelText('Play Homogenic'))
     await screen.findByText('The music did not start')
-    expect(mockMusic.play).not.toHaveBeenCalled()
+    expect(mockPlayed).not.toHaveBeenCalled()
     // Jellyfin finished adding it; the next press asks again instead of reusing the empty answer.
     jest.mocked(albumPlayback).mockResolvedValue({ albumId: 'alb-1', itemId: 'j', tracks: [{ trackId: 't1', path: '/1.flac', disc: 1, number: 1, itemId: 'j1' }] })
     await fireEvent.press(screen.getByText('Try again'))
-    await waitFor(() => expect(mockMusic.play).toHaveBeenCalledWith([expect.objectContaining({ key: 't1' })], { shuffle: false }))
+    await waitFor(() => expect(mockPlayed).toHaveBeenCalledWith([expect.objectContaining({ key: 't1' })], expect.objectContaining({ shuffle: false })))
     await unmount()
     queries.clear()
   })

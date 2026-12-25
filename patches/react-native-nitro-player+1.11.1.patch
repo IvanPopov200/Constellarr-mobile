@@ -26,7 +26,7 @@ index 6f03f10..ad84ffd 100644
      get { objc_getAssociatedObject(self, &trackIdKey) as? String }
      set { objc_setAssociatedObject(self, &trackIdKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
-index a2d1e0e..6788b51 100644
+index a2d1e0e..b42ec48 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
 +++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
 @@ -373,6 +373,7 @@ extension TrackPlayerCore {
@@ -68,6 +68,26 @@ index a2d1e0e..6788b51 100644
      guard !isLocal, let wrappedURL = TrackPlayerRedirectResolver.wrap(url) else {
        return AVURLAsset(url: url, options: options)
      }
+@@ -544,16 +545,16 @@ extension TrackPlayerCore {
+         NitroPlayerLogger.log("TrackPlayerCore", "   ✅ File verified to exist")
+       } else {
+         NitroPlayerLogger.log("TrackPlayerCore", "   ❌ Downloaded file does NOT exist at path!")
+-        NitroPlayerLogger.log("TrackPlayerCore", "   Falling back to remote URL: \(track.url)")
++        NitroPlayerLogger.log("TrackPlayerCore", "   Falling back to the remote URL")
+         guard let remoteUrl = URL(string: track.url) else {
+-          NitroPlayerLogger.log("TrackPlayerCore", "❌ Invalid remote URL: \(track.url)")
++          NitroPlayerLogger.log("TrackPlayerCore", "❌ Invalid remote URL for \(track.id)")
+           return nil
+         }
+         url = remoteUrl
+       }
+     } else {
+       guard let remoteUrl = URL(string: effectiveUrlString) else {
+-        NitroPlayerLogger.log("TrackPlayerCore", "❌ Invalid URL for track: \(track.title) - \(effectiveUrlString)")
++        NitroPlayerLogger.log("TrackPlayerCore", "❌ Invalid URL for track: \(track.title)")
+         return nil
+       }
+       url = remoteUrl
 @@ -593,10 +594,43 @@ extension TrackPlayerCore {
      // is unchanged from before (it was already the non-preload path) and is strictly
      // less in-flight work than the previous 4-key preload on every queued item.
@@ -112,6 +132,28 @@ index a2d1e0e..6788b51 100644
    /// Preloads assets for upcoming tracks to enable gapless playback
    func preloadUpcomingTracks(from startIndex: Int) {
      // Snapshot every piece of playerQueue-owned state HERE (we are on playerQueue).
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift
+index 1a2692c..db25f2d 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift
+@@ -118,7 +118,7 @@ final class TrackPlayerRedirectResolver: NSObject, AVAssetResourceLoaderDelegate
+         guard !loadingRequest.isCancelled, !loadingRequest.isFinished else { return }
+ 
+         if let error {
+-          NitroPlayerLogger.log("TrackPlayerCore", "❌ Redirect resolution failed for \(realURL): \(error.localizedDescription)")
++          NitroPlayerLogger.log("TrackPlayerCore", "❌ Redirect resolution failed: \(error.localizedDescription)")
+           loadingRequest.finishLoading(with: error)
+           return
+         }
+@@ -126,7 +126,7 @@ final class TrackPlayerRedirectResolver: NSObject, AVAssetResourceLoaderDelegate
+         // `response.url` is the final URL after URLSession followed all redirects.
+         let finalURL = response?.url ?? realURL
+         if finalURL != realURL {
+-          NitroPlayerLogger.log("TrackPlayerCore", "↪️ Resolved redirect \(realURL) → \(finalURL)")
++          NitroPlayerLogger.log("TrackPlayerCore", "↪️ Resolved a redirect")
+         }
+         var redirect = URLRequest(url: finalURL)
+         self.headers(for: wrappedURL)?.forEach { redirect.setValue($1, forHTTPHeaderField: $0) }
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift
 index 4e2e4fe..a24746a 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift
@@ -136,3 +178,16 @@ index 354a730..de8da2d 100644
      for trackId in updatedTrackIds {
        if self.preloadedAssets[trackId] != nil {
          NitroPlayerLogger.log("TrackPlayerCore", "🗑️ Invalidating preloaded asset for track: \(trackId)")
+diff --git a/node_modules/react-native-nitro-player/ios/download/DownloadFileManager.swift b/node_modules/react-native-nitro-player/ios/download/DownloadFileManager.swift
+index fafea25..53975cb 100644
+--- a/node_modules/react-native-nitro-player/ios/download/DownloadFileManager.swift
++++ b/node_modules/react-native-nitro-player/ios/download/DownloadFileManager.swift
+@@ -59,7 +59,7 @@ final class DownloadFileManager {
+   ) -> String? {
+     NitroPlayerLogger.log("DownloadFileManager", "saveDownloadedFile called for trackId=\(trackId)")
+     NitroPlayerLogger.log("DownloadFileManager", "   From: \(temporaryLocation.path)")
+-    NitroPlayerLogger.log("DownloadFileManager", "   Original URL: \(originalURL ?? "nil")")
++    NitroPlayerLogger.log("DownloadFileManager", "   Original URL: \(originalURL == nil ? "none" : "given")")
+     NitroPlayerLogger.log("DownloadFileManager", "   Suggested Filename: \(suggestedFilename ?? "nil")")
+ 
+     let destinationDirectory =

@@ -9,6 +9,9 @@ export type Hold = ReturnType<Account['hold']>
 
 const over = () => new ApiError('unauthorized', 'Connect to your server to play music.')
 
+// A renewal that names another Jellyfin user: the hold keeps the sign-in it had, and whoever holds it starts over.
+export const otherPerson = (error: unknown) => error instanceof ApiError && (error.body as { otherPerson?: unknown } | undefined)?.otherPerson === true
+
 // One person on one server, from connecting until they sign out or switch. Work captures it when it starts and checks signal
 // after every await, so nothing begun for one person can finish with another's sign-in.
 export function createAccount(signIn: SignIn, mayReach: (serverURL: string) => Promise<boolean>) {
@@ -29,6 +32,7 @@ export function createAccount(signIn: SignIn, mayReach: (serverURL: string) => P
       check()
       const next = await signIn()
       check()
+      if (session && next.userId !== session.userId) throw new ApiError('unauthorized', 'Your Jellyfin account changed, so the music stopped.', 0, { otherPerson: true })
       if (next.serverURL !== approved) {
         const allowed = await allow(next.serverURL)
         check()

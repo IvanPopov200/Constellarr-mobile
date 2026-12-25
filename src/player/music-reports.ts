@@ -38,7 +38,7 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
       failed.delete(resumed.id)
       // Jellyfin counts every start, so a resumed listen that already counted reopens its session with progress alone. It may
       // come back as a conversion, which needs its play session named.
-      play = { ...resumed, converted: find(resumed.id)?.converted ?? resumed.converted, paused: !playing, failed: false, jumped: true }
+      play = { ...resumed, converted: find(resumed.id)?.converted ?? resumed.converted, paused: !playing, failed: false, jumped: true, sampled: 0 }
       return
     }
     const listen = current === null ? undefined : find(current)
@@ -59,25 +59,30 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
   return {
     onTrack: (id) => {
       finish()
-      if (id === null) failed.clear()
+      for (const kept of failed.keys()) if (id === null || !find(kept)) failed.delete(kept)
       current = id
       begin()
     },
     onState: (state) => {
       playing = state === 'playing' || state === 'buffering'
-      if (state === 'ended' || state === 'idle') return finish()
+      // Playback that stops on a failed song closes its report and conversion, once; going back to it continues the listen.
+      if (state === 'ended' || state === 'idle' || (!playing && play?.failed)) return finish()
       if (!play || play.paused === !playing) return
       play.paused = !playing
+      // Listening is measured from the first sample after a pause or resume, so a seek in between is not listening.
+      play.sampled = 0
       if (play.started) send(play, 'progress', { position: play.position, paused: play.paused })
     },
     // The engine may name a song further on; only the playing one has a report to mark.
     onError: (id) => {
-      if (play?.id === id) play.failed = true
+      if (play?.id !== id) return
+      play.failed = true
+      if (!playing) finish()
     },
-    onProgress: (position, duration) => {
+    onProgress: (position, duration, sought = false) => {
       if (!play && playing) begin()
-      // Repeat one, or going back to the start of a song that finished: it plays again, and counts again.
-      if (play?.sampled && position < play.position && play.position >= play.length - endSlack && position < endSlack) {
+      // Repeat one, or the engine going back to the start of a song that finished: it plays again, and counts again.
+      if (play?.sampled && !sought && play.length > 0 && position < play.position && play.position >= play.length - endSlack && position < endSlack) {
         finish()
         begin()
       }
@@ -87,8 +92,8 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
       const now = Date.now()
       const step = position - p.position
       // The clock moving with time is listening; any other move is a seek, reported where it landed.
-      if (p.sampled && step >= 0 && step <= (now - p.sampled) / 1000 + 1) p.listened += step
-      else if (p.sampled) p.jumped = true
+      if (!sought && p.sampled && step >= 0 && step <= (now - p.sampled) / 1000 + 1) p.listened += step
+      else if (p.sampled || sought) p.jumped = true
       p.position = position
       p.sampled = now
       if (!p.started) {

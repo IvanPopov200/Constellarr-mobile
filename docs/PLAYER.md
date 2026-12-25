@@ -137,6 +137,18 @@ server is too old to have the route, which the app cannot tell apart and says so
 Jellyfin is still adding the album, so the answer may be a 404 or a short list: it is never reused, each press asks
 again, and the page says Jellyfin is still adding the songs it lacks.
 
+The music belongs to one person on one server (`src/player/account.ts`): the provider makes an account per connection and
+ends it when the connection changes, and the queue keeps one hold on its Jellyfin sign-in while music is queued, with its
+own answer to the "Not encrypted" question, and takes a new hold when it is cleared. Work begun under a hold or an account
+that has since gone neither asks Jellyfin anything more nor keeps the answer. A press of Play reserves the start before the
+songs are looked up: a later press, clearing, signing out or switching, a film pausing music, or leaving the page cancels it
+quietly, so the last press always wins. A new sign-in's first request to Jellyfin (the loudness of the first songs) must
+answer before any stream address goes to the engine; a redirect, a refused sign-in or no answer fails the start, as for
+films, so a proxy's sign-in page never receives a stream address. A renewal that hands over a new token or a new address
+answers the same request before the queue gets new addresses; one that names another Jellyfin user is a change of account,
+which ends the music, and the playing song's report closes under the sign-in it began with. Until a renewal settles, the
+song that failed stays the one playback goes back to.
+
 The library already names each file's `format` and whether it is `lossless`, so the stream is chosen without asking:
 `playsOriginal` is one table of what each platform's engine opens, and those files play from
 `/Audio/{item}/stream?static=true`. Anything else Jellyfin converts as HLS from `/Audio/{item}/main.m3u8`, the one
@@ -162,14 +174,15 @@ continue with the screen locked. Jellyfin 10.11 counts a song differently from a
 
 So a song reports nothing until the person has listened to it for 30 seconds, or half of it when it is shorter than a
 minute, the rule scrobblers use, so play counts agree with theirs and a skip never counts. Listening is the engine's clock
-moving with the wall clock; a seek forward is not listening. Jellyfin then sees the start at that point, progress every ten
+moving with the wall clock, counted again from the first sample after each pause or resume; a seek, which the engine
+marks, is not listening. Jellyfin then sees the start at that point, progress every ten
 seconds and at once on pause and resume or soon after a seek lands, and the stop. A song left within six seconds of its end
 (the engine samples its clock every second, every five on songs over an hour) is reported at its full length. A song left
 before it counted sends nothing, except that a converted one sends a `Failed` stop naming its play session to end the
 conversion. The clock going back from the end to the start, as repeat one and replaying a finished song do, ends the play
-and begins a new one that counts again. A failure of a song further on in the queue leaves the playing
+and begins a new one that counts again; a seek back does not, and neither does a rewind in a song of unknown length. A failure of a song further on in the queue leaves the playing
 song's report alone. A song that fails before it counted never counts; one that fails after stops at the last position it
-really reached, marked `Failed`. Going back to a failed song, as the queue does after renewing the sign-in, carries on the
+really reached, marked `Failed`, once playback leaves it or stops on it. Going back to a failed song, as the queue does after renewing the sign-in, carries on the
 same listen: it counts once it reaches the threshold in total, and one that already counted reopens its session with
 progress alone, since every start counts. Each report signs in with the sign-in current when it is sent, so a
 renewal in the middle of a song applies to its later reports, and a song keeps the sign-in it began under after the queue is
@@ -180,12 +193,13 @@ Songs from different albums play at one loudness, always, with no setting. Jelly
 and returns `NormalizationGain`, the decibels that bring each to -18 LUFS; on the rig, Loud Room measures -7.4 LUFS with
 ffmpeg and Jellyfin gives -10.6. The queue asks `/Items?ids=` (`audioItems` in `src/api/jellyfin.ts`, whose `UserData` also
 carries favourites) for what is queued, 100 songs a request starting from the first song played, then their albums, and
-stores each batch with its albums at once. The first song waits up to 300 ms for its batch, which took under 75 ms on the
-rig, sign-in included; a later answer reaches the songs still to come, and the playing one fades to its level over 1.5
+stores each batch with its albums at once. The first song waits for its batch's songs when the sign-in is new, and up to
+300 ms for their albums, which took under 75 ms on the rig, sign-in included; a later answer reaches the songs still to come, and the playing one fades to its level over 1.5
 seconds, in even decibel steps, rather than jumping. `src/player/loudness.ts` picks the gain: the album's for a song beside
 its own album's songs in an unshuffled queue, so an album keeps its quiet and loud passages and its volume never changes
 inside it, and the song's own in a shuffled or mixed queue. The playing song keeps the level it started with when the queue
-is rearranged around it. A song without a measurement plays unchanged; the film player is not touched.
+is rearranged around it; any other song whose level is no longer known, such as one without a gain of its own after its
+album is shuffled, goes back to full volume. What was fetched or handed over for songs no longer queued is forgotten. A song without a measurement plays unchanged; the film player is not touched.
 
 The engine can only turn down, so the reference is 4 dB above Jellyfin's: songs aim at -14 LUFS, the level most streaming
 services normalize to. Most music mastered since the 1990s is louder than that and comes down by up to about 8 dB to meet
@@ -231,17 +245,84 @@ again.
 
 ## The music engine
 
-Music plays through `react-native-nitro-player` (AVQueuePlayer on iOS, Media3 on Android) behind
-`src/player/music-engine.ts`; `src/player/nitro-music.ts` is the only file that imports it. It needs
-`react-native-nitro-modules` 0.36 or later, the first that installs on React Native 0.88.
+Music has its own engine because libVLC plays one file at a time: an album needs a queue the system plays from end to
+end, gapless, with the screen locked and the app in the background, and lock-screen controls that change track. Music
+plays through `react-native-nitro-player` (AVQueuePlayer on iOS, Media3 ExoPlayer on Android) behind
+`src/player/music-engine.ts`, an app-wide object rather than a component, since music outlives every screen.
+`src/player/nitro-music.ts` is the only file that imports it. It needs `react-native-nitro-modules` 0.36 or later, the
+first that installs on React Native 0.88. Cast is off on both platforms; the iOS pod still links the Cast SDK.
+
+The adapter owes these translations:
+
+- One queue is one library playlist. Each queue entry has its own id, so the same song can be queued twice; a new queue
+  is a new playlist, and the old one is deleted once the new one plays.
+- The library saves its playlists and restores them at launch. The adapter deletes them at launch and on `clear`;
+  the saved addresses carry the Jellyfin token, which the owner accepted.
+- Its listeners cannot be removed, so each is registered once and fanned out to subscribers.
+- Repeat is `off`, `Playlist` and `track` there; the end of the queue is `paused` with reason `end` on iOS and
+  `stopped` with reason `end` on Android, and iOS reports `paused` and `buffering` after it, so `ended` holds until a
+  track change or playback.
+- An `arrange` is one reorder call per song out of place; 900 songs shuffled while playing took 205 ms on iOS and
+  308 ms on Android without disturbing playback.
+- The library keeps the address of the track it is on, so a failed track that playback stayed on comes back under a
+  fresh id right after itself.
+- It never says why playback failed, so the message is the adapter's own and names no address. After a failure the
+  engine goes on by itself: Android's library does, and stops after three in a row; the patch below makes iOS do the
+  same. A song whose clock stands still for 20 seconds while it should play also counts as failed: iOS opens some
+  files it cannot decode and then waits forever, and a server that stops answering leaves either platform buffering.
+  A phone that loses signal has usually buffered well ahead, so 20 seconds covers a reconnect after that, and
+  Jellyfin's first converted segment arrives in seconds.
+- Android adds 15-second skips to its notification unless told not to; songs change with next and previous.
+
+Jellyfin serves an original file without checking the token, so an expired sign-in only ever breaks conversions; the
+queue renews the sign-in when a song fails and replaces the addresses only when the token changed.
 
 `patches/react-native-nitro-player+1.11.1.patch` is applied by `patch-package` on every install and fails the
 install if the library version changes. Apple's FLAC decoder pads a file's last block with up to 93 ms of
-silence, a gap between tracks; the patch ends each FLAC item at the file's precise length. AVQueuePlayer also drops
-a failed item without a word and could be left playing nothing, so the patch has every item report its own failure
-and goes on to the next track that has not failed. Android's library already moves on after a failure and stops after
-three in a row, so on both platforms the engine moves on by itself and the queue only renews the sign-in and tells
-the person.
+silence, a gap between tracks; the patch ends each FLAC item at the file's precise length, and leaves HLS
+conversions alone. AVQueuePlayer also drops a failed item without a word and could be left playing nothing, so the
+patch has every item report its own failure and goes on to the next track that has not failed. The library's own log
+lines printed stream addresses, token included, in debug builds; the patch takes the addresses out. Both libraries
+follow a redirect from Jellyfin's address, as libVLC does, with the same consequence for the token described above.
+
+### What plays as the original file
+
+Measured on the iOS 26.5 simulator and an Android 16 emulator, not yet on phones. The queue converts what fails
+anyway, once, and remembers the format for the rest of the run.
+
+| | iOS | Android |
+| --- | --- | --- |
+| FLAC 16-bit 44.1 kHz and 24-bit 96 kHz | yes | yes |
+| ALAC, AAC, MP3, WAV | yes | yes |
+| AIFF | yes | no |
+| Opus (Ogg) | yes | yes |
+| Vorbis (Ogg) | no, opened and never played | yes |
+| WavPack, WMA | no | no |
+
+### Gapless, measured
+
+The rig's continuous album is five files cut from one chord, 100.0 seconds in all; the time is from the first
+`playing` to `ended`, which includes the first track's start.
+
+| | iOS simulator | Android emulator |
+| --- | --- | --- |
+| FLAC, before the patch | 100.43 s, 20.05–20.07 s between tracks | 100.10 s, 20.00–20.02 s |
+| FLAC, with the patch | 100.12 s, 19.99–20.01 s | |
+| MP3 320 | 100.14 s, 19.99–20.01 s | 100.11 s, 20.00–20.01 s |
+
+### Music acceptance
+
+On one Android phone and one iPhone, in a release build, from a real Jellyfin server. Checked on the simulator and
+emulator so far: gapless albums, queue edits during a song (none restarts it; removing the playing song moves on; a
+song queued twice plays twice), background playback for minutes with track changes and progress, the Android
+notification's controls, Now Playing contents on iOS, the film handover, failures and recovery. Still for real phones:
+
+- The lock screen on iOS: title, artist and artwork shown, and play, pause, next, previous and scrubbing working there
+  and from a headset (the simulator draws no lock-screen player).
+- A phone call pauses and resumes; unplugging headphones pauses.
+- An hour locked, and a switch from Wi-Fi to mobile data, do not stop the music.
+- After a film closes, resumed music owns the lock screen again on iOS.
+- The format table above, and an audible check that FLAC and MP3 albums are gapless.
 
 ## Acceptance
 
