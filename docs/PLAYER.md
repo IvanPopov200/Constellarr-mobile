@@ -163,9 +163,11 @@ change to what the screen shows, a cache write or an address handed out, goes th
 that the run is still the pending or current one and that its account lives; awaits may come back as late as they like,
 and nothing begun for one queue lands in another or reaches another person's Jellyfin. Only `start` asks the engine to
 play, and only while the person wants music: pressing play, a row or the play button wants it, and so does the engine
-starting, unless a pause the app asked for is still on its way. Any pause takes it back. The adapter tells a pause from
-outside, the lock screen, unplugged headphones or a call, apart from those it asked the library for; it ends a press still on
-its way and every play still waiting in the adapter, so nothing asked for before starts through the speaker afterwards.
+starting, unless a pause the app asked for is still on its way. A pause takes it back, the person's in the app and one from
+outside: the lock screen, the notification, unplugged headphones, a call. The library names those itself (`onSilenced`), also
+when nothing was playing; one ends a press still on its way and every play still waiting in the adapter, so nothing asked for
+before starts through the speaker afterwards. The library's own pause after songs failed is nobody's wish and changes nothing,
+so a renewed sign-in or a conversion plays on.
 
 Engine events are taken only for the queue on the engine; a queue that was replaced or cleared stays known to the reports
 until the engine has finished replacing it, and a removed song until the engine has taken it out, so a song the engine
@@ -337,7 +339,8 @@ silence, a gap between tracks; the patch ends each FLAC item at the file's preci
 conversions alone. AVQueuePlayer also drops a failed item without a word and could be left playing nothing, so the
 patch has every item report its own failure and goes on to the next track that has not failed. Once playback runs,
 the library stops AVQueuePlayer waiting for stalls, for gapless joins, and in that mode it halts for good when it
-reaches a conversion that has not buffered yet, so the patch keeps it waiting while a conversion is queued. After the end of
+reaches a conversion that has not buffered yet, so the patch keeps it waiting while a conversion is queued. The library reports every pause
+alike, so the patch names those that came from outside the app `user_action`, where they come in. After the end of
 the queue AVQueuePlayer holds no item and ExoPlayer ignores play, so on both platforms the patch makes Play, or a tap on the
 song the queue ended on, start that song again. The library's own log
 lines printed stream addresses, token included, in debug builds; the patch takes the addresses out on iOS and prints

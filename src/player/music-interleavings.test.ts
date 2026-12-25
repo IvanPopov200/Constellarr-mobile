@@ -75,7 +75,7 @@ type Addition = { keys: string[]; where: 'next' | 'end'; passed?: boolean; excus
 // alone: songs left by a press that ended, which became one of their own.
 type Press = { keys: string[]; index?: number; shuffle: boolean; added: Addition[]; alone?: boolean }
 
-const outcomes = ['counted listens', 'conversions closed', 'renewals', 'native pauses', 'refused native calls', 'refused engine calls', 'queues lost', 'account changes', 'refused sign-ins', 'second loudness batches', 'repeats', 'seeks', 'songs ended', 'additions', 'additions to a press', 'pages closed'] as const
+const outcomes = ['counted listens', 'conversions closed', 'renewals', 'native pauses', 'native pauses in silence', 'refused native calls', 'refused engine calls', 'queues lost', 'account changes', 'refused sign-ins', 'second loudness batches', 'repeats', 'seeks', 'songs ended', 'additions', 'additions to a press', 'pages closed'] as const
 type Outcome = (typeof outcomes)[number]
 
 async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, number>) {
@@ -84,7 +84,12 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
   const pick = <T>(list: T[]) => list[Math.floor(random() * list.length)]
   const count = (outcome: Outcome) => counts.set(outcome, (counts.get(outcome) ?? 0) + 1)
   const log: string[] = []
-  const progress: typeof progressed = (position, duration, sought) => (trace(`progress ${position}/${duration}${sought ? ' sought' : ''}`), progressed(position, duration, sought))
+  const seeks = new Set<number>()
+  const progress: typeof progressed = (position, duration, sought) => {
+    trace(`progress ${position}/${duration}${sought ? ' sought' : ''}`)
+    seeks.add(position)
+    progressed(position, duration, sought)
+  }
   const problems: string[] = []
   const problem = (text: string) => (tracing && log.push(`  !!! ${text}`), problems.push(`${text} (after: ${log.filter((line) => !line.startsWith(' ')).slice(-6).join(', ')})`))
   const trace = tracing ? (line: string) => log.push(`  · ${line}`) : () => undefined
@@ -162,13 +167,13 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
     state.playing = playing
     if (visit) visit.transitions++
     trace(`native ${playing ? 'plays' : 'pauses'}`)
-    changeState(playing ? 'playing' : 'paused', undefined)
+    changeState(playing ? 'playing' : 'paused')
   }
-  // Plays and pauses the library has been asked for and not done yet.
+  // Plays the library has been asked for and not done yet.
   let asked = 0
   const held = <A extends unknown[], R>(mock: jest.Mock<Promise<R>, A>, own?: (...args: A) => Promise<R>) => {
     const real = own ?? mock.getMockImplementation()!
-    const asks = ['play', 'pause'].includes(mock.getMockName())
+    const asks = mock.getMockName() === 'play'
     mock.mockImplementation((...args: A) => {
       if (asks) asked++
       return hold(async () => {
@@ -190,6 +195,7 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
   const seek = player.seek.getMockImplementation()!
   held(player.seek as unknown as jest.Mock<Promise<void>, [number]>, async (seconds: number) => {
     await seek(seconds)
+    if (!seeks.has(seconds)) problem('sought where nobody asked')
     position = Math.floor(seconds)
     count('seeks')
     // The library reports where a seek landed as it lands.
@@ -324,14 +330,18 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
     }
   const engine: MusicEngine = {
     ...musicEngine,
-    ...Object.fromEntries((['remove', 'skipTo', 'next', 'previous', 'seek', 'setRepeat'] as const).map((name) => [name, refusing(name, musicEngine[name] as (...args: unknown[]) => Promise<void>)])),
+    ...Object.fromEntries((['remove', 'skipTo', 'next', 'previous', 'setRepeat'] as const).map((name) => [name, refusing(name, musicEngine[name] as (...args: unknown[]) => Promise<void>)])),
     clear: () => (trace('engine.clear'), replaces(musicEngine.clear())),
     load: (tracks: MusicTrack[], options) => (hand(tracks.map((t) => t.source)), trace(`engine.load ${tracks.length > 10 ? tracks.length : tracks.map((t) => keyOf(t.id)).join()}`), replaces(musicEngine.load(tracks, options))),
     play: refusing('play', musicEngine.play),
     arrange: refusing('arrange', (ids: string[]) => {
-      // One order overtaking another leaves the first unfinished, as moves made toward it do.
-      if (arranging++ > 0) moved++
+      arranging++
       return musicEngine.arrange(ids).finally(() => --arranging === 0 && (moved = 0))
+    }),
+    // Where the person asked to be, or where a song that failed had got to.
+    seek: refusing('seek', (seconds: number) => {
+      if (!seeks.has(seconds)) problem('sought where nobody asked')
+      return musicEngine.seek(seconds)
     }),
     insert: (tracks: MusicTrack[], index: number) => {
       landed(tracks.map((t) => t.id), index)
@@ -620,7 +630,12 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
       return result
     },
     repeat: () => queue.actions.setRepeat(pick(['off', 'all', 'one'] as const)),
-    seek: () => queue.getSnapshot().current && queue.actions.seek(Math.floor(random() * 15)),
+    seek: () => {
+      const seconds = Math.floor(random() * 15)
+      if (!queue.getSnapshot().current) return
+      seeks.add(seconds)
+      return queue.actions.seek(seconds)
+    },
     row: () => {
       const entry = pick(queue.getSnapshot().queue)
       if (!entry) return
@@ -642,15 +657,15 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
       silence()
       return queue.actions.pause()
     },
-    // Headphones unplugged, the lock screen, a call: the player pauses by itself.
+    // Headphones unplugged, the lock screen, a call: the player pauses by itself, and says so also when it was not playing.
     nativePause: () => {
-      // Nobody can tell it from a pause the library is about to make for the app, nor take back a play it was already asked for,
-      // which takes a few milliseconds.
-      if (!state.playing || asked > 0) return
-      if (!['playing', 'buffering'].includes(queue.getSnapshot().state)) return process.env.MUSIC_SLOW ? undefined : problem('plays without the app knowing')
-      count('native pauses')
+      // Nobody can take back a play the library was already asked for, which takes a few milliseconds.
+      if (asked > 0) return
+      if (state.playing && native.length === 0 && !process.env.MUSIC_SLOW && !['playing', 'buffering'].includes(queue.getSnapshot().state)) problem('plays without the app knowing')
+      count(state.playing ? 'native pauses' : 'native pauses in silence')
       silence()
       sound(false)
+      changeState(state.ended ? 'stopped' : 'paused', 'user_action')
     },
     clear: () => {
       leave()

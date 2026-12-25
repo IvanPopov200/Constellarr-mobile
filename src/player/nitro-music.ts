@@ -74,27 +74,13 @@ const setLevel = (target = 1, over = 0) => {
   else step()
 }
 
-const setState = (next: MusicState, outside = false) => {
+const setState = (next: MusicState) => {
   if (next === state) return
   state = next
   watch()
-  each((events) => (outside ? events.onState?.(next, true) : events.onState?.(next)))
+  each((events) => events.onState?.(next))
 }
-// The last pause asked for here, until the library tells of it or plays again after it. Any other pause comes from outside:
-// the lock screen, unplugged headphones, a call.
-let asked: { done: boolean } | null = null
-const halt = () => {
-  const mine = { done: false }
-  asked = mine
-  return TrackPlayer.pause().then(
-    () => void (mine.done = true),
-    (error: unknown) => {
-      if (asked === mine) asked = null
-      throw error
-    },
-  )
-}
-const stopFailing = () => void halt().catch(() => undefined)
+const stopFailing = () => void TrackPlayer.pause().catch(() => undefined)
 
 // A song that neither plays nor fails, as when the server stops answering or iOS opens a file it cannot decode, counts as
 // failed once the clock has stood still this long while it should play. A phone that loses signal in a lift or a tunnel
@@ -139,11 +125,12 @@ TrackPlayer.onChangeTrack((track, reason) => {
 })
 
 TrackPlayer.onPlaybackStateChange((next, reason) => {
-  const paused = next === 'paused' && reason !== 'end'
-  const outside = paused && asked === null && (state === 'playing' || state === 'buffering')
-  if (paused || ((next === 'playing' || next === 'buffering') && asked?.done)) asked = null
-  // Like a pause asked for here, it takes back every wish to play made before it.
-  if (outside) pauses++
+  // The patch names a pause the app did not ask for this way, also when nothing was playing. Like one asked for here, it takes
+  // back every wish to play made before it.
+  if (reason === 'user_action') {
+    pauses++
+    each((events) => events.onSilenced?.())
+  }
   // While a queue is being replaced, what the old one reports is no longer news.
   if (replacing > 0 && current === null) return
   // Android reports a failure as a state while still on the track that failed, then moves on by itself. On iOS the
@@ -158,7 +145,7 @@ TrackPlayer.onPlaybackStateChange((next, reason) => {
   if (reason === 'end') over = true
   else if (over && next !== 'playing') return
   else if (next === 'playing') over = false
-  setState(queue.length === 0 ? 'idle' : reason === 'end' ? 'ended' : next === 'playing' || next === 'buffering' ? next : over ? 'ended' : 'paused', outside)
+  setState(queue.length === 0 ? 'idle' : reason === 'end' ? 'ended' : next === 'playing' || next === 'buffering' ? next : over ? 'ended' : 'paused')
 })
 
 TrackPlayer.onPlaybackProgressChange((seconds, duration, sought) => {
@@ -222,7 +209,7 @@ const lose = async (mine = epoch) => {
   between = false
   if (mine === epoch) setState('idle')
   each((events) => events.onTrack?.(null))
-  const emptied = halt()
+  const emptied = TrackPlayer.pause()
     .catch(() => undefined)
     .then(empty)
     .catch(() => undefined)
@@ -289,7 +276,7 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
   const [mine, was] = [epoch, lost]
   await ready
   // Paused first, so neither the old queue nor the new one's first second plays during the switch.
-  await halt()
+  await TrackPlayer.pause()
   const made = await PlayerQueue.createPlaylist('Queue')
   if (stale(mine, was)) return void PlayerQueue.deletePlaylist(made).catch(() => undefined)
   playlist = made
@@ -300,6 +287,7 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
   reported = new Set()
   later.clear()
   over = between = false
+  loads++
   await PlayerQueue.addTracksToPlaylist(made, queue.map(item))
   if (stale(mine, was)) return
   // The library keeps each track's heart until told otherwise; a new queue starts from its own.
@@ -312,19 +300,26 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
   if (stale(mine, was)) return
   if (!paused && quiet === pauses) await TrackPlayer.play()
   else setState('paused')
+  if (stale(mine, was)) return
   await purgeOthers(made)
 }
 
 // An empty playlist is the only way to make the library drop its items and leave the lock screen. What is on disk goes
-// either way.
-const empty = () =>
-  PlayerQueue.createPlaylist('Queue')
-    .then((id) => PlayerQueue.loadPlaylist(id))
-    .finally(() => purgeOthers(null))
+// either way, unless this took so long that a queue has been loaded since.
+let loads = 0
+const empty = async () => {
+  const since = loads
+  try {
+    const id = await PlayerQueue.createPlaylist('Queue')
+    if (since === loads) await PlayerQueue.loadPlaylist(id)
+  } finally {
+    if (since === loads) await purgeOthers(null)
+  }
+}
 
 const emptyQueue = async () => {
   const [mine, was] = [epoch, lost]
-  await halt()
+  await TrackPlayer.pause()
   if (was !== lost) return
   queue = []
   leaving.clear()
@@ -370,10 +365,10 @@ const settled = (ranks: number[]) => {
 
 // Only the newest order matters: one submitted later stops this one between moves.
 let orders = 0
-// The library is short of an order it was given, part of the way there or because a newer one stopped it: a move refused then
-// leaves an order nobody asked for, and the queue is lost, while one refused before that leaves the order as it was.
+// The library is part of the way to an order: a move refused then leaves one nobody asked for, and the queue is lost, while
+// one refused before that leaves the order as it was.
 let between = false
-const arrange = serial(async (ids: string[], mine: number) => {
+const arrange = serial(async (ids: string[], mine: number, stopped: () => void) => {
   const [era, was] = [epoch, lost]
   const known = new Set(queue.map((e) => e.id))
   const target = [...ids.filter((id) => known.has(id)), ...queue.filter((e) => !ids.includes(e.id)).map((e) => e.id)]
@@ -384,7 +379,7 @@ const arrange = serial(async (ids: string[], mine: number) => {
     if (staying.has(id)) continue
     // A newer order, load or clear goes first.
     if (stale(era, was)) return
-    if (mine !== orders) return void (between = true)
+    if (mine !== orders) return stopped()
     const before = [...queue]
     const [moved] = queue.splice(queue.findIndex((e) => e.id === id), 1)
     // Right after the song it now follows, which is already in place.
@@ -402,6 +397,9 @@ const arrange = serial(async (ids: string[], mine: number) => {
   between = false
 })
 
+// An order stopped for a newer one fares as that one does.
+let newest: Promise<void> = Promise.resolve()
+
 const loadQueue = serial(whole(startQueue), true)
 const clearQueue = serial(whole(emptyQueue), true)
 const playQueued = serial(async (quiet: number) => {
@@ -414,7 +412,7 @@ export const musicEngine: MusicEngine = {
   // Silence comes at once; emptying waits its turn.
   clear: () => {
     pauses++
-    void halt().catch(() => undefined)
+    void TrackPlayer.pause().catch(() => undefined)
     return clearQueue()
   },
   // A refused insert or remove changed nothing, so the queue goes back to what it was.
@@ -440,7 +438,11 @@ export const musicEngine: MusicEngine = {
       })
       .finally(() => gone.forEach((e) => leaving.delete(e.key)))
   }),
-  arrange: (ids) => arrange(ids, ++orders),
+  arrange: (ids) => {
+    let stopped = false
+    const done = arrange(ids, ++orders, () => (stopped = true)).then(() => (stopped ? newest : undefined))
+    return (newest = done)
+  },
   setVolumes: serial(async (volumes) => {
     queue.forEach((e) => (e.volume = volumes[e.id] ?? e.volume))
     const playing = queue.find((e) => e.id === current)
@@ -474,7 +476,7 @@ export const musicEngine: MusicEngine = {
   play: () => playQueued(pauses),
   pause: () => {
     pauses++
-    return halt().catch(redacted)
+    return TrackPlayer.pause().catch(redacted)
   },
   // Moving in an empty engine is refused as lost, like every other call made for a queue it does not hold.
   seek: serial(async (seconds) => (live(), TrackPlayer.seek(Math.max(0, seconds)))),

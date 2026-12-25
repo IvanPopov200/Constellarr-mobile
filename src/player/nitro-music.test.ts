@@ -21,7 +21,7 @@ const native = (id: string) => ({ id }) as TrackItem
 const until = async (ready: () => boolean) => {
   for (let i = 0; i < 50 && !ready(); i++) await new Promise<void>((resolve) => setImmediate(() => resolve()))
 }
-const events = { onTrack: jest.fn(), onState: jest.fn(), onProgress: jest.fn(), onError: jest.fn(), onFavourite: jest.fn() }
+const events = { onTrack: jest.fn(), onState: jest.fn(), onProgress: jest.fn(), onError: jest.fn(), onFavourite: jest.fn(), onSilenced: jest.fn() }
 let unsubscribe = () => {}
 let fake = fakeNitro()
 const loadedList = () => fake.native.loaded
@@ -178,7 +178,7 @@ describe('overtaking', () => {
     const moving = musicEngine.arrange(['c', 'a', 'b'])
     const playing = musicEngine.play()
     await until(() => queue.reorderTrackInPlaylist.mock.calls.length > 0)
-    changeState('paused')
+    changeState('paused', 'user_action')
     release()
     await Promise.all([moving, playing])
     expect(player.play).not.toHaveBeenCalled()
@@ -234,6 +234,44 @@ describe('overtaking', () => {
   })
 })
 
+describe('late answers', () => {
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
+
+  it.each<[string, () => () => void, () => Promise<unknown>]>([
+    [
+      'a clear',
+      () => {
+        let answer = () => {}
+        const real = queue.createPlaylist.getMockImplementation()!
+        queue.createPlaylist.mockImplementationOnce((...args) => new Promise((resolve) => (answer = () => resolve(real(...args)))))
+        return () => answer()
+      },
+      () => musicEngine.clear(),
+    ],
+    [
+      'a load',
+      () => {
+        let answer = () => {}
+        player.play.mockImplementationOnce(() => new Promise<void>((resolve) => (answer = resolve)))
+        return () => answer()
+      },
+      () => musicEngine.load([song('b')]),
+    ],
+  ])('leaves the queue loaded since alone when %s answers after its deadline', async (_name, hold, work) => {
+    await loaded('a')
+    const answer = hold()
+    const stuck = work().catch(() => undefined)
+    await jest.advanceTimersByTimeAsync(10_000)
+    await stuck
+    await musicEngine.load([song('c')])
+    answer()
+    await jest.advanceTimersByTimeAsync(100)
+    expect(fake.order()).toEqual(['c'])
+    expect(fake.native.playlists.has(loadedList()!)).toBe(true)
+  })
+})
+
 describe('events', () => {
   it('reports a track change once, and ignores tracks of other queues', async () => {
     await loaded('a', 'b')
@@ -253,7 +291,7 @@ describe('events', () => {
     changeState('playing')
     changeState('buffering', 'end')
     changeState('paused')
-    expect(events.onState.mock.calls.map(([state]) => state)).toEqual(['playing', 'paused', 'ended', 'playing', 'ended', 'playing', 'ended'])
+    expect(events.onState.mock.calls.flat()).toEqual(['playing', 'paused', 'ended', 'playing', 'ended', 'playing', 'ended'])
   })
 
   it('stays ended through the states iOS reports after the end', async () => {
@@ -312,27 +350,10 @@ describe('events', () => {
     Platform.OS = 'ios'
   })
 
-  it('tells a pause from outside apart from its own after three failures in a row and from one the app asked for', async () => {
+  it('tells a pause from outside the app apart from every other, also while nothing plays', async () => {
     await loaded('a', 'b', 'c', 'd')
     changeState('playing')
-    changeState('paused', 'user_action')
-    changeState('playing')
     await musicEngine.pause()
-    changeState('paused')
-    await musicEngine.play()
-    changeState('playing')
-    // The end of the queue is not the answer to a pause.
-    let done = () => {}
-    player.pause.mockImplementationOnce(() => new Promise<void>((resolve) => (done = resolve)))
-    const pausing = musicEngine.pause()
-    changeState('paused', 'end')
-    changeState('playing')
-    changeState('paused')
-    done()
-    await pausing
-    changeState('playing')
-    player.pause.mockRejectedValueOnce(new Error('refused'))
-    await musicEngine.pause().catch(() => undefined)
     changeState('paused')
     changeState('playing')
     for (const id of ['a', 'b', 'c']) {
@@ -340,10 +361,13 @@ describe('events', () => {
       changeTrack(native(id), 'error')
     }
     changeState('paused')
+    expect(events.onSilenced).not.toHaveBeenCalled()
+    changeState('paused', 'user_action')
     changeState('playing')
-    changeState('paused')
-    const [playing, asked, outside] = [['playing'], ['paused'], ['paused', true]]
-    expect(events.onState.mock.calls).toEqual([playing, outside, playing, asked, playing, ['ended'], playing, asked, playing, outside, playing, asked, playing, outside])
+    changeState('paused', 'user_action')
+    changeState('stopped', 'user_action')
+    expect(events.onSilenced).toHaveBeenCalledTimes(3)
+    expect(events.onState.mock.calls.flat()).toEqual(['playing', 'paused', 'playing', 'paused', 'playing', 'paused'])
   })
 
   it('counts failures in a row only until music plays', async () => {
@@ -439,13 +463,14 @@ describe('queue edits', () => {
     expect(events.onState).toHaveBeenLastCalledWith('idle')
   })
 
-  it('gives the queue up when an order that overtook another is refused, since the library has neither', async () => {
+  it('refuses an order a newer one stopped when that one is refused, and keeps the queue as it was', async () => {
     await loaded('a', 'b', 'c')
-    const first = musicEngine.arrange(['b', 'a', 'c'])
     queue.reorderTrackInPlaylist.mockRejectedValueOnce(new Error('refused'))
-    await expect(musicEngine.arrange(['c', 'b', 'a'])).rejects.toBeInstanceOf(QueueLostError)
-    await first
-    expect(fake.order()).toEqual([])
+    const results = await Promise.allSettled([musicEngine.arrange(['b', 'a', 'c']), musicEngine.arrange(['b', 'c', 'a']), musicEngine.arrange(['c', 'b', 'a'])])
+    expect(results.map((result) => result.status === 'rejected' && result.reason.message)).toEqual(['refused', 'refused', 'refused'])
+    expect(fake.order()).toEqual(['a', 'b', 'c'])
+    await musicEngine.skipTo('b')
+    expect(fake.on()).toBe('b')
   })
 
   it('removes by the library id and empties through clear', async () => {

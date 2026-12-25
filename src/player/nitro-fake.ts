@@ -140,6 +140,8 @@ export function fakeNitro({ platform = 'ios', refuse = () => false, changeTrack 
     if (last && platform === 'ios') {
       native.playing = false
       native.ended = true
+      // The patch pauses the player itself, which is nobody's wish.
+      if (wanted) changeState('paused')
       return changeState('paused', 'end')
     }
     if (last) return

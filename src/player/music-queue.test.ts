@@ -10,7 +10,8 @@ function fakeEngine() {
   // Speaks to every subscriber at once, as the real engine does.
   const events: Required<MusicEvents> = {
     onTrack: (id) => subscribers.forEach((e) => e.onTrack?.(id)),
-    onState: (state, outside) => subscribers.forEach((e) => e.onState?.(state, outside)),
+    onState: (state) => subscribers.forEach((e) => e.onState?.(state)),
+    onSilenced: () => subscribers.forEach((e) => e.onSilenced?.()),
     onProgress: (position, duration, sought) => subscribers.forEach((e) => e.onProgress?.(position, duration, sought)),
     onError: (id, message) => subscribers.forEach((e) => e.onError?.(id, message)),
     onFavourite: (id, on) => subscribers.forEach((e) => e.onFavourite?.(id, on)),
@@ -981,13 +982,14 @@ describe('music queue', () => {
 
     it.each([
       ['takes back the wish to play on a pause from outside, such as a call', true, 0],
-      ['keeps it on a pause because songs failed', false, 1],
+      ['keeps it on any other pause, such as after songs failed', false, 1],
     ])('%s, so a renewal plays again only then', async (_name, outside, plays) => {
       const { queue, music, emit, engine, flush } = setup()
       await music.play(songs('1', '2'))
       emit().onState('playing')
       emit().onProgress(30, 200)
-      emit().onState('paused', outside)
+      if (outside) emit().onSilenced()
+      emit().onState('paused')
       engine.play.mockClear()
       emit().onError(queue.getSnapshot().queue[0].id, 'failed')
       await flush()
@@ -1027,10 +1029,10 @@ describe('music queue', () => {
     it('ends a press still on its way on a pause from outside, such as unplugged headphones', async () => {
       const { queue, music, engine, emit, keys } = setup()
       await music.play(songs('1'))
-      emit().onState('playing')
+      emit().onState('paused')
       let found: (list: Song[]) => void = () => undefined
       const album = music.play(() => new Promise<Song[]>((resolve) => (found = resolve)))
-      emit().onState('paused', true)
+      emit().onSilenced()
       found(songs('9'))
       await album
       expect(keys()).toEqual(['1'])
@@ -1124,6 +1126,23 @@ describe('music queue', () => {
       refuse()
       await moving
       expect(keys()).toEqual(['1', '2', '3', '4'])
+    })
+
+    it('settles changes in the order they were sent, however they are answered', async () => {
+      const { music, engine, keys } = setup()
+      await music.play(songs('1', '2', '3'))
+      const answers: { resolve: () => void; reject: () => void }[] = []
+      engine.arrange.mockImplementation(() => new Promise<undefined>((resolve, reject) => answers.push({ resolve: () => resolve(undefined), reject: () => reject(new Error('refused')) })))
+      const moves = [music.move(0, 1), music.move(0, 2), music.move(0, 1)]
+      expect(keys()).toEqual(['3', '1', '2'])
+      // An order stopped for a newer one is answered after it.
+      answers[1].resolve()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      answers[0].resolve()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      answers[2].reject()
+      await Promise.all(moves)
+      expect(keys()).toEqual(['1', '3', '2'])
     })
 
     it('follows the engine onto a song a refused removal brings back', async () => {

@@ -101,9 +101,9 @@ function createRun(account: Account | null, shuffle: boolean) {
     stranded: null as { id: string; position: number } | null,
     failures: 0,
     skipped: [] as QueueEntry[],
-    // The order the engine has confirmed, and the changes sent to it that it has not answered yet, in the order they were sent.
+    // The order the engine has confirmed, and the changes sent to it since the first it has not answered yet, as they were sent.
     settled: [] as string[],
-    changes: [] as ((ids: string[]) => string[])[],
+    changes: [] as { edit: (ids: string[]) => string[]; done?: boolean }[],
   }
 }
 
@@ -198,18 +198,21 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   // the person is told which.
   const change = (run: Run, edit: (ids: string[]) => string[], work: Promise<void>, undo?: () => void) => {
     const known = run.queue.map((entry): [string, QueueEntry] => [entry.id, entry])
-    const done = () => run.changes.splice(run.changes.indexOf(edit), 1)
-    run.changes.push(edit)
+    const mine: Run['changes'][number] = { edit }
+    run.changes.push(mine)
     return work.then(
-      () => void (done(), (run.settled = edit(run.settled))),
+      () => {
+        mine.done = true
+        while (run.changes[0]?.done) run.settled = run.changes.shift()!.edit(run.settled)
+      },
       async (error: unknown) => {
-        done()
+        run.changes.splice(run.changes.indexOf(mine), 1)
         if (!alive(run)) throw over
         if (error instanceof QueueLostError) await lost(run)
         else {
           undo?.()
           const entries = new Map([...known, ...run.queue.map((entry): [string, QueueEntry] => [entry.id, entry])])
-          run.queue = run.changes.reduce((ids, later) => later(ids), run.settled).flatMap((id) => entries.get(id) ?? [])
+          run.queue = run.changes.reduce((ids, later) => later.edit(ids), run.settled).flatMap((id) => entries.get(id) ?? [])
           const ids = new Set(run.queue.map((entry) => entry.id))
           // The engine may have gone on to a song the change took out and now brings back.
           if (engineOn !== null && ids.has(engineOn)) currentId = engineOn
@@ -612,14 +615,13 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
           publish()
           announce(snapshot.index)
         },
-        onState: (state, outside) => {
+        // Nothing asked for before starts through the speaker afterwards, not a renewal and not a press still on its way.
+        onSilenced: () => {
+          wanted = false
+          cancel()
+        },
+        onState: (state) => {
           if (state === 'playing' && pausing === 0) wanted = true
-          // Headphones unplugged, a call, the lock screen: nothing asked for before starts through the speaker afterwards, not a
-          // renewal and not a press still on its way.
-          else if (outside) {
-            wanted = false
-            cancel()
-          }
           if (state === 'idle' && current.queue.length > 0) return void lost(current)
           publish({ state: current.queue.length > 0 ? state : 'idle' })
           if (state === 'ended') announce(Infinity)
