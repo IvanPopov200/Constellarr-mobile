@@ -5,7 +5,7 @@ import { ActivityIndicator, FlatList, StyleSheet, View, useWindowDimensions, typ
 
 import { ApiError } from '@/api/client'
 import { needs } from '@/api/jellyfin'
-import { musicPlayback, type Artist } from '@/api/music'
+import { musicPlayback, type Album, type Artist } from '@/api/music'
 import { AlbumTile } from '@/features/library/album-tile'
 import { favouriteMusic, plural } from '@/features/library/music'
 import { PlayControls, SongMenu, useMusicActions } from '@/features/library/music-play'
@@ -28,21 +28,30 @@ import { Text } from '@/ui/text'
 
 const none: Song[] = []
 
+// The list's rows: each song, then the albums' heading and their covers a grid row at a time, so neither is mounted at once.
+type Row = { kind: 'song'; song: Song; index: number } | { kind: 'albums heading' } | { kind: 'albums'; albums: Album[] }
+
 // The person's favourite songs and albums from their Jellyfin account, limited to music Constellarr manages. It is the screen's
 // scrolling list, with header (the Music segment's controls) on top; artists is the segment's query, whose albums carry the
-// titles and covers. Songs are virtualized, so thousands of favourites scroll as smoothly as a few.
+// titles and covers. Songs and albums are virtualized, so thousands of favourites scroll as smoothly as a few.
 export function MusicFavourites({ artists, header, refreshControl }: { artists: UseQueryResult<Artist[]>; header: ReactNode; refreshControl: ReactElement<RefreshControlProps> }) {
   const client = useApi()
   const router = useRouter()
   const music = useMusic()
   const actions = useMusicActions()
   const supported = usePlaybackSupported('music')
-  const { width, gap } = posterGrid(useWindowDimensions().width)
+  const { columns, width, gap } = posterGrid(useWindowDimensions().width)
   const { query, show } = useFavouriteItems(supported === 'supported')
   const held = useQuery({ queryKey: ['music', 'playback'], queryFn: ({ signal }) => musicPlayback(client, signal), enabled: supported === 'supported' })
   const sources = [query, held, artists] as const
   const loaded = query.data && held.data && artists.data ? favouriteMusic(query.data, held.data, artists.data) : null
   const songs = loaded?.songs ?? none
+  const albums = loaded?.albums ?? []
+  const rows: Row[] = [
+    ...songs.map((song, index): Row => ({ kind: 'song', song, index })),
+    ...(albums.length > 0 ? [{ kind: 'albums heading' } as const] : []),
+    ...Array.from({ length: Math.ceil(albums.length / columns) }, (_, i): Row => ({ kind: 'albums', albums: albums.slice(i * columns, (i + 1) * columns) })),
+  ]
 
   // Everything but the list itself: the states before there is one, or what heads it.
   const state = (): ReactNode => {
@@ -88,24 +97,10 @@ export function MusicFavourites({ artists, header, refreshControl }: { artists: 
     )
   }
 
-  const footer = loaded && (
-    <>
-      {loaded.albums.length > 0 && (
-        <View style={styles.block}>
-          <SectionHeader title="Albums" />
-          <View style={[styles.grid, { gap }]}>
-            {loaded.albums.map((album) => (
-              <AlbumTile key={album.id} album={album} subtitle={album.artistName} width={width} />
-            ))}
-          </View>
-        </View>
-      )}
-      {loaded.outside > 0 && (
-        <Text variant="label" tone="faintForeground">
-          {`${plural(loaded.outside, 'favourite')} from outside your Constellarr library ${loaded.outside === 1 ? 'is' : 'are'} not shown.`}
-        </Text>
-      )}
-    </>
+  const footer = loaded && loaded.outside > 0 && (
+    <Text variant="label" tone="faintForeground">
+      {`${plural(loaded.outside, 'favourite')} from outside your Constellarr library ${loaded.outside === 1 ? 'is' : 'are'} not shown.`}
+    </Text>
   )
 
   return (
@@ -114,38 +109,55 @@ export function MusicFavourites({ artists, header, refreshControl }: { artists: 
       contentContainerStyle={styles.content}
       contentInsetAdjustmentBehavior="automatic"
       refreshControl={refreshControl}
-      data={songs}
+      data={rows}
       extraData={actions.pending}
-      keyExtractor={(song) => song.key}
+      keyExtractor={(row) => (row.kind === 'song' ? row.song.key : row.kind === 'albums' ? row.albums[0].id : row.kind)}
       ListHeaderComponent={
         <View style={styles.header}>
           {header}
           {state()}
         </View>
       }
-      renderItem={({ item: song, index }) => (
-        <ListItem index={index} count={songs.length}>
-          <ListRow
-            title={song.title}
-            subtitle={`${song.artist} · ${song.album}`}
-            onPress={() => void actions.run(song.key, () => music.play(songs, { index }))}
-            leading={
-              <View>
-                <Poster src={song.cover} title={song.album} kind="music" width={40} />
-                {actions.pending === song.key && <ActivityIndicator style={StyleSheet.absoluteFill} color={colors.foreground} />}
-              </View>
-            }
-            trailing={
-              song.duration > 0 ? (
-                <Text variant="label" tone="mutedForeground" style={styles.figures}>
-                  {formatDuration(song.duration)}
-                </Text>
-              ) : undefined
-            }
-            menu={<SongMenu song={song} actions={actions} more={[{ label: 'Go to album', onPress: () => router.push(routes.album(song.albumId)) }]} />}
-          />
-        </ListItem>
-      )}
+      renderItem={({ item: row }) => {
+        if (row.kind === 'albums heading')
+          return (
+            <View style={styles.albumsHeading}>
+              <SectionHeader title="Albums" />
+            </View>
+          )
+        if (row.kind === 'albums')
+          return (
+            <View style={[styles.grid, { gap }]}>
+              {row.albums.map((album) => (
+                <AlbumTile key={album.id} album={album} subtitle={album.artistName} width={width} />
+              ))}
+            </View>
+          )
+        const { song, index } = row
+        return (
+          <ListItem index={index} count={songs.length}>
+            <ListRow
+              title={song.title}
+              subtitle={`${song.artist} · ${song.album}`}
+              onPress={() => void actions.run(song.key, () => music.play(songs, { index, signal: actions.signal() }))}
+              leading={
+                <View>
+                  <Poster src={song.cover} title={song.album} kind="music" width={40} />
+                  {actions.pending === song.key && <ActivityIndicator style={StyleSheet.absoluteFill} color={colors.foreground} />}
+                </View>
+              }
+              trailing={
+                song.duration > 0 ? (
+                  <Text variant="label" tone="mutedForeground" style={styles.figures}>
+                    {formatDuration(song.duration)}
+                  </Text>
+                ) : undefined
+              }
+              menu={<SongMenu song={song} actions={actions} more={[{ label: 'Go to album', onPress: () => router.push(routes.album(song.albumId)) }]} />}
+            />
+          </ListItem>
+        )
+      }}
       ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : undefined}
     />
   )
@@ -157,6 +169,7 @@ const styles = StyleSheet.create({
   header: { gap: space.lg, marginBottom: space.md },
   footer: { gap: space.lg, marginTop: space.xl },
   block: { gap: space.md },
-  grid: { flexDirection: 'row', flexWrap: 'wrap' },
+  grid: { flexDirection: 'row', marginBottom: space.xl },
+  albumsHeading: { marginTop: space.xl, marginBottom: space.md },
   figures: { fontVariant: ['tabular-nums'] },
 })
