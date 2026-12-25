@@ -407,9 +407,12 @@ describe('queue edits', () => {
     expect(events.onTrack.mock.calls).toEqual([['b'], ['c']])
   })
 
-  it('refuses to add to an empty engine, which only a load fills', async () => {
+  it('refuses to add to or move in an empty engine, which only a load fills', async () => {
     await expect(musicEngine.insert([song('a')], 0)).rejects.toBeInstanceOf(QueueLostError)
+    for (const call of [musicEngine.play, musicEngine.next, musicEngine.previous, () => musicEngine.seek(3), () => musicEngine.skipTo('a')])
+      await expect(call()).rejects.toBeInstanceOf(QueueLostError)
     expect(queue.createPlaylist).not.toHaveBeenCalled()
+    expect(player.play).not.toHaveBeenCalled()
   })
 })
 
@@ -470,6 +473,7 @@ describe('commands', () => {
   })
 
   it('keeps addresses out of rejected commands', async () => {
+    await loaded('a')
     player.play.mockRejectedValueOnce(new Error('Could not open https://jf.example/Audio/a?ApiKey=secret'))
     await expect(musicEngine.play()).rejects.toThrow('Could not open the stream')
   })

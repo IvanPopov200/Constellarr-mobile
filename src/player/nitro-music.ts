@@ -375,6 +375,7 @@ const arrange = serial(whole(async (ids: string[], mine: number) => {
 const loadQueue = serial(whole(startQueue), true)
 const clearQueue = serial(whole(emptyQueue), true)
 const playQueued = serial(async (quiet: number) => {
+  live()
   if (quiet === pauses) await TrackPlayer.play()
 })
 
@@ -447,10 +448,12 @@ export const musicEngine: MusicEngine = {
     failing = false
     return TrackPlayer.pause().catch(redacted)
   },
-  seek: serial((seconds) => TrackPlayer.seek(Math.max(0, seconds))),
-  next: serial(() => TrackPlayer.skipToNext()),
-  previous: serial(() => TrackPlayer.skipToPrevious()),
+  // Moving in an empty engine is refused as lost, like every other call made for a queue it does not hold.
+  seek: serial(async (seconds) => (live(), TrackPlayer.seek(Math.max(0, seconds)))),
+  next: serial(async () => (live(), TrackPlayer.skipToNext())),
+  previous: serial(async () => (live(), TrackPlayer.skipToPrevious())),
   skipTo: serial(async (id) => {
+    live()
     const index = queue.findIndex((e) => e.id === id)
     if (index === -1) return
     // Asked for again, a song that failed may fail again and say so.
