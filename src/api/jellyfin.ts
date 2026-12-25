@@ -110,3 +110,11 @@ export function audioSource(session: JellyfinSession, { itemId, format, lossless
 
 // Opens without a token, which the lock screen needs.
 export const artworkURL = (session: JellyfinSession, itemId: string) => jellyfin(session).url(`/Items/${encodeURIComponent(itemId)}/Images/Primary`, { maxWidth: '600' })
+
+// What the music queue reads about songs and albums: Jellyfin's loudness measurement, in decibels to -18 LUFS, and the person's own marks.
+export type AudioItem = { Id: string; AlbumId?: string; NormalizationGain?: number; UserData?: { IsFavorite?: boolean } }
+
+export const audioItems = (session: JellyfinSession, ids: string[], signal?: AbortSignal, fetcher: typeof fetch = fetch) =>
+  jellyfin(session, fetcher)
+    .request<{ Items?: AudioItem[] }>('GET', '/Items', { userId: session.userId, ids: ids.join(','), enableUserData: 'true' }, undefined, signal)
+    .then((answer) => answer?.Items ?? [])

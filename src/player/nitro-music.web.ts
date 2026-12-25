@@ -9,6 +9,7 @@ export const musicEngine: MusicEngine = {
   remove: nothing,
   arrange: nothing,
   replaceSources: nothing,
+  setVolumes: nothing,
   clear: nothing,
   play: nothing,
   pause: nothing,

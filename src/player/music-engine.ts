@@ -12,6 +12,8 @@ export type MusicTrack = {
   duration: number
   // Carries an access token: never log it, never put it in an error or a link.
   source: string
+  // The share of full volume, 0 to 1, that levels this song with the others; left out, it plays unchanged.
+  volume?: number
   // Loaded by the system for the lock screen, so it must open without a token.
   artworkURL?: string
 }
@@ -40,6 +42,9 @@ export type MusicEngine = {
   arrange: (ids: string[]) => Promise<void>
   // New addresses for queued tracks, after a sign-in expired. A current track that failed starts again from its position.
   replaceSources: (sources: Record<string, string>) => Promise<void>
+  // New volumes for queued tracks, as their loudness arrives or the queue around them changes. Each track takes its volume as
+  // it starts; the current one fades to a new one instead of jumping.
+  setVolumes: (volumes: Record<string, number>) => Promise<void>
   // Stops, empties the queue, leaves the lock screen, and removes what the engine keeps on disk.
   clear: () => Promise<void>
   play: () => Promise<void>

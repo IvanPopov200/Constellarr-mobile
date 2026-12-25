@@ -181,3 +181,43 @@ describe('commands', () => {
     await expect(musicEngine.play()).rejects.toThrow('Could not open the stream')
   })
 })
+
+describe('volume', () => {
+  afterEach(() => jest.useRealTimers())
+  const volume = () => player.setVolume.mock.calls.at(-1)?.[0]
+
+  it('sets the volume of the first track before it plays, then of each track as it starts, only when it changes', async () => {
+    await musicEngine.load([{ ...song('a'), volume: 0.5 }, { ...song('b'), volume: 0.5 }, song('c')])
+    expect(volume()).toBe(50)
+    expect(player.setVolume.mock.invocationCallOrder[0]).toBeLessThan(player.play.mock.invocationCallOrder[0])
+    changeTrack(native('a'))
+    player.setVolume.mockClear()
+    changeTrack(native('b'))
+    expect(player.setVolume).not.toHaveBeenCalled()
+    changeTrack(native('c'))
+    expect(volume()).toBe(100)
+  })
+
+  it('fades the playing track to a volume that arrives late, and gives the others theirs as they start', async () => {
+    jest.useFakeTimers()
+    await loaded('a', 'b')
+    await musicEngine.setVolumes({ a: 0.3, b: 0.6 })
+    jest.advanceTimersByTime(750)
+    // Halfway in decibels: 1 to 0.3 passes 0.55.
+    expect(volume()).toBeCloseTo(54.8, 0)
+    jest.advanceTimersByTime(800)
+    expect(volume()).toBeCloseTo(30)
+    const steps = player.setVolume.mock.calls.length
+    jest.advanceTimersByTime(1000)
+    expect(player.setVolume).toHaveBeenCalledTimes(steps)
+    changeTrack(native('b'))
+    expect(volume()).toBeCloseTo(60)
+    // A fade ends exactly on its level, so the next track at that level makes no call.
+    await musicEngine.setVolumes({ b: 0.3 })
+    jest.advanceTimersByTime(2000)
+    await musicEngine.insert([{ ...song('c'), volume: 0.3 }], 2)
+    player.setVolume.mockClear()
+    changeTrack(native('c'))
+    expect(player.setVolume).not.toHaveBeenCalled()
+  })
+})

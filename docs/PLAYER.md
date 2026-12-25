@@ -176,6 +176,30 @@ renewal in the middle of a song applies to its later reports, and a song keeps t
 cleared or the person signs out, so its stop still goes out. Other clients see a song in Jellyfin's Now Playing only once it
 has counted; that is the price of not counting skips.
 
+Songs from different albums play at one loudness, always, with no setting. Jellyfin measures songs and albums (EBU R128)
+and returns `NormalizationGain`, the decibels that bring each to -18 LUFS; on the rig, Loud Room measures -7.4 LUFS with
+ffmpeg and Jellyfin gives -10.6. The queue asks `/Items?ids=` (`audioItems` in `src/api/jellyfin.ts`, whose `UserData` also
+carries favourites) for what is queued, 100 songs a request starting from the first song played, then their albums, and
+stores each batch with its albums at once. The first song waits up to 300 ms for its batch, which took under 75 ms on the
+rig, sign-in included; a later answer reaches the songs still to come, and the playing one fades to its level over 1.5
+seconds, in even decibel steps, rather than jumping. `src/player/loudness.ts` picks the gain: the album's for a song beside
+its own album's songs in an unshuffled queue, so an album keeps its quiet and loud passages and its volume never changes
+inside it, and the song's own in a shuffled or mixed queue. The playing song keeps the level it started with when the queue
+is rearranged around it. A song without a measurement plays unchanged; the film player is not touched.
+
+The engine can only turn down, so the reference is 4 dB above Jellyfin's: songs aim at -14 LUFS, the level most streaming
+services normalize to. Most music mastered since the 1990s is louder than that and comes down by up to about 8 dB to meet
+the rest, while the phone stays as loud as people expect; aiming at -18 would level more music but turn ordinary albums down
+by 9 dB or more on a speaker that is already the limit. Music quieter than -14 LUFS, such as classical, jazz and older CDs,
+plays at full volume and stays that much quieter than the rest; very quiet music, like the rig's Quiet Room at -37 LUFS,
+stays very quiet, because raising it would need a limiter the engine does not have.
+
+The seam carries a `volume` (0 to 1) on each `MusicTrack` and `setVolumes` for levels that arrive or change later. The
+library has one volume for the whole player, so the adapter sets it before the first song plays and then when it learns of
+each track change, only when the level differs: an album's gapless joins never see a call. Between albums the new level
+lands one event round trip (the library's callback into JavaScript, then the native call) after the next song starts; that
+delay has not been measured on a device yet.
+
 ## The music engine
 
 Music plays through `react-native-nitro-player` (AVQueuePlayer on iOS, Media3 on Android) behind

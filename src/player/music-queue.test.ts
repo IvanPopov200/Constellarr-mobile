@@ -1,4 +1,5 @@
 import { ApiError } from '@/api/client'
+import type { AudioItem } from '@/api/jellyfin'
 import type { MusicEngine, MusicEvents, MusicTrack } from '@/player/music-engine'
 import { createMusicQueue, type Song } from '@/player/music-queue'
 
@@ -26,6 +27,7 @@ function fakeEngine() {
     remove: jest.fn(async (ids: string[]) => void (state.ids = state.ids.filter((id) => !ids.includes(id)))),
     arrange: jest.fn(async (ids: string[]) => void (state.ids = ids)),
     replaceSources: jest.fn(async (sources: Record<string, string>) => void Object.assign(state.sources, sources)),
+    setVolumes: jest.fn(async (_volumes: Record<string, number>) => undefined),
     clear: jest.fn(async () => void (state.ids = [])),
     play: jest.fn(async () => undefined),
     pause: jest.fn(async () => undefined),
@@ -58,12 +60,18 @@ const song = (key: string, format = 'flac'): Song => ({
 const songs = (...keys: string[]) => keys.map((key) => song(key))
 
 let tokens = 0
-function setup({ random = (): number => 0.5 } = {}) {
+// library is what Jellyfin knows about songs and albums, answered after late milliseconds.
+function setup({ random = (): number => 0.5, library = [] as AudioItem[], late = 0 } = {}) {
   const fake = fakeEngine()
   const signIn = jest.fn(async () => ({ serverURL: 'http://jf.example', userId: 'u1', accessToken: `token-${++tokens}` }))
   const mayReach = jest.fn(async () => true)
   // Jellyfin answers every report; the reports themselves are tested in music-reports.test.ts.
-  const fetcher = jest.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }))
+  const fetcher = jest.fn(async (url: string, _init?: RequestInit) => {
+    const ids = new URL(url).pathname === '/Items' ? new URL(url).searchParams.get('ids')?.split(',') : undefined
+    if (!ids) return new Response(null, { status: 204 })
+    await new Promise((resolve) => setTimeout(resolve, late))
+    return new Response(JSON.stringify({ Items: library.filter((item) => ids.includes(item.Id)) }))
+  })
   const queue = createMusicQueue({ engine: fake.engine, mayReach, random, fetcher: fetcher as unknown as typeof fetch })
   queue.connect(signIn)
   queue.start()
@@ -297,7 +305,7 @@ describe('music queue', () => {
     emit().onState('idle')
     emit().onTrack(null)
     await flush()
-    const reports = fetcher.mock.calls.map(([url, init]) => [url.split('/Sessions/Playing')[1] || 'start', /Token="([^"]+)"/.exec(String((init?.headers as Record<string, string>).Authorization))?.[1], JSON.parse(String(init?.body)).ItemId])
+    const reports = fetcher.mock.calls.filter(([url]) => url.includes('/Sessions/')).map(([url, init]) => [url.split('/Sessions/Playing')[1] || 'start', /Token="([^"]+)"/.exec(String((init?.headers as Record<string, string>).Authorization))?.[1], JSON.parse(String(init?.body)).ItemId])
     const [signedIn, renewed] = [reports[0][1], reports.at(-1)?.[1]]
     expect(renewed).not.toBe(signedIn)
     expect(reports).toEqual([
@@ -307,5 +315,70 @@ describe('music queue', () => {
       ['/Progress', renewed, 'jf-1'],
       ['/Stopped', renewed, 'jf-1'],
     ])
+  })
+
+  describe('loudness', () => {
+    // An album measured at -9 dB, its songs between -6 and -10; song 9 is on another album.
+    const library: AudioItem[] = [
+      { Id: 'al', NormalizationGain: -9 },
+      { Id: 'jf-1', AlbumId: 'al', NormalizationGain: -6 },
+      { Id: 'jf-2', AlbumId: 'al', NormalizationGain: -8 },
+      { Id: 'jf-3', AlbumId: 'al', NormalizationGain: -10 },
+      { Id: 'jf-9', AlbumId: 'other', NormalizationGain: -14 },
+    ]
+    const at = (decibels: number) => expect.closeTo(10 ** (decibels / 20), 5)
+    const other = { ...song('9'), albumId: 'b9' }
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+    it('levels an album with its own gain before the first song starts, and a song added from elsewhere with its own', async () => {
+      const { queue, music, engine } = setup({ library })
+      await music.play(songs('1', '2', '3'))
+      expect(engine.load.mock.calls[0][0].map((track) => track.volume)).toEqual([at(-5), at(-5), at(-5)])
+      await music.addToQueue([other])
+      await wait(20)
+      expect(engine.setVolumes).toHaveBeenLastCalledWith({ [queue.getSnapshot().queue[3].id]: at(-10) })
+    })
+
+    it('gives the songs after the playing one their own gains when shuffled, and leaves the playing one as it started', async () => {
+      const { queue, music, engine } = setup({ library })
+      await music.play(songs('1', '2', '3'))
+      await music.setShuffle(true)
+      const [first, ...rest] = queue.getSnapshot().queue
+      const changed = engine.setVolumes.mock.calls.at(-1)?.[0] ?? {}
+      expect(Object.keys(changed)).not.toContain(first.id)
+      expect(rest.map((entry) => changed[entry.id])).toEqual(rest.map((entry) => ({ 'jf-2': at(-4), 'jf-3': at(-6) })[entry.itemId]))
+    })
+
+    it('starts without loudness that comes late, then hands it over, the playing song included', async () => {
+      // Songs, then their album: two answers of 250 ms each.
+      const { queue, music, engine } = setup({ library, late: 250 })
+      const started = Date.now()
+      await music.play(songs('1', '2'))
+      expect(Date.now() - started).toBeLessThan(450)
+      expect(engine.load.mock.calls[0][0].map((track) => track.volume)).toEqual([undefined, undefined])
+      expect(engine.setVolumes).not.toHaveBeenCalled()
+      await wait(400)
+      const [first, second] = queue.getSnapshot().queue
+      expect(engine.setVolumes).toHaveBeenCalledWith({ [first.id]: at(-5), [second.id]: at(-5) })
+    })
+
+    it('asks in batches starting from the song played first, and for each album once', async () => {
+      const many = Array.from({ length: 250 }, (_, i) => song(String(i)))
+      const { music, fetcher, flush } = setup({ library: [{ Id: 'al', NormalizationGain: -9 }, ...many.map((s) => ({ Id: s.itemId, AlbumId: 'al', NormalizationGain: -6 }))] })
+      await music.play(many, { index: 120 })
+      await flush()
+      const asked = fetcher.mock.calls.map(([url]) => new URL(url)).filter((url) => url.pathname === '/Items').map((url) => url.searchParams.get('ids')?.split(',') ?? [])
+      expect(asked.map((ids) => ids.length)).toEqual([100, 1, 100, 50])
+      expect(asked[0][0]).toBe('jf-120')
+      expect(asked[1]).toEqual(['al'])
+    })
+
+    it('plays songs Jellyfin has not measured unchanged', async () => {
+      const { music, engine, flush } = setup()
+      await music.play(songs('1', '2'))
+      await flush()
+      expect(engine.load.mock.calls[0][0].map((track) => track.volume)).toEqual([undefined, undefined])
+      expect(engine.setVolumes).not.toHaveBeenCalled()
+    })
   })
 })

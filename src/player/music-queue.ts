@@ -1,5 +1,6 @@
 import { ApiError } from '@/api/client'
-import { artworkURL, audioSource, playsOriginal, unencryptedRefused, type JellyfinSession } from '@/api/jellyfin'
+import { artworkURL, audioItems, audioSource, playsOriginal, unencryptedRefused, type AudioItem, type JellyfinSession } from '@/api/jellyfin'
+import { volumes } from '@/player/loudness'
 import type { MusicEngine, MusicState, MusicTrack, RepeatMode } from '@/player/music-engine'
 import { createMusicReports, type Account } from '@/player/music-reports'
 
@@ -52,6 +53,11 @@ type Dependencies = {
 export type MusicQueue = ReturnType<typeof createMusicQueue>
 
 const failuresToStop = 3
+// Songs asked about in one request, which keeps the address short.
+const batch = 100
+// How long, in milliseconds, the first song waits for its loudness before it starts without it; Jellyfin usually answers well within it.
+const loudnessWait = 300
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // The queue the app shows, kept in step with the engine's. It holds the Jellyfin sign-in only while something is queued.
 export function createMusicQueue({ engine, mayReach, random = Math.random, fetcher = fetch }: Dependencies) {
@@ -76,6 +82,10 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
   // Entry ids name Jellyfin conversions, so they stay unique across launches.
   const launch = `${Date.now().toString(36)}${Math.floor(random() * 1e6).toString(36)}`
   let entries = 0
+  // Jellyfin's songs and albums by id, as fetched for the queue (the person's favourites are in them too), and the volume each
+  // queued entry was handed to the engine with.
+  let items = new Map<string, AudioItem>()
+  const handed = new Map<string, number | undefined>()
   let notices = 0
 
   const publish = (change: Partial<MusicSnapshot>) => {
@@ -106,18 +116,58 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     return pending
   }
 
-  const track = (entry: QueueEntry, signedIn: JellyfinSession): MusicTrack => ({
-    id: entry.id,
-    title: entry.title,
-    artist: entry.artist,
-    album: entry.album,
-    duration: entry.duration,
-    source: audioSource(signedIn, entry, entry.id),
-    artworkURL: artworkURL(signedIn, entry.itemId),
-  })
-  const tracks = async (list: QueueEntry[]) => {
-    const signedIn = await jellyfin()
-    return list.map((entry) => track(entry, signedIn))
+  // queue is where the songs will stand, which decides between their album's gain and their own.
+  const tracks = (list: QueueEntry[], signedIn: JellyfinSession, queue: QueueEntry[], shuffle: boolean) => {
+    const levels = volumes(queue, shuffle, items)
+    return list.map(
+      (entry): MusicTrack => ({
+        id: entry.id,
+        title: entry.title,
+        artist: entry.artist,
+        album: entry.album,
+        duration: entry.duration,
+        source: audioSource(signedIn, entry, entry.id),
+        artworkURL: artworkURL(signedIn, entry.itemId),
+        volume: levels[entry.id],
+      }),
+    )
+  }
+
+  // Songs in batches, each stored with its albums at once, so no song plays with its own gain while its album's is on the way.
+  // Resolves when the first batch is in; a batch that fails leaves its songs unchanged.
+  function measure(list: QueueEntry[], signedIn: JellyfinSession) {
+    const into = items
+    const ids = [...new Set(list.map((entry) => entry.itemId))].filter((id) => !into.has(id))
+    const batches: Promise<void>[] = []
+    for (let i = 0; i < ids.length; i += batch) {
+      const after = batches.at(-1) ?? Promise.resolve()
+      batches.push(
+        after.then(async () => {
+          const songs = await audioItems(signedIn, ids.slice(i, i + batch), undefined, fetcher)
+          const albums = [...new Set(songs.flatMap((song) => (song.AlbumId && !into.has(song.AlbumId) ? [song.AlbumId] : [])))]
+          const found = albums.length ? await audioItems(signedIn, albums, undefined, fetcher) : []
+          ;[...songs, ...found].forEach((item) => into.set(item.Id, item))
+          if (into === items) level()
+        }).catch(() => undefined),
+      )
+    }
+    return batches[0] ?? Promise.resolve()
+  }
+
+  // Hands the engine each volume that changed. The playing song keeps the one it started with, so rearranging the queue
+  // around it never moves it; only a measurement that arrives after it started reaches it.
+  function level() {
+    const changed: Record<string, number> = {}
+    for (const [id, volume] of Object.entries(volumes(snapshot.queue, snapshot.shuffle, items))) {
+      if (volume === undefined || !handed.has(id) || volume === handed.get(id) || (id === currentId && handed.get(id) !== undefined)) continue
+      changed[id] = volume
+      handed.set(id, volume)
+    }
+    if (Object.keys(changed).length) engine.setVolumes(changed).catch(() => undefined)
+  }
+  const handOver = (loaded: MusicTrack[]) => {
+    loaded.forEach((track) => handed.set(track.id, track.volume))
+    level()
   }
   const enter = (songs: Song[]) => songs.map((song): QueueEntry => ({ ...song, id: `${launch}-${++entries}`, converted: !playsOriginal(song.format) }))
   const shuffled = <T>(list: T[]) => {
@@ -133,6 +183,8 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     generation++
     session = null
     account = { session: null }
+    items = new Map()
+    handed.clear()
     approved = null
     unshuffled = null
     currentId = null
@@ -160,15 +212,20 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     const first = list[options.index ?? (shuffle ? Math.floor(random() * list.length) : 0)] ?? list[0]
     const order = shuffle ? [first, ...shuffled(list.filter((entry) => entry !== first))] : list
     const at = ++generation
-    const loaded = await tracks(order)
+    const signedIn = await jellyfin()
     if (at !== generation) return
+    const start = order.indexOf(first)
+    await Promise.race([measure([...order.slice(start), ...order.slice(0, start)], signedIn), wait(loudnessWait)])
+    if (at !== generation) return
+    const loaded = tracks(order, signedIn, order, shuffle)
     unshuffled = shuffle ? list : null
     currentId = first.id
     renewedFor = null
     failures = 0
     setProgress({ position: 0, duration: first.duration })
     publish({ queue: order, shuffle, state: 'buffering', notice: null })
-    await engine.load(loaded, { index: order.indexOf(first) })
+    await engine.load(loaded, { index: start })
+    handOver(loaded)
   }
 
   // Additions are not shuffled: they go where they were asked for, in the shuffled order and in the order shuffle returns to.
@@ -177,14 +234,18 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     if (snapshot.queue.length === 0) return play(songs)
     const list = enter(songs)
     const at = generation
-    const loaded = await tracks(list)
+    const signedIn = await jellyfin()
     if (at !== generation) return
+    void measure(list, signedIn)
     const place = (queue: QueueEntry[]) => (where === 'next' ? queue.findIndex((entry) => entry.id === currentId) + 1 : queue.length)
     const insert = (queue: QueueEntry[], index: number) => [...queue.slice(0, index), ...list, ...queue.slice(index)]
     if (unshuffled) unshuffled = insert(unshuffled, place(unshuffled))
     const index = place(snapshot.queue)
-    publish({ queue: insert(snapshot.queue, index) })
+    const queue = insert(snapshot.queue, index)
+    const loaded = tracks(list, signedIn, queue, snapshot.shuffle)
+    publish({ queue })
     await engine.insert(loaded, index)
+    handOver(loaded)
   }
 
   async function remove(id: string) {
@@ -192,6 +253,7 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     unshuffled = unshuffled?.filter((entry) => entry.id !== id) ?? null
     publish({ queue: snapshot.queue.filter((entry) => entry.id !== id) })
     await engine.remove([id])
+    level()
   }
 
   async function move(from: number, to: number) {
@@ -201,6 +263,7 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     queue.splice(to, 0, entry)
     publish({ queue })
     await engine.arrange(queue.map((item) => item.id))
+    level()
   }
 
   // The current song stays where it is and keeps playing; on shuffles what follows it, off restores the order around it.
@@ -211,6 +274,7 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     unshuffled = on ? queue : null
     publish({ queue: order, shuffle: on })
     if (order.length > 0) await engine.arrange(order.map((entry) => entry.id))
+    level()
   }
 
   async function toggle() {

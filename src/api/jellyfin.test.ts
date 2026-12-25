@@ -1,4 +1,4 @@
-import { artworkURL, audioSource, playsOriginal } from '@/api/jellyfin'
+import { artworkURL, audioItems, audioSource, playsOriginal } from '@/api/jellyfin'
 
 const session = { serverURL: 'https://jf.example/', userId: 'u1', accessToken: 'jf_secret' }
 
@@ -34,5 +34,17 @@ describe('audioSource', () => {
 
   it('gives the lock screen artwork that carries no token', () => {
     expect(artworkURL(session, 'it 1')).toBe('https://jf.example/Items/it%201/Images/Primary?maxWidth=600')
+  })
+})
+
+describe('audioItems', () => {
+  it('asks for many items in one request, as the person sees them, and reads none when Jellyfin lists none', async () => {
+    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ Items: [{ Id: 'it1', AlbumId: 'al1', NormalizationGain: -6.5, UserData: { IsFavorite: true } }] })))
+    await expect(audioItems(session, ['it1', 'it2'], undefined, fetcher as unknown as typeof fetch)).resolves.toEqual([{ Id: 'it1', AlbumId: 'al1', NormalizationGain: -6.5, UserData: { IsFavorite: true } }])
+    const url = new URL(fetcher.mock.calls[0][0])
+    expect(url.pathname).toBe('/Items')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ userId: 'u1', ids: 'it1,it2', enableUserData: 'true' })
+    fetcher.mockResolvedValueOnce(new Response('{}'))
+    await expect(audioItems(session, ['it3'], undefined, fetcher as unknown as typeof fetch)).resolves.toEqual([])
   })
 })

@@ -20,6 +20,11 @@ let wanted = false
 let over = false
 let position = 0
 let generation = 0
+// The player's volume, 0 to 1, and the one it is set or fading to.
+let level = 1
+let aim = 1
+let fading: ReturnType<typeof setInterval> | undefined
+const fadeTime = 1500
 
 const item = ({ key, title, artist, album, duration, source, artworkURL }: Entry): TrackItem => ({
   id: key,
@@ -32,6 +37,24 @@ const item = ({ key, title, artist, album, duration, source, artworkURL }: Entry
 })
 
 const entry = (key: string) => queue.find((e) => e.key === key)
+
+// The library has one volume for the whole player, so each track's is set as it starts, and only when it differs, which leaves
+// an album's gapless joins untouched. A fade steps evenly in decibels.
+const setLevel = (target = 1, over = 0) => {
+  // A track that starts finishes a fade the system held back.
+  if (target === aim && (over > 0 || level === aim)) return
+  aim = target
+  clearInterval(fading)
+  const [from, start] = [level, Date.now()]
+  const step = () => {
+    const done = over > 0 ? Math.min(1, (Date.now() - start) / over) : 1
+    level = done === 1 ? target : from * (target / from) ** done
+    if (done === 1) clearInterval(fading)
+    TrackPlayer.setVolume(level * 100).catch(() => undefined)
+  }
+  if (over > 0) fading = setInterval(step, 50)
+  else step()
+}
 
 const setState = (next: MusicState) => {
   if (next === state) return
@@ -50,6 +73,7 @@ TrackPlayer.onChangeTrack((track) => {
   over = false
   if (id === current) return
   current = id
+  setLevel(entry(track.id)?.volume)
   failed = null
   position = 0
   each((events) => events.onTrack?.(id))
@@ -103,6 +127,7 @@ const load: MusicEngine['load'] = guarded(async (tracks, { index = 0, position: 
   current = failed = null
   over = false
   await PlayerQueue.addTracksToPlaylist(playlist, queue.map(item))
+  setLevel(queue[index]?.volume)
   await PlayerQueue.loadPlaylist(playlist, index)
   if (start > 0) await TrackPlayer.seek(start)
   if (!paused) await TrackPlayer.play()
@@ -144,6 +169,11 @@ export const musicEngine: MusicEngine = {
       queue.splice(index, 0, moved)
       await PlayerQueue.reorderTrackInPlaylist(live(), moved.key, index)
     }
+  }),
+  setVolumes: guarded(async (volumes) => {
+    queue.forEach((e) => (e.volume = volumes[e.id] ?? e.volume))
+    const playing = queue.find((e) => e.id === current)
+    if (playing && volumes[playing.id] !== undefined) setLevel(playing.volume, fadeTime)
   }),
   replaceSources: guarded(async (sources) => {
     const changed = queue.filter((e) => sources[e.id] !== undefined && sources[e.id] !== e.source)
