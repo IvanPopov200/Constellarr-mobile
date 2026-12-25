@@ -144,6 +144,7 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
         album: entry.album,
         duration: entry.duration,
         source: audioSource(signedIn, entry, entry.id),
+        format: entry.converted ? undefined : entry.format,
         artworkURL: artworkURL(signedIn, entry.albumItemId),
         volume: levels[entry.id],
       }),

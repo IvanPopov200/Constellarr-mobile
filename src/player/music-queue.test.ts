@@ -103,6 +103,8 @@ describe('music queue', () => {
     expect(options).toEqual({ index: 1 })
     expect(tracks[1]).toMatchObject({ title: 'Song 2', artworkURL: 'http://jf.example/Items/jf-album/Images/Primary?maxWidth=600' })
     expect(tracks[1].artworkURL).not.toContain('token')
+    // A conversion has no file format for the engine to check.
+    expect(tracks.map((track) => track.format)).toEqual(['flac', undefined, 'flac'])
     expect(state.sources[tracks[1].id]).toContain('/Audio/jf-2/main.m3u8')
   })
 
