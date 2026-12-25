@@ -67,6 +67,8 @@ const setState = (next: MusicState) => {
 // The library saves its playlists and restores them at launch; a queue never outlives the app.
 const purge = () => Promise.all(PlayerQueue.getAllPlaylists().map(({ id }) => PlayerQueue.deletePlaylist(id)))
 const ready = purge().catch(() => undefined)
+// Songs change with next and previous; Android otherwise adds 15-second skips to its notification.
+void TrackPlayer.configure({ androidShowRemoteSkipButtons: false }).catch(() => undefined)
 
 // Its listeners cannot be removed, so each is registered once here and fanned out to subscribers.
 TrackPlayer.onChangeTrack((track, reason) => {
