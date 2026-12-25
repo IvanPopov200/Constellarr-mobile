@@ -99,8 +99,8 @@ describe('events', () => {
   it('falls back to the known duration while the library has none', async () => {
     await loaded('a')
     progress(3, 0)
-    progress(4, 19.5)
-    expect(events.onProgress.mock.calls).toEqual([[3, 20], [4, 19.5]])
+    progress(4, 19.5, true)
+    expect(events.onProgress.mock.calls).toEqual([[3, 20, false], [4, 19.5, true]])
   })
 
   it('reports a failure the iOS patch names once per song, without moving or an address', async () => {

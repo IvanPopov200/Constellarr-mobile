@@ -130,12 +130,12 @@ TrackPlayer.onPlaybackStateChange((next, reason) => {
   setState(next === 'playing' || next === 'buffering' ? next : over ? 'ended' : queue.length ? 'paused' : 'idle')
 })
 
-TrackPlayer.onPlaybackProgressChange((seconds, duration) => {
+TrackPlayer.onPlaybackProgressChange((seconds, duration, sought) => {
   if (seconds > 0) failures = 0
   if (seconds !== clock) watch()
   clock = seconds
   const known = Number.isFinite(duration) && duration > 0 ? duration : (queue.find((e) => e.id === current)?.duration ?? 0)
-  each((events) => events.onProgress?.(seconds, known))
+  each((events) => events.onProgress?.(seconds, known, sought === true))
 })
 
 TrackPlayer.onNotificationButtonPress((buttonId, track, { isActive }) => {
