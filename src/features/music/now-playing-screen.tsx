@@ -1,6 +1,6 @@
 import { router, Stack, useIsFocused, useNavigation, type Href } from 'expo-router'
 import { useEffect, useState } from 'react'
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
@@ -52,6 +52,7 @@ const openInTab = (href: Href) => {
 export function NowPlayingScreen() {
   const music = useMusic()
   const insets = useSafeAreaInsets()
+  const { fontScale } = useWindowDimensions()
   const [size, setSize] = useState({ width: 0, height: 0 })
   useAnnouncedNotice(useIsFocused())
   // iOS swipes its sheet down by itself; Android's modal gets the same from a downward drag on the artwork.
@@ -66,7 +67,7 @@ export function NowPlayingScreen() {
   if (!entry) return null
   const wide = size.width > size.height && size.width >= 560
   const artwork = Math.floor(
-    wide ? Math.min(size.height - insets.top - insets.bottom - space.xxl * 2, size.width * 0.42) : Math.min(size.width - space.xl * 2, size.height * 0.42, 460),
+    wide ? Math.min(size.height - insets.top - insets.bottom - space.xxl * 2, size.width * 0.42) : Math.min(size.width - space.xl * 2, size.height * (fontScale > 1.3 ? 0.3 : 0.42), 460),
   )
   const repeat = repeats[music.repeat]
   return (
@@ -90,19 +91,16 @@ export function NowPlayingScreen() {
               <Text variant="heading" numberOfLines={2} accessibilityRole="header">
                 {entry.title}
               </Text>
-              <View style={styles.links}>
-                <Pressable accessibilityRole="link" accessibilityHint="Opens the artist" hitSlop={6} onPress={() => openInTab(routes.artist(entry.artistId))} style={styles.shrink}>
-                  <Text tone="mutedForeground" numberOfLines={1} style={styles.link}>
-                    {entry.artist}
-                  </Text>
-                </Pressable>
-                <Text tone="faintForeground">·</Text>
-                <Pressable accessibilityRole="link" accessibilityHint="Opens the album" hitSlop={6} onPress={() => openInTab(routes.album(entry.albumId))} style={styles.shrink}>
-                  <Text tone="mutedForeground" numberOfLines={1}>
-                    {entry.album}
-                  </Text>
-                </Pressable>
-              </View>
+              <Pressable accessibilityRole="link" accessibilityHint="Opens the artist" hitSlop={4} onPress={() => openInTab(routes.artist(entry.artistId))} style={styles.link}>
+                <Text tone="mutedForeground" numberOfLines={1} style={styles.artist}>
+                  {entry.artist}
+                </Text>
+              </Pressable>
+              <Pressable accessibilityRole="link" accessibilityHint="Opens the album" hitSlop={4} onPress={() => openInTab(routes.album(entry.albumId))} style={styles.link}>
+                <Text tone="faintForeground" numberOfLines={1}>
+                  {entry.album}
+                </Text>
+              </Pressable>
             </View>
             {/* The favourite button for this song goes here, beside its title. */}
           </View>
@@ -153,9 +151,8 @@ const styles = StyleSheet.create({
   detailsWide: { flex: 1 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
   titles: { flex: 1, minWidth: 0, gap: space.xs },
-  links: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  link: { fontWeight: '600' },
-  shrink: { flexShrink: 1 },
+  link: { alignSelf: 'flex-start', maxWidth: '100%' },
+  artist: { fontWeight: '600' },
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   format: { textAlign: 'center' },
 })

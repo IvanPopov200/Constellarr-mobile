@@ -44,7 +44,7 @@ export function SeekBar({ position, duration, onScrub, onSeek, remaining = false
 
   return (
     <View style={styles.row}>
-      <Text variant="label" style={styles.time}>
+      <Text variant="label" style={styles.time} maxFontSizeMultiplier={2}>
         {formatClock(shown)}
       </Text>
       <View
@@ -74,7 +74,7 @@ export function SeekBar({ position, duration, onScrub, onSeek, remaining = false
         </View>
         <View style={[styles.thumb, { left: percent }, scrub !== null && styles.thumbActive]} pointerEvents="none" />
       </View>
-      <Text variant="label" style={styles.time}>
+      <Text variant="label" style={styles.time} maxFontSizeMultiplier={2}>
         {duration <= 0 ? '–:––' : remaining ? `−${formatClock(duration - shown)}` : formatClock(duration)}
       </Text>
     </View>

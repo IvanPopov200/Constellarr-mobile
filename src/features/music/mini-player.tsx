@@ -59,11 +59,11 @@ function MiniPlayer({ accessory = false, compact = false, progress = false }: { 
         style={({ pressed }) => [styles.open, accessory && styles.openInAccessory, pressed && styles.pressed]}>
         <Poster src={current.cover} title={current.album} kind="music" width={accessory ? (compact ? 24 : 32) : 40} rounded={radius.sm} />
         <View style={styles.titles}>
-          <Text variant="section" numberOfLines={1} maxFontSizeMultiplier={1.4}>
+          <Text variant="section" numberOfLines={1} maxFontSizeMultiplier={accessory ? 1.2 : 1.4}>
             {current.title}
           </Text>
           {compact ? null : (
-            <Text variant="label" tone="mutedForeground" numberOfLines={1} maxFontSizeMultiplier={1.4}>
+            <Text variant="label" tone="mutedForeground" numberOfLines={1} maxFontSizeMultiplier={accessory ? 1.2 : 1.4}>
               {current.artist}
             </Text>
           )}
