@@ -84,17 +84,22 @@ export function useFavouriteMarks(ids: string[]) {
   })
 }
 
-// Turns a favourite on or off at once and saves it; rejects, with the heart put back, when Jellyfin refuses, the sign-in needs
-// the person's Jellyfin password, or they decline the "Not encrypted" warning. A press whose account has ended since resolves
-// quietly, having changed nothing.
+// The account that is signed in now, for a press to capture and carry through any step that follows, such as the password.
+export function useAccount() {
+  const queue = useQueue()
+  return () => queue.account()
+}
+
+// Turns a favourite on or off at once and saves it, for account, the one signed in when the person pressed; rejects, with the
+// heart put back, when Jellyfin refuses, the sign-in needs the person's Jellyfin password, or they decline the "Not encrypted"
+// warning. A press whose account has ended since resolves quietly, having changed nothing.
 export function useToggleFavourite() {
   const queries = useQueryClient()
   const queue = useQueue()
-  return async (itemId: string) => {
-    const account = queue.account()
-    if (!account) return
+  return async (itemId: string, account: Account) => {
+    if (account.signal.aborted) return
     // Captured now, so a heart pressed just before the queue is cleared still saves with the sign-in it had.
-    const work = operation(account, queue.signedIn(), true)
+    const work = operation(account, queue.account() === account ? queue.signedIn() : null, true)
     const session = async () => {
       const held = await work.signedIn()
       if (!held || work.signal.aborted) throw ended()
