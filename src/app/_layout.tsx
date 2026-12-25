@@ -3,6 +3,8 @@ import { DarkTheme, Stack, ThemeProvider } from 'expo-router'
 import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
 import { useEffect } from 'react'
+import { Platform, StyleSheet } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { ApiError } from '@/api/client'
 import { MusicProvider } from '@/player'
@@ -37,6 +39,7 @@ function Routes() {
       <Stack.Protected guard={connected}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="player" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
+        <Stack.Screen name="now-playing" options={{ presentation: 'modal', animation: Platform.OS === 'android' ? 'slide_from_bottom' : 'default' }} />
       </Stack.Protected>
       <Stack.Protected guard={!connected}>
         <Stack.Screen name="connect" />
@@ -47,17 +50,21 @@ function Routes() {
 
 export default function RootLayout() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <SessionProvider>
-        <LiveProvider>
-          <MusicProvider>
-            <ThemeProvider value={theme}>
-              <StatusBar style="light" />
-              <Routes />
-            </ThemeProvider>
-          </MusicProvider>
-        </LiveProvider>
-      </SessionProvider>
-    </QueryClientProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <QueryClientProvider client={queryClient}>
+        <SessionProvider>
+          <LiveProvider>
+            <MusicProvider>
+              <ThemeProvider value={theme}>
+                <StatusBar style="light" />
+                <Routes />
+              </ThemeProvider>
+            </MusicProvider>
+          </LiveProvider>
+        </SessionProvider>
+      </QueryClientProvider>
+    </GestureHandlerRootView>
   )
 }
+
+const styles = StyleSheet.create({ root: { flex: 1 } })

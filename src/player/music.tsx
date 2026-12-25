@@ -35,6 +35,12 @@ export function useMusic() {
   return { ...useSyncExternalStore(queue.subscribe, queue.getSnapshot), ...queue.actions }
 }
 
+// Whether anything is queued, for what appears only then, without rendering on every other change.
+export function useMusicQueued() {
+  const queue = useQueue()
+  return useSyncExternalStore(queue.subscribe, () => queue.getSnapshot().queue.length > 0)
+}
+
 export function useMusicProgress() {
   const queue = useQueue()
   return useSyncExternalStore(queue.subscribeProgress, queue.getProgress)
