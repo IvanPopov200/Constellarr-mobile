@@ -27,7 +27,8 @@ export type MusicEvents = {
   // The engine moved to another place in the queue, by itself or when asked; null when the queue was cleared.
   onTrack?: (id: string | null) => void
   onState?: (state: MusicState) => void
-  onProgress?: (position: number, duration: number) => void
+  // sought: the position moved because someone sought, not by playing.
+  onProgress?: (position: number, duration: number, sought?: boolean) => void
   // A song that could not play: the current one or one still ahead, once per song until its source is replaced, it is
   // skipped to, or a queue loads. The engine goes on by itself to the next song that plays and stops as paused after three
   // failures in a row of the song it was on; it never stays playing without progress. The message names no address.
