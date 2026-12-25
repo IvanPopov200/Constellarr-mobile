@@ -1,5 +1,5 @@
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
-index 6f03f10..3253272 100644
+index 6f03f10..1bb9f59 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
 +++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
 @@ -110,6 +110,8 @@ class TrackPlayerCore: NSObject {
@@ -11,12 +11,20 @@ index 6f03f10..3253272 100644
    // Players replaced after failing since playback last actually ran (see replaceFailedPlayer).
    internal var failedPlayerReplacements = 0
    // A seek waiting for its item to reach .readyToPlay (see seekInternal).
-@@ -397,7 +399,27 @@ extension Array {
+@@ -397,7 +399,35 @@ extension Array {
  
  // Associated object for AVPlayerItem trackId
  private var trackIdKey: UInt8 = 0
 +private var failureWatchKey: UInt8 = 0
 +private var lengthCheckKey: UInt8 = 0
++
++/// An error as its domain and code: a Foundation error's text and details can carry the address, token included.
++extension Error {
++  var logCode: String {
++    let error = self as NSError
++    return "\(error.domain) \(error.code)"
++  }
++}
 +
 +/// Stops the item's length check when the item goes away.
 +final class LengthCheck {
@@ -39,6 +47,68 @@ index 6f03f10..3253272 100644
    var trackId: String? {
      get { objc_getAssociatedObject(self, &trackIdKey) as? String }
      set { objc_setAssociatedObject(self, &trackIdKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift
+index 142fe1a..90421c2 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift
+@@ -161,7 +161,7 @@ extension TrackPlayerCore {
+         NitroPlayerLogger.log("TrackPlayerCore", "👀 Player status changed to: \(player.status.rawValue)")
+         if player.status == .readyToPlay { self.emitStateChange() }
+         else if player.status == .failed {
+-          NitroPlayerLogger.log("TrackPlayerCore", "❌ Player failed — \(player.error.map { "\($0)" } ?? "no error")")
++          NitroPlayerLogger.log("TrackPlayerCore", "❌ Player failed — \(player.error?.logCode ?? "no error")")
+           if !self.scheduleFailedPlayerReplacement() {
+             self.notifyPlaybackStateChange(.stopped, .error)
+           }
+@@ -244,7 +244,7 @@ extension TrackPlayerCore {
+     guard let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+     else { return }
+     playerQueue.async { [weak self] in
+-      NitroPlayerLogger.log("TrackPlayerCore", "❌ Playback failed - \(error)")
++      NitroPlayerLogger.log("TrackPlayerCore", "❌ Playback failed - \(error.logCode)")
+       self?.notifyPlaybackStateChange(.stopped, .error)
+     }
+   }
+@@ -253,10 +253,10 @@ extension TrackPlayerCore {
+     guard let item = notification.object as? AVPlayerItem, item.trackId != nil,
+       let errorLog = item.errorLog() else { return }
+     for event in errorLog.events ?? [] {
+-      NitroPlayerLogger.log("TrackPlayerCore", "❌ Error log - \(event.errorComment ?? "Unknown error") - Code: \(event.errorStatusCode)")
++      NitroPlayerLogger.log("TrackPlayerCore", "❌ Error log - \(event.errorDomain) \(event.errorStatusCode)")
+     }
+     if let error = item.error {
+-      NitroPlayerLogger.log("TrackPlayerCore", "❌ Item error - \(error.localizedDescription)")
++      NitroPlayerLogger.log("TrackPlayerCore", "❌ Item error - \(error.logCode)")
+     }
+   }
+ 
+@@ -329,7 +329,7 @@ extension TrackPlayerCore {
+   /// for gapless inter-track transitions and drops the recovery flag. Must be called on
+   /// `playerQueue`.
+   func clearStallRecovery() {
+-    if player?.automaticallyWaitsToMinimizeStalling == true {
++    if player?.automaticallyWaitsToMinimizeStalling == true, !holdsConversion() {
+       player?.automaticallyWaitsToMinimizeStalling = false
+     }
+     isRecoveringFromStall = false
+@@ -491,7 +491,7 @@ extension TrackPlayerCore {
+     NitroPlayerLogger.log("TrackPlayerCore", "📱 Item status: \(currentItem.status.rawValue)")
+ 
+     if let error = currentItem.error {
+-      NitroPlayerLogger.log("TrackPlayerCore", "❌ Current item has error - \(error.localizedDescription)")
++      NitroPlayerLogger.log("TrackPlayerCore", "❌ Current item has error - \(error.logCode)")
+     }
+ 
+     // Setup KVO observers for current item
+@@ -632,7 +632,7 @@ extension TrackPlayerCore {
+           self?.refreshMediaSession()
+         } else if item.status == .failed {
+           NitroPlayerLogger.log("TrackPlayerCore",
+-            "❌ Item failed — \(item.error?.localizedDescription ?? "unknown error")")
++            "❌ Item failed — \(item.error?.logCode ?? "unknown error")")
+           self?.recoverFailedItem(item)
+         }
+       }
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift
 index 4d1b2f4..e4416a2 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift
@@ -56,8 +126,21 @@ index 4d1b2f4..e4416a2 100644
      let state = getStateInternal()
      let metrics = actualQueueMetrics()
      let playbackSpeed = currentPlaybackSpeed
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift
+index d45e7b0..8ca0cf7 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift
+@@ -215,7 +215,7 @@ extension TrackPlayerCore {
+       if let currentItem = player.currentItem {
+         NitroPlayerLogger.log("TrackPlayerCore", "▶️ Current item status: \(currentItem.status.rawValue)")
+         if let error = currentItem.error {
+-          NitroPlayerLogger.log("TrackPlayerCore", "❌ Current item error: \(error.localizedDescription)")
++          NitroPlayerLogger.log("TrackPlayerCore", "❌ Current item error: \(error.logCode)")
+         }
+       }
+       player.rate = Float(currentPlaybackSpeed)
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
-index a2d1e0e..62983c1 100644
+index a2d1e0e..5817d60 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
 +++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
 @@ -373,6 +373,7 @@ extension TrackPlayerCore {
@@ -119,10 +202,12 @@ index a2d1e0e..62983c1 100644
          return nil
        }
        url = remoteUrl
-@@ -593,10 +594,46 @@ extension TrackPlayerCore {
+@@ -593,10 +594,52 @@ extension TrackPlayerCore {
      // is unchanged from before (it was already the non-preload path) and is strictly
      // less in-flight work than the previous 4-key preload on every queued item.
      EqualizerCore.shared.applyAudioMix(to: item)
++    // An HLS item that a player not waiting for stalls reaches unbuffered stops it for good.
++    if url.pathExtension == "m3u8" { player?.automaticallyWaitsToMinimizeStalling = true }
 +    // The app names a track's format when it knows it; only FLAC, or a file of unknown format, needs its length checked.
 +    let format = track.extraPayload?.toDictionary()["format"] as? String
 +    if url.pathExtension != "m3u8", format == nil || format == "flac" {
@@ -148,6 +233,10 @@ index a2d1e0e..62983c1 100644
 +    }
 +  }
 +
++  func holdsConversion() -> Bool {
++    player?.items().contains { ($0.asset as? AVURLAsset)?.url.pathExtension == "m3u8" } == true
++  }
++
 +  /// AVQueuePlayer drops a failed item without a word and can be left playing nothing, so each item reports its own
 +  /// failure, as a track change with reason error, and playback goes on to the next track that has not failed.
 +  func itemFailed(_ item: AVPlayerItem, track: TrackItem) {
@@ -167,7 +256,7 @@ index a2d1e0e..62983c1 100644
    func preloadUpcomingTracks(from startIndex: Int) {
      // Snapshot every piece of playerQueue-owned state HERE (we are on playerQueue).
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift
-index 1a2692c..db25f2d 100644
+index 1a2692c..bf5ba0d 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift
 +++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift
 @@ -118,7 +118,7 @@ final class TrackPlayerRedirectResolver: NSObject, AVAssetResourceLoaderDelegate
@@ -175,7 +264,7 @@ index 1a2692c..db25f2d 100644
  
          if let error {
 -          NitroPlayerLogger.log("TrackPlayerCore", "❌ Redirect resolution failed for \(realURL): \(error.localizedDescription)")
-+          NitroPlayerLogger.log("TrackPlayerCore", "❌ Redirect resolution failed: \(error.localizedDescription)")
++          NitroPlayerLogger.log("TrackPlayerCore", "❌ Redirect resolution failed: \(error.logCode)")
            loadingRequest.finishLoading(with: error)
            return
          }
