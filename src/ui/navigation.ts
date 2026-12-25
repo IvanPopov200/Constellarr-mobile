@@ -9,5 +9,7 @@ export const stackOptions: ComponentProps<typeof Stack>['screenOptions'] = {
   headerTintColor: colors.foreground,
   headerShadowVisible: false,
   headerLargeTitle: true,
+  // On iOS 26 the large title sits in the scrolling content, so an opaque bar would cover it until it collapses.
+  headerLargeStyle: { backgroundColor: 'transparent' },
   contentStyle: { backgroundColor: colors.background },
 }
