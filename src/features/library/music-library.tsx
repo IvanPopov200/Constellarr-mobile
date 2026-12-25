@@ -90,7 +90,24 @@ export function MusicLibrary({ header }: { header?: ReactElement }) {
     setRefreshing(false)
   }
 
-  if (view === 'favourites' || view === 'discover') {
+  const refreshControl = <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} />
+
+  if (view === 'favourites') {
+    return (
+      <MusicFavourites
+        artists={query}
+        refreshControl={refreshControl}
+        header={
+          <>
+            {header}
+            <ChipRow options={tabs} value={view} onChange={setView} />
+          </>
+        }
+      />
+    )
+  }
+
+  if (view === 'discover') {
     const missingFromArtists = unmonitoredAlbums(library)
     return (
       <ScrollView
@@ -99,22 +116,19 @@ export function MusicLibrary({ header }: { header?: ReactElement }) {
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} />}>
+        refreshControl={refreshControl}>
         {header}
         <ChipRow options={tabs} value={view} onChange={setView} />
-        {view === 'favourites' && <MusicFavourites artists={query} />}
-        {view === 'discover' && (
-          <Recommendations
-            scope="music"
-            empty={
-              !can('requests.write') && missingFromArtists.length === 0 ? (
-                <EmptyState title="Discover music" note="Personalized album picks appear here when enabled in the main app." />
-              ) : undefined
-            }
-          />
-        )}
-        {view === 'discover' && <AlbumDiscover downloaded={downloadedAlbumIds(library)} />}
-        {view === 'discover' && missingFromArtists.length > 0 ? (
+        <Recommendations
+          scope="music"
+          empty={
+            !can('requests.write') && missingFromArtists.length === 0 ? (
+              <EmptyState title="Discover music" note="Personalized album picks appear here when enabled in the main app." />
+            ) : undefined
+          }
+        />
+        <AlbumDiscover downloaded={downloadedAlbumIds(library)} />
+        {missingFromArtists.length > 0 ? (
           <View style={styles.section}>
             <SectionHeader title="From your artists" />
             <View style={[styles.grid, { gap }]}>
