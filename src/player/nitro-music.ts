@@ -194,16 +194,22 @@ const inTime = (work: Promise<void>, missed = () => {}) => {
   const limit = new Promise<void>((_, reject) => (timer = setTimeout(() => (missed(), reject(new QueueLostError())), deadline)))
   return Promise.race([work, limit]).finally(() => clearTimeout(timer))
 }
+// What the library still plays of the lost queue before it is emptied is reported, so its conversions end.
 const lose = async () => {
   lost++
+  const gone = queue
   queue = []
-  leaving.clear()
+  gone.forEach((e) => leaving.set(e.key, e))
   current = failed = playlist = null
   later.clear()
   over = false
   setState('idle')
   each((events) => events.onTrack?.(null))
-  await inTime(empty()).catch(() => undefined)
+  await inTime(TrackPlayer.pause().then(empty)).catch(() => undefined)
+  leaving.clear()
+  if (current === null) return
+  current = null
+  each((events) => events.onTrack?.(null))
 }
 const redacted = (error: unknown) => {
   throw error instanceof QueueLostError ? error : new Error(redact(error instanceof Error ? error.message : String(error)))
