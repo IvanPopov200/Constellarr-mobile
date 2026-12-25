@@ -1,7 +1,7 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { audioItems, favouriteItems, jellyfinSession, saveFavourite, unencryptedRefused } from '@/api/jellyfin'
-import { favouritesKey, marksKey, reading, setFavourite, type Marks } from '@/player/favourite-marks'
+import { audioItems, favouriteItems, jellyfinSession, saveFavourite, unencryptedRefused, type JellyfinSession } from '@/api/jellyfin'
+import { favouritesKey, marksKey, reading, toggleFavourite, type Marks } from '@/player/favourite-marks'
 import { useQueue } from '@/player/music'
 import { maySendSecret } from '@/session/consent'
 import { useApi } from '@/session/session'
@@ -54,17 +54,18 @@ export function useFavouriteMarks(ids: string[]) {
 export function useToggleFavourite() {
   const queries = useQueryClient()
   const signIn = useSignIn()
-  const signedIn = async () => (await signIn(true))!
-  return async (itemId: string) => {
-    let on = queries.getQueryData<Marks>(marksKey)?.[itemId]
+  return (itemId: string) => {
+    // One sign-in per press, asked for only when the press needs Jellyfin, serves both its read and its write.
+    let session: Promise<JellyfinSession> | undefined
+    const signedIn = () => (session ??= signIn(true).then((held) => held!))
     // A heart shown without a state is read first, so the press turns it the right way.
-    if (on === undefined) {
+    const read = async () => {
       const heard = reading(queries)
       const items = await audioItems(await signedIn(), [itemId])
       heard(items)
-      on = items[0]?.UserData?.IsFavorite ?? false
+      return items[0]?.UserData?.IsFavorite ?? false
     }
-    await setFavourite(queries, itemId, !on, async (wanted) => saveFavourite(await signedIn(), itemId, wanted))
+    return toggleFavourite(queries, itemId, read, async (wanted) => saveFavourite(await signedIn(), itemId, wanted))
   }
 }
 

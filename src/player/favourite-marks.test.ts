@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 
-import { favouritesKey, marksKey, reading, setFavourite, type Marks } from '@/player/favourite-marks'
+import { favouritesKey, marksKey, reading, setFavourite, toggleFavourite, type Marks } from '@/player/favourite-marks'
 
 // A write Jellyfin answers when the test says so.
 function writes() {
@@ -115,5 +115,48 @@ describe('favourite marks', () => {
     calls[0].refuse()
     await expect(saved).rejects.toThrow()
     expect(marks().s1).toBeUndefined()
+  })
+
+  it('reads a heart without a known state once for two quick presses, and turns it twice', async () => {
+    const { queries, marks, flush } = setup()
+    let answer = (_on: boolean) => {}
+    const read = jest.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = (on) => {
+            reading(queries)([{ Id: 's1', UserData: { IsFavorite: on } }])
+            resolve(on)
+          }
+        }),
+    )
+    const { write, calls } = writes()
+    const first = toggleFavourite(queries, 's1', read, write)
+    const second = toggleFavourite(queries, 's1', read, write)
+    await flush()
+    answer(true)
+    await flush()
+    expect(marks().s1).toBe(true)
+    calls[0].answer()
+    await flush()
+    calls[1].answer()
+    await Promise.all([first, second])
+    expect(read).toHaveBeenCalledTimes(1)
+    // Off, then on again, in order.
+    expect(write.mock.calls).toEqual([[false], [true]])
+    expect(marks().s1).toBe(true)
+  })
+
+  it('applies presses in order from the state the one before left', async () => {
+    const { queries, marks, flush } = setup()
+    reading(queries)([{ Id: 's1', UserData: { IsFavorite: false } }])
+    const { write, calls } = writes()
+    const read = jest.fn(async () => false)
+    const presses = [toggleFavourite(queries, 's1', read, write), toggleFavourite(queries, 's1', read, write), toggleFavourite(queries, 's1', read, write)]
+    await flush()
+    expect(marks().s1).toBe(true)
+    calls[0].answer()
+    await Promise.all(presses)
+    expect(read).not.toHaveBeenCalled()
+    expect(write.mock.calls).toEqual([[true]])
   })
 })

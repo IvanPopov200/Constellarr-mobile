@@ -9,7 +9,11 @@ export const favouritesKey = ['playback', 'favourites', 'list'] as const
 
 export type Marks = Partial<Record<string, boolean>>
 
-type Writes = {
+// Whose favourites these are: the account, from connecting until signing out or switching. Once its signal has aborted,
+// nothing begun for it changes a heart, writes, or reports a failure.
+export type Owner = { signal: AbortSignal }
+
+type Books = {
   // What the person last chose, what Jellyfin last confirmed, and the write under way, for items with one.
   wanted: Map<string, boolean>
   confirmed: Map<string, boolean | undefined>
@@ -17,56 +21,76 @@ type Writes = {
   // When each item's last write settled, counted in reads started, so an answer older than a write cannot undo it.
   settled: Map<string, number>
   reads: number
+  // Each item's presses, decided one after another.
+  turns: Map<string, Promise<void>>
 }
 
-const all = new WeakMap<QueryClient, Writes>()
-const writesOf = (queries: QueryClient) => {
-  const found = all.get(queries)
+const all = new WeakMap<Owner, Books>()
+const booksOf = (owner: Owner) => {
+  const found = all.get(owner)
   if (found) return found
-  const fresh: Writes = { wanted: new Map(), confirmed: new Map(), pending: new Map(), settled: new Map(), reads: 0 }
-  all.set(queries, fresh)
+  const fresh: Books = { wanted: new Map(), confirmed: new Map(), pending: new Map(), settled: new Map(), reads: 0, turns: new Map() }
+  all.set(owner, fresh)
   return fresh
 }
 
-const mark = (queries: QueryClient, change: Marks) => queries.setQueryData<Marks>(marksKey, (old) => ({ ...old, ...change }))
+// Callers that name no owner share one per cache that never ends.
+const standIns = new WeakMap<QueryClient, Owner>()
+const ownerOf = (queries: QueryClient, owner?: Owner) => {
+  if (owner) return owner
+  const found = standIns.get(queries) ?? { signal: new AbortController().signal }
+  standIns.set(queries, found)
+  return found
+}
+
+const mark = (queries: QueryClient, owner: Owner, change: Marks) => {
+  if (!owner.signal.aborted) queries.setQueryData<Marks>(marksKey, (old) => ({ ...old, ...change }))
+}
 
 // Call before asking Jellyfin about items; the function it returns takes the answer. An item with a write under way, or one
 // settled since the question went out, keeps the person's choice.
-export function reading(queries: QueryClient) {
-  const writes = writesOf(queries)
-  const at = ++writes.reads
+export function reading(queries: QueryClient, of?: Owner) {
+  const owner = ownerOf(queries, of)
+  const books = booksOf(owner)
+  const at = ++books.reads
   return (items: Pick<AudioItem, 'Id' | 'UserData'>[]) => {
     const change: Marks = {}
     for (const { Id, UserData } of items) {
-      if (UserData?.IsFavorite === undefined || writes.pending.has(Id) || (writes.settled.get(Id) ?? 0) >= at) continue
-      writes.confirmed.set(Id, UserData.IsFavorite)
+      if (UserData?.IsFavorite === undefined || books.pending.has(Id) || (books.settled.get(Id) ?? 0) >= at) continue
+      books.confirmed.set(Id, UserData.IsFavorite)
       change[Id] = UserData.IsFavorite
     }
-    if (Object.keys(change).length > 0) mark(queries, change)
+    if (Object.keys(change).length > 0) mark(queries, owner, change)
   }
 }
 
 // Shows the choice at once and saves it with write, one write per item at a time; when its turn comes a write sends the latest
 // choice, or nothing if Jellyfin already holds it, so quick presses settle on the last. Rejects, with the heart put back to
-// what Jellyfin holds, only when the last press's write fails.
-export function setFavourite(queries: QueryClient, itemId: string, on: boolean, write: (on: boolean) => Promise<boolean>) {
-  const writes = writesOf(queries)
-  if (!writes.pending.has(itemId)) writes.confirmed.set(itemId, queries.getQueryData<Marks>(marksKey)?.[itemId])
-  writes.wanted.set(itemId, on)
-  mark(queries, { [itemId]: on })
-  const run = (writes.pending.get(itemId) ?? Promise.resolve())
+// what Jellyfin holds, only when the last press's write fails, and never once the owner has ended.
+export function setFavourite(queries: QueryClient, itemId: string, on: boolean, write: (on: boolean) => Promise<boolean>, of?: Owner) {
+  const owner = ownerOf(queries, of)
+  const { signal } = owner
+  if (signal.aborted) return Promise.resolve()
+  const books = booksOf(owner)
+  if (!books.pending.has(itemId)) books.confirmed.set(itemId, queries.getQueryData<Marks>(marksKey)?.[itemId])
+  books.wanted.set(itemId, on)
+  mark(queries, owner, { [itemId]: on })
+  const run = (books.pending.get(itemId) ?? Promise.resolve())
     .catch(() => undefined)
     .then(async () => {
-      const wanted = writes.wanted.get(itemId) ?? on
-      if (wanted !== writes.confirmed.get(itemId)) writes.confirmed.set(itemId, await write(wanted))
+      const wanted = books.wanted.get(itemId) ?? on
+      if (signal.aborted || wanted === books.confirmed.get(itemId)) return
+      const held = await write(wanted)
+      if (!signal.aborted) books.confirmed.set(itemId, held)
     })
-  writes.pending.set(itemId, run)
+  books.pending.set(itemId, run)
   const settle = () => {
-    if (writes.pending.get(itemId) !== run) return false
-    writes.pending.delete(itemId)
-    writes.wanted.delete(itemId)
-    writes.settled.set(itemId, writes.reads)
-    mark(queries, { [itemId]: writes.confirmed.get(itemId) })
+    if (books.pending.get(itemId) !== run) return false
+    books.pending.delete(itemId)
+    books.wanted.delete(itemId)
+    books.settled.set(itemId, books.reads)
+    if (signal.aborted) return false
+    mark(queries, owner, { [itemId]: books.confirmed.get(itemId) })
     void queries.invalidateQueries({ queryKey: favouritesKey, refetchType: 'none' })
     return true
   }
@@ -74,6 +98,30 @@ export function setFavourite(queries: QueryClient, itemId: string, on: boolean, 
     () => void settle(),
     (error: unknown) => {
       if (settle()) throw error
+    },
+  )
+}
+
+// Turns a heart over. Presses on one item are decided in order, each from where the one before left it, so a heart whose
+// state is not known yet is read once, by the first press, and two quick presses change it twice. Resolves when the press's
+// write settles.
+export function toggleFavourite(queries: QueryClient, itemId: string, read: () => Promise<boolean>, write: (on: boolean) => Promise<boolean>, of?: Owner) {
+  const owner = ownerOf(queries, of)
+  const books = booksOf(owner)
+  let saved: Promise<void> = Promise.resolve()
+  const turn = (books.turns.get(itemId) ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(async () => {
+      const known = queries.getQueryData<Marks>(marksKey)?.[itemId]
+      const on = known ?? (await read())
+      if (!owner.signal.aborted) saved = setFavourite(queries, itemId, !on, write, owner)
+    })
+  books.turns.set(itemId, turn)
+  void turn.finally(() => books.turns.get(itemId) === turn && books.turns.delete(itemId)).catch(() => undefined)
+  return turn.then(
+    () => saved,
+    (error: unknown) => {
+      if (!owner.signal.aborted) throw error
     },
   )
 }

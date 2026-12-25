@@ -154,7 +154,7 @@ export const favouriteItems = (session: JellyfinSession, signal?: AbortSignal, f
     .then((answer) => answer?.Items ?? [])
 
 // Saves a favourite to the person's Jellyfin account (Jellyfin 10.9 and later) and resolves with what Jellyfin then holds.
-export const saveFavourite = (session: JellyfinSession, itemId: string, on: boolean, fetcher: typeof fetch = fetch) =>
+export const saveFavourite = (session: JellyfinSession, itemId: string, on: boolean, signal?: AbortSignal, fetcher: typeof fetch = fetch) =>
   jellyfin(session, fetcher)
-    .request<{ IsFavorite?: boolean } | undefined>(on ? 'POST' : 'DELETE', `/UserFavoriteItems/${encodeURIComponent(itemId)}`, { userId: session.userId })
+    .request<{ IsFavorite?: boolean } | undefined>(on ? 'POST' : 'DELETE', `/UserFavoriteItems/${encodeURIComponent(itemId)}`, { userId: session.userId }, undefined, signal)
     .then((answer) => answer?.IsFavorite ?? on)

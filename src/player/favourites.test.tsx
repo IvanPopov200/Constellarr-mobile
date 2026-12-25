@@ -48,10 +48,11 @@ jest.mock('@/player/nitro-music', () => ({
 }))
 
 // Jellyfin on the other end: which items are favourites, whether it refuses writes, and what it waits for before answering one.
-const jellyfin = { held: new Set<string>(), refuse: false, gate: Promise.resolve() }
+const jellyfin = { held: new Set<string>(), refuse: false, gate: Promise.resolve(), reads: Promise.resolve() }
 const fetcher = jest.fn(async (url: string, init?: RequestInit) => {
   const { pathname, searchParams } = new URL(url)
   const json = (body: unknown) => new Response(JSON.stringify(body))
+  if (pathname === '/Items') await jellyfin.reads
   if (pathname === '/Items') return json({ Items: (searchParams.get('ids') ?? '').split(',').map((Id) => ({ Id, UserData: { IsFavorite: jellyfin.held.has(Id) } })) })
   if (pathname.startsWith('/UserFavoriteItems/')) {
     await jellyfin.gate
@@ -94,6 +95,7 @@ beforeEach(() => {
   jellyfin.held = new Set(['s1'])
   jellyfin.refuse = false
   jellyfin.gate = Promise.resolve()
+  jellyfin.reads = Promise.resolve()
   mockSession.client = signIn()
 })
 
@@ -118,7 +120,7 @@ describe('favourites', () => {
     expect(notify).not.toHaveBeenCalled()
     await act(async () => answer())
     await waitFor(() => expect(notify).toHaveBeenCalledWith('Favourites did not change', 'Jellyfin answered 500.'))
-    expect(selected('Favourite Alpha')).toBe(false)
+    await waitFor(() => expect(selected('Favourite Alpha')).toBe(false))
     expect(selected('Favourite Alpha in the menu')).toBe(false)
   })
 
@@ -135,6 +137,25 @@ describe('favourites', () => {
     await waitFor(() => expect(writes()).toEqual(['DELETE /UserFavoriteItems/s1']))
     expect(maySendSecret).toHaveBeenCalledWith('http://203.0.113.5:8096', 'Jellyfin sign-in')
     expect(selected('Favourite Alpha')).toBe(false)
+  })
+
+  it('turns a heart without a known state twice for two quick presses, reading it once', async () => {
+    mockSession.client = signIn('http://203.0.113.5:8096')
+    await render(tree(<Page />))
+    await waitFor(() => expect(mockSession.client?.get).toHaveBeenCalled())
+    let answer = () => {}
+    jellyfin.reads = new Promise((resolve) => (answer = resolve))
+    await fireEvent.press(screen.getByLabelText('Favourite Alpha'))
+    await fireEvent.press(screen.getByLabelText('Favourite Alpha in the menu'))
+    await act(async () => answer())
+    await waitFor(() => expect(writes()).toHaveLength(2))
+    await waitFor(() => expect(selected('Favourite Alpha')).toBe(true))
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(reads()).toHaveLength(1)
+    // Off, then on again, in that order.
+    expect(writes()).toEqual(['DELETE /UserFavoriteItems/s1', 'POST /UserFavoriteItems/s1'])
+    expect(jellyfin.held.has('s1')).toBe(true)
+    expect(selected('Favourite Alpha in the menu')).toBe(true)
   })
 
   it('leaves the password step to a press', async () => {
