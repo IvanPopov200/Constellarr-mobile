@@ -15,12 +15,14 @@ const endSlack = 6
 type Play = Listen & { position: number; length: number; sampled: number; listened: number; paused: boolean; started: boolean; reported: number; jumped: boolean; failed: boolean }
 
 // Start, progress and stop for each song, from the engine's own events, so it keeps going while the screen is locked.
-export function createMusicReports(find: (id: string) => Listen | undefined, fetcher: typeof fetch = fetch): MusicEvents {
+// returning tells it the queue is going back to a song that failed, which carries on that song's listen.
+export function createMusicReports(find: (id: string) => Listen | undefined, fetcher: typeof fetch = fetch): MusicEvents & { returning: (id: string) => void } {
   let current: string | null = null
   let playing = false
   let play: Play | null = null
-  // Plays that failed, by queue id: going back to one, as after a renewed sign-in, carries on the same listen.
+  // Plays that failed, by queue id, and the one the queue is going back to; any other start of that song is a new listen.
   const failed = new Map<string, Play>()
+  let back: string | null = null
 
   const send = (p: Play, event: PlaybackEvent, state: PlaybackState) => {
     p.reported = Date.now()
@@ -33,9 +35,10 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
   }
 
   const begin = () => {
-    const resumed = current === null ? undefined : failed.get(current)
+    const resumed = current !== null && current === back ? failed.get(current) : undefined
+    back = null
+    if (current !== null) failed.delete(current)
     if (resumed) {
-      failed.delete(resumed.id)
       // Jellyfin counts every start, so a resumed listen that already counted reopens its session with progress alone. It may
       // come back as a conversion, which needs its play session named.
       play = { ...resumed, converted: find(resumed.id)?.converted ?? resumed.converted, paused: !playing, failed: false, jumped: true, sampled: 0 }
@@ -57,6 +60,7 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
   }
 
   return {
+    returning: (id) => void (back = id),
     onTrack: (id) => {
       finish()
       for (const kept of failed.keys()) if (id === null || !find(kept)) failed.delete(kept)
@@ -65,6 +69,7 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
     },
     onState: (state) => {
       playing = state === 'playing' || state === 'buffering'
+      if (!play && playing) begin()
       // Playback that stops on a failed song closes its report and conversion, once; going back to it continues the listen.
       if (state === 'ended' || state === 'idle' || (!playing && play?.failed)) return finish()
       if (!play || play.paused === !playing) return
@@ -92,7 +97,7 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
       const now = Date.now()
       const step = position - p.position
       // The clock moving with time is listening; any other move is a seek, reported where it landed.
-      if (!sought && p.sampled && step >= 0 && step <= (now - p.sampled) / 1000 + 1) p.listened += step
+      if (playing && !sought && p.sampled && step >= 0 && step <= (now - p.sampled) / 1000 + 1) p.listened += step
       else if (p.sampled || sought) p.jumped = true
       p.position = position
       p.sampled = now

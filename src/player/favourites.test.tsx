@@ -10,9 +10,6 @@ import { notify } from '@/ui/confirm'
 import { SongMenu } from '@/features/library/music-play'
 import { FavouriteButton } from '@/ui/favourite-button'
 
-import { jellyfinSession } from '@/api/jellyfin'
-import { createAccount } from '@/player/account'
-
 import { useFavouriteMarks } from './favourites'
 import { MusicProvider, useMusic, useQueue } from './music'
 import type { Song } from './music-queue'
@@ -86,11 +83,9 @@ const song: Song = { key: 's1', title: 'Alpha', artist: 'Band', album: 'First', 
 function Page({ show = true }: { show?: boolean }) {
   const music = useMusic()
   const queue = useQueue()
-  // As the queue does when the Jellyfin user linked to the same Constellarr connection changes.
-  const relink = () => {
-    queue.account()?.end()
-    queue.connect(createAccount(() => jellyfinSession(mockSession.client as never), async () => true))
-  }
+  // What happens when Jellyfin names another user under the same Constellarr connection: the account ends, and the queue
+  // connects the next one at once.
+  const relink = () => queue.account()?.end()
   useFavouriteMarks(show ? ['s1'] : [])
   return (
     <>
@@ -193,7 +188,7 @@ describe('favourites', () => {
   it.each(['ios', 'android'] as const)('closes a song’s menu before its heart asks for the password on %s, since iOS shows no sheet over a sheet', async (os) => {
     Platform.OS = os
     mockSession.client = { get: jest.fn(async () => Promise.reject(new ApiError('invalid', 'Quick Connect is off', 409, { passwordRequired: true }))) }
-    await render(tree(<SongMenu song={song} actions={{ pending: undefined, run: jest.fn(), problem: null, signal: () => undefined }} />))
+    await render(tree(<SongMenu song={song} actions={{ pending: undefined, run: jest.fn(), problem: null }} />))
     await fireEvent.press(screen.getByLabelText('More for Alpha'))
     await fireEvent.press(await screen.findByLabelText('Favourite Alpha'))
     await waitFor(() => expect(screen.queryByText('Play next')).toBeNull())

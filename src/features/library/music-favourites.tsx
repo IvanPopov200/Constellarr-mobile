@@ -139,7 +139,7 @@ export function MusicFavourites({ artists, header, refreshControl }: { artists: 
             <ListRow
               title={song.title}
               subtitle={`${song.artist} · ${song.album}`}
-              onPress={() => void actions.run(song.key, () => music.play(songs, { index, signal: actions.signal() }))}
+              onPress={() => void actions.run(song.key, (signal) => music.play(songs, { index, signal }))}
               leading={
                 <View>
                   <Poster src={song.cover} title={song.album} kind="music" width={40} />

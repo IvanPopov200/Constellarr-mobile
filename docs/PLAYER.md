@@ -137,17 +137,38 @@ server is too old to have the route, which the app cannot tell apart and says so
 Jellyfin is still adding the album, so the answer may be a 404 or a short list: it is never reused, each press asks
 again, and the page says Jellyfin is still adding the songs it lacks.
 
-The music belongs to one person on one server (`src/player/account.ts`): the provider makes an account per connection and
-ends it when the connection changes, and the queue keeps one hold on its Jellyfin sign-in while music is queued, with its
-own answer to the "Not encrypted" question, and takes a new hold when it is cleared. Work begun under a hold or an account
-that has since gone neither asks Jellyfin anything more nor keeps the answer. A press of Play reserves the start before the
-songs are looked up: a later press, clearing, signing out or switching, a film pausing music, or leaving the page cancels it
-quietly, so the last press always wins. A new sign-in's first request to Jellyfin (the loudness of the first songs) must
-answer before any stream address goes to the engine; a redirect, a refused sign-in or no answer fails the start, as for
-films, so a proxy's sign-in page never receives a stream address. A renewal that hands over a new token or a new address
-answers the same request before the queue gets new addresses; one that names another Jellyfin user is a change of account,
-which ends the music, and the playing song's report closes under the sign-in it began with. Until a renewal settles, the
-song that failed stays the one playback goes back to.
+The music belongs to one person on one server (`src/player/account.ts`). The provider hands the queue a way to make an
+account per connection; the queue ends the last one when the connection changes, and when Jellyfin names another user
+under the same connection the account ends itself and the queue connects the next one in the same step, so favourites,
+which follow the account's signal, start over for the new person.
+
+A sign-in is only a candidate until Jellyfin has answered a first request under it (`/Users/Me`) without a redirect or a
+refusal; only a verified sign-in ever produces a stream address, on every path. A refused one is dropped, so trying again
+asks Constellarr for a new one. That first answer has ten seconds: Jellyfin gives it in milliseconds nearby and well within
+a second across the internet, the time also covers a slow mobile network or a server waking up, as a report's deadline does,
+and the person gets a reason instead of an endless spinner.
+
+Each queue is a run (`createRun` in `src/player/music-queue.ts`): its hold on the sign-in, with its own answer to the "Not
+encrypted" question, an abort signal tied to the account's, the entries and their unshuffled order, loudness and the
+volumes and hearts handed to the engine, the renewal, the song to go back to, skipped songs and failures. Replacing or
+clearing the queue ends the run as a whole; every await of the queue goes through one helper, `step`, which stops quietly
+once its run has ended, so nothing begun for one queue lands in another or reaches another person's Jellyfin. A press is a
+pending run from the moment it is made, before its songs are looked up: additions made meanwhile join it; a later press,
+a clear, an account change, a pause (a film opening pauses music) or leaving the page ends it, and the queue playing stays
+as it was. From the last await to `engine.load` nothing waits, so a pause can never fall between them; after the load is
+submitted, the engine's pause takes back its wish to play. A song that fails is gone back to after a renewal only while the
+person still wants music. Engine events are taken only for the queue on the engine; a queue that was replaced or cleared
+stays known to the reports until the engine has finished replacing it, and a removed song until the engine has taken it
+out, so a song the engine still played is closed. An engine call that changes what is queued and fails clears both the app's
+queue and the engine's, rather than showing a queue that may not be there.
+
+`src/player/music-interleavings.test.ts` runs the real queue, reports and engine adapter on the native fake and a fake
+Jellyfin, where a seeded generator picks the order in which every held call settles, mixed with random presses, failures,
+expiring tokens, redirects and account changes. It checks that the app's queue is the engine's, that nothing plays with an
+empty queue, after the person asked for silence or for an ended account, that every address the engine gets carries a
+verified sign-in of a live account, that every Jellyfin start has its stop and every conversion that played its end, and that
+no playlist is left behind. `MUSIC_RUNS` runs more and `MUSIC_SEED` replays the runs up to a seed with a trace;
+`MUSIC_SLOW` lets time pass the engine's ten-second deadline for a native call.
 
 The library already names each file's `format` and whether it is `lossless`, so the stream is chosen without asking:
 `playsOriginal` is one table of what each platform's engine opens, and those files play from
@@ -174,7 +195,7 @@ continue with the screen locked. Jellyfin 10.11 counts a song differently from a
 
 So a song reports nothing until the person has listened to it for 30 seconds, or half of it when it is shorter than a
 minute, the rule scrobblers use, so play counts agree with theirs and a skip never counts. Listening is the engine's clock
-moving with the wall clock, counted again from the first sample after each pause or resume; a seek, which the engine
+moving with the wall clock, counted only while playing and again from the first sample after each pause or resume; a seek, which the engine
 marks, is not listening. Jellyfin then sees the start at that point, progress every ten
 seconds and at once on pause and resume or soon after a seek lands, and the stop. A song left within six seconds of its end
 (the engine samples its clock every second, every five on songs over an hour) is reported at its full length. A song left
@@ -182,9 +203,9 @@ before it counted sends nothing, except that a converted one sends a `Failed` st
 conversion. The clock going back from the end to the start, as repeat one and replaying a finished song do, ends the play
 and begins a new one that counts again; a seek back does not, and neither does a rewind in a song of unknown length. A failure of a song further on in the queue leaves the playing
 song's report alone. A song that fails before it counted never counts; one that fails after stops at the last position it
-really reached, marked `Failed`, once playback leaves it or stops on it. Going back to a failed song, as the queue does after renewing the sign-in, carries on the
+really reached, marked `Failed`, once playback leaves it or stops on it. Going back to a failed song, as the queue does after renewing the sign-in or converting it, carries on the
 same listen: it counts once it reaches the threshold in total, and one that already counted reopens its session with
-progress alone, since every start counts. Each report signs in with the sign-in current when it is sent, so a
+progress alone, since every start counts. Only such a return continues a listen; the same song played again later is a new one. Each report signs in with the sign-in current when it is sent, so a
 renewal in the middle of a song applies to its later reports, and a song keeps the sign-in it began under after the queue is
 cleared or the person signs out, so its stop still goes out. Other clients see a song in Jellyfin's Now Playing only once it
 has counted; that is the price of not counting skips.

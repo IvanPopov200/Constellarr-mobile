@@ -4,7 +4,7 @@ import { Modal, StyleSheet, View } from 'react-native'
 import { ApiError } from '@/api/client'
 import { needs } from '@/api/jellyfin'
 import { playbackNote, usePlaybackSupported } from '@/features/library/queries'
-import { useMusic, type Song } from '@/player'
+import { useAccount, useMusic, type Song, type Songs } from '@/player'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
@@ -15,9 +15,11 @@ import { Menu, type MenuItem } from '@/ui/menu'
 import { Text } from '@/ui/text'
 
 // One music action at a time on a page: which control is busy, and the failure with its way forward, the Jellyfin password
-// step included, which retries the action once Constellarr has the password. signal aborts when the page goes, so a Play
-// still looking up its songs does not start afterwards.
+// step included, which retries the action once Constellarr has the password. Each press hands its work a signal that aborts
+// when the page goes or the account it was made for ends, so a Play still looking up its songs, or a password step finished
+// late, starts nothing for anyone.
 export function useMusicActions() {
+  const account = useAccount()
   const page = useRef<AbortController>(null)
   useEffect(() => {
     const open = new AbortController()
@@ -25,16 +27,28 @@ export function useMusicActions() {
     return () => open.abort()
   }, [])
   const [pending, setPending] = useState<string>()
-  const [failure, setFailure] = useState<{ error: unknown; retry: () => void }>()
-  const run = async (key: string, work: () => Promise<unknown>) => {
+  const [failure, setFailure] = useState<{ error: unknown; signal: AbortSignal; retry: () => void }>()
+  // Only the latest press shows its spinner and its failure; an older one that ends later changes neither.
+  const latest = useRef(0)
+  const life = () => {
+    const press = new AbortController()
+    for (const signal of [page.current?.signal, account()?.signal]) {
+      if (signal?.aborted) press.abort()
+      signal?.addEventListener('abort', () => press.abort(), { once: true })
+    }
+    return press.signal
+  }
+  const run = async (key: string, work: (signal: AbortSignal) => Promise<unknown>) => {
+    const press = ++latest.current
+    const signal = life()
     setPending(key)
     setFailure(undefined)
     try {
-      await work()
+      await work(signal)
     } catch (error) {
-      setFailure({ error, retry: () => void run(key, work) })
+      if (press === latest.current) setFailure({ error, signal, retry: () => void run(key, work) })
     } finally {
-      setPending(undefined)
+      if (press === latest.current) setPending(undefined)
     }
   }
   const dismiss = () => setFailure(undefined)
@@ -43,7 +57,7 @@ export function useMusicActions() {
       <View style={styles.sheet}>
         <JellyfinPassword
           note={failure.error.message}
-          signal={() => page.current?.signal}
+          signal={() => failure.signal}
           onConnected={() => {
             dismiss()
             failure.retry()
@@ -57,7 +71,7 @@ export function useMusicActions() {
       {failure.error instanceof ApiError ? failure.error.message : 'Something went wrong while getting the music ready.'}
     </Callout>
   )
-  return { pending, run, problem, signal: () => page.current?.signal }
+  return { pending, run, problem }
 }
 
 export type MusicActions = ReturnType<typeof useMusicActions>
@@ -65,10 +79,10 @@ export type MusicActions = ReturnType<typeof useMusicActions>
 // Play in order and Shuffle over songs loaded on press; the queue holds the start from the press, so a later press wins. A
 // server that cannot stream, or an account that may not, gets them disabled with the reason, as film pages do.
 // accessory sits at the end of the buttons' row, such as the album's heart.
-export function PlayControls({ title, actions, songs, note, accessory }: { title: string; actions: MusicActions; songs: () => Promise<Song[]>; note?: string; accessory?: ReactNode }) {
+export function PlayControls({ title, actions, songs, note, accessory }: { title: string; actions: MusicActions; songs: Songs; note?: string; accessory?: ReactNode }) {
   const music = useMusic()
   const supported = usePlaybackSupported('music')
-  const start = (shuffle: boolean) => actions.run(shuffle ? 'shuffle' : 'play', () => music.play(songs, { shuffle, signal: actions.signal() }))
+  const start = (shuffle: boolean) => actions.run(shuffle ? 'shuffle' : 'play', (signal) => music.play(songs, { shuffle, signal }))
   const unavailable = supported !== 'supported'
   return (
     <View style={styles.controls}>

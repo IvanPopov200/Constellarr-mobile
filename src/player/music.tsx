@@ -9,7 +9,7 @@ import { musicEngine } from '@/player/nitro-music'
 import { maySendSecret } from '@/session/consent'
 import { useSession } from '@/session/session'
 
-export type { MusicProgress, MusicSnapshot, QueueEntry, Song } from '@/player/music-queue'
+export type { MusicProgress, MusicSnapshot, QueueEntry, Song, Songs } from '@/player/music-queue'
 
 const MusicContext = createContext<MusicQueue | null>(null)
 
@@ -39,12 +39,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   useEffect(() => queue.setFavourites(marks ?? {}), [marks, queue])
   // One account per connection: signing out, or switching to another server or account, ends the last one and its music.
   useEffect(() => {
-    const account = client && createAccount(() => jellyfinSession(client), (serverURL) => maySendSecret(serverURL, 'Jellyfin sign-in'))
-    queue.connect(account)
-    return () => {
-      void queue.actions.clear()
-      account?.end()
-    }
+    void queue.connect(client && (() => createAccount(() => jellyfinSession(client), (serverURL) => maySendSecret(serverURL, 'Jellyfin sign-in'))))
+    return () => void queue.connect(null)
   }, [client, queue])
   return <MusicContext value={queue}>{children}</MusicContext>
 }

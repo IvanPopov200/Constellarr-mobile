@@ -1,5 +1,5 @@
 import type { JellyfinSession } from '@/api/jellyfin'
-import { createAccount, otherPerson } from '@/player/account'
+import { createAccount as create, firstAnswer } from '@/player/account'
 
 const session = (name: string, serverURL = 'https://jf.example', userId = 'person'): JellyfinSession => ({ serverURL, userId, accessToken: `token-${name}` })
 const later = <T>() => {
@@ -7,6 +7,18 @@ const later = <T>() => {
   return { promise: new Promise<T>((done) => (resolve = done)), resolve }
 }
 const yes = async () => true
+// Jellyfin as each test needs it: by default it answers a sign-in's first request with the user the session names.
+let answer = (url: string, init?: RequestInit): Promise<Response> | Response => {
+  const token = /Token="([^"]+)"/.exec(String((init?.headers as Record<string, string>).Authorization))?.[1]
+  return new Response(JSON.stringify({ Id: token?.startsWith('token-') ? 'person' : 'nobody' }))
+}
+const fetcher = jest.fn((url: string, init?: RequestInit) => Promise.resolve(answer(url, init)))
+const standard = answer
+afterEach(() => {
+  answer = standard
+  jest.useRealTimers()
+})
+const createAccount = (signIn: Parameters<typeof create>[0], mayReach: Parameters<typeof create>[1]) => create(signIn, mayReach, fetcher as unknown as typeof fetch)
 
 it('asks for a sign-in once while held, and again when a fresh one is wanted', async () => {
   const signIn = jest.fn().mockResolvedValueOnce(session('one')).mockResolvedValueOnce(session('two'))
@@ -73,11 +85,39 @@ it('keeps the last sign-in readable after release, for a closing report', async 
   expect(hold.session).toEqual(session('one'))
 })
 
-it('keeps its sign-in when a renewal names another Jellyfin user', async () => {
-  const signIn = jest.fn().mockResolvedValueOnce(session('one')).mockResolvedValueOnce(session('two', 'https://jf.example', 'someone else'))
+it('gives out a sign-in only once Jellyfin answered under it, and drops one it refused, so the next call asks again', async () => {
+  const signIn = jest.fn().mockResolvedValueOnce(session('bad')).mockResolvedValueOnce(session('good'))
+  answer = (url, init) => (String((init?.headers as Record<string, string>).Authorization).includes('token-bad') ? new Response(null, { status: 401 }) : standard(url, init))
   const hold = createAccount(signIn, yes).hold()
+  await expect(hold.signedIn()).rejects.toMatchObject({ kind: 'unauthorized' })
+  expect(hold.session).toBeNull()
+  await expect(hold.signedIn()).resolves.toEqual(session('good'))
+  expect(signIn).toHaveBeenCalledTimes(2)
+})
+
+it('refuses a sign-in whose first request is redirected, as a sign-in page in front of Jellyfin does', async () => {
+  answer = () => new Response(null, { status: 302, headers: { Location: 'https://login.example/' } })
+  await expect(createAccount(async () => session('one'), yes).hold().signedIn()).rejects.toMatchObject({ kind: 'redirected' })
+})
+
+it('takes any other answer for Jellyfin, and gives up with a reason when none comes in time', async () => {
+  answer = () => new Response(null, { status: 404 })
+  await expect(createAccount(async () => session('one'), yes).hold().signedIn()).resolves.toEqual(session('one'))
+  jest.useFakeTimers()
+  answer = (_url, init) => new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+  const waiting = createAccount(async () => session('two'), yes).hold().signedIn()
+  const result = waiting.catch((error: unknown) => error)
+  await jest.advanceTimersByTimeAsync(firstAnswer)
+  expect(await result).toMatchObject({ kind: 'network', message: expect.stringContaining('10 seconds') })
+})
+
+it('ends itself, keeping the old sign-in, when Jellyfin names another person', async () => {
+  const signIn = jest.fn().mockResolvedValueOnce(session('one')).mockResolvedValueOnce(session('other', 'https://jf.example', 'someone else'))
+  answer = (url, init) => (String((init?.headers as Record<string, string>).Authorization).includes('token-other') ? new Response(JSON.stringify({ Id: 'someone else' })) : standard(url, init))
+  const account = createAccount(signIn, yes)
+  const hold = account.hold()
   await hold.signedIn()
-  const renewed = hold.signedIn(true)
-  expect(otherPerson(await renewed.catch((error: unknown) => error))).toBe(true)
+  await expect(hold.signedIn(true)).rejects.toMatchObject({ message: expect.stringContaining('account changed') })
+  expect(account.signal.aborted).toBe(true)
   expect(hold.session).toEqual(session('one'))
 })

@@ -66,6 +66,9 @@ export const setupFailed = (step: 'session' | 'item', missing = 'Jellyfin does n
   throw new ApiError(kind, `Constellarr answered ${status} while getting the stream ready.`, status)
 }
 
+// Who Jellyfin takes a sign-in's token for: the first request under every new sign-in.
+export const jellyfinUser = (session: JellyfinSession, signal?: AbortSignal, fetcher: typeof fetch = fetch) => jellyfin(session, fetcher).request<{ Id?: string }>('GET', '/Users/Me', undefined, undefined, signal)
+
 export const jellyfinSession = (client: ApiClient, signal?: AbortSignal) => client.get<JellyfinSession>('/playback/session', { signal }).catch(setupFailed('session'))
 
 export const unencryptedRefused = (what = 'Playback did not start') =>

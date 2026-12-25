@@ -25,7 +25,9 @@ jest.mock('expo-router', () => ({
 const mockPlayed = jest.fn()
 const mockMusic = {
   current: null as { albumId: string; itemId: string } | null,
-  play: jest.fn(async (songs: unknown[] | (() => Promise<unknown[]>), options?: object) => mockPlayed(typeof songs === 'function' ? await songs() : songs, options)),
+  play: jest.fn(async (songs: unknown[] | ((signal: AbortSignal) => Promise<unknown[]>), options?: { signal?: AbortSignal }) =>
+    mockPlayed(typeof songs === 'function' ? await songs(options?.signal ?? new AbortController().signal) : songs, options),
+  ),
   playNext: jest.fn(),
   addToQueue: jest.fn(),
 }
@@ -155,11 +157,16 @@ describe('album playback', () => {
     expect(screen.getAllByLabelText(/^More for/)).toHaveLength(2)
     // Play hands the queue its lookup and a signal that aborts when the page goes, so a slow lookup cannot start later.
     await fireEvent.press(screen.getByLabelText('Play Homogenic'))
-    const [lookup, options] = mockMusic.play.mock.calls.at(-1) as unknown as [() => Promise<unknown[]>, { signal: AbortSignal }]
+    const [lookup, options] = mockMusic.play.mock.calls.at(-1) as unknown as [(signal: AbortSignal) => Promise<unknown[]>, { signal: AbortSignal }]
     expect(typeof lookup).toBe('function')
     expect(options.signal.aborted).toBe(false)
     await unmount()
     expect(options.signal.aborted).toBe(true)
+    // A lookup that answers after its press ended leaves the page's cache alone.
+    const kept = queries.getQueryData(['music', 'album', 'alb-1', 'playback'])
+    jest.mocked(albumPlayback).mockResolvedValue({ albumId: 'alb-1', itemId: 'j', tracks: [] })
+    await lookup(options.signal).catch(() => undefined)
+    expect(queries.getQueryData(['music', 'album', 'alb-1', 'playback'])).toBe(kept)
     queries.clear()
   })
 

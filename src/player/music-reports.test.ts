@@ -1,3 +1,4 @@
+import { reportDeadline } from '@/api/playback'
 import { createMusicReports, type Listen } from '@/player/music-reports'
 
 beforeEach(() => jest.useFakeTimers())
@@ -208,12 +209,14 @@ describe('music reports', () => {
     events.onError?.('q0', 'This song could not be played.')
     await start('q1')
     await play(2)
+    events.returning('q0')
     events.onTrack?.('q0')
     await at(20)
     await play(10)
     expect(sent().filter(([, item]) => item === 'it0')).toEqual([['start', 'it0', 30, false, undefined, undefined]])
     events.onError?.('q0', 'This song could not be played.')
     await start('q1')
+    events.returning('q0')
     events.onTrack?.('q0')
     await at(30)
     await play(1)
@@ -234,6 +237,7 @@ describe('music reports', () => {
     events.onError?.('q0', 'This song could not be played.')
     await start('q1')
     listens[0].converted = true
+    events.returning('q0')
     events.onTrack?.('q0')
     await at(31)
     await play(10)
@@ -277,9 +281,32 @@ describe('music reports', () => {
     events.onState?.('paused')
     await settle()
     expect(sent()).toEqual([['/Stopped', 'it0', 10, false, true, 'q0']])
+    events.returning('q0')
     events.onState?.('playing')
     await play(21)
     expect(sent().filter(([event]) => event === 'start')).toEqual([['start', 'it0', 31, false, undefined, 'q0']])
+  })
+
+  it('counts a failed listen again only on a return to it, not when the song is simply played again', async () => {
+    const { events, play, start, settle, sent } = setup([{}, {}])
+    await start()
+    await play(35)
+    events.onError?.('q0', 'This song could not be played.')
+    await start('q1')
+    await play(178, 180)
+    events.onState?.('ended')
+    await settle()
+    await start('q0')
+    await play(30)
+    expect(sent().filter(([event, item]) => event === 'start' && item === 'it0')).toHaveLength(2)
+  })
+
+  it('adds no listening while paused, whatever progress the engine sends', async () => {
+    const { events, play, start, sent } = setup()
+    await start()
+    events.onState?.('paused')
+    await play(40)
+    expect(sent()).toEqual([])
   })
 
   it('reports with the sign-in that is current when each report goes out', async () => {
@@ -294,13 +321,17 @@ describe('music reports', () => {
     expect(tokens()).toEqual(['jf-1', 'jf-2', 'jf-2'])
   })
 
-  it('never lets a failed or hung report reach the music', async () => {
-    const { fetcher, events, play, start, settle } = setup([{}, {}])
-    fetcher.mockRejectedValue(new Error('offline'))
+  it('lets neither a hung report nor a failed one hold back the next', async () => {
+    const { fetcher, events, play, start, settle, sent } = setup([{}, {}, {}])
+    // The start never answers, the stop after it fails, and the next start still goes out once the first has had its deadline.
+    fetcher.mockImplementationOnce(() => new Promise<Response>(() => undefined)).mockRejectedValueOnce(new Error('offline'))
     await start()
     await play(30)
     events.onTrack?.('q1')
+    await start('q1')
+    await jest.advanceTimersByTimeAsync(reportDeadline)
+    await play(30)
     await settle()
-    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(sent().map(([event, item]) => `${event} ${item}`)).toEqual(['start it0', '/Stopped it0', 'start it1'])
   })
 })
