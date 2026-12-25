@@ -61,7 +61,25 @@ const setLevel = (target = 1, over = 0) => {
 const setState = (next: MusicState) => {
   if (next === state) return
   state = next
+  watch()
   each((events) => events.onState?.(next))
+}
+
+// A song that neither plays nor fails, as when the server stops answering or iOS opens a file it cannot decode, counts as
+// failed once the clock has stood still this long while it should play. A phone that loses signal in a lift or a tunnel
+// has usually buffered well ahead, and this covers a reconnect after that; Jellyfin's first converted segment comes in seconds.
+const stallLimit = 20_000
+let stall: ReturnType<typeof setTimeout> | undefined
+let clock = -1
+const watch = () => {
+  clearTimeout(stall)
+  if (state === 'playing' || state === 'buffering') stall = setTimeout(stalled, stallLimit)
+}
+const stalled = () => {
+  const id = current
+  if (id === null) return
+  fail(id)
+  void (queue.at(-1)?.id === id ? TrackPlayer.pause() : TrackPlayer.skipToNext()).catch(() => undefined)
 }
 
 // The library saves its playlists and restores them at launch; a queue never outlives the app.
@@ -81,6 +99,8 @@ TrackPlayer.onChangeTrack((track, reason) => {
   current = id
   setLevel(entry(track.id)?.volume)
   failed = null
+  clock = -1
+  watch()
   each((events) => events.onTrack?.(id))
 })
 
@@ -101,6 +121,8 @@ TrackPlayer.onPlaybackStateChange((next, reason) => {
 
 TrackPlayer.onPlaybackProgressChange((seconds, duration) => {
   if (seconds > 0) failures = 0
+  if (seconds !== clock) watch()
+  clock = seconds
   const known = Number.isFinite(duration) && duration > 0 ? duration : (queue.find((e) => e.id === current)?.duration ?? 0)
   each((events) => events.onProgress?.(seconds, known))
 })

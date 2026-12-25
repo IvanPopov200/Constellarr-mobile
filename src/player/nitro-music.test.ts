@@ -140,6 +140,41 @@ describe('events', () => {
   })
 })
 
+describe('stalls', () => {
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
+
+  it('fails a song whose clock stands still while it should play, and moves on', async () => {
+    await loaded('a', 'b')
+    changeState('buffering')
+    jest.advanceTimersByTime(19_000)
+    expect(events.onError).not.toHaveBeenCalled()
+    jest.advanceTimersByTime(1_000)
+    expect(events.onError).toHaveBeenCalledWith('a', 'This song could not be played.')
+    expect(player.skipToNext).toHaveBeenCalled()
+  })
+
+  it('waits as long as the clock moves, and never while paused', async () => {
+    await loaded('a', 'b')
+    changeState('playing')
+    for (let second = 1; second <= 30; second++) {
+      jest.advanceTimersByTime(1_000)
+      progress(second, 20)
+    }
+    changeState('paused')
+    jest.advanceTimersByTime(60_000)
+    expect(events.onError).not.toHaveBeenCalled()
+  })
+
+  it('stops at the last song instead of moving on', async () => {
+    await loaded('a')
+    changeState('playing')
+    jest.advanceTimersByTime(20_000)
+    expect(player.pause).toHaveBeenCalled()
+    expect(player.skipToNext).not.toHaveBeenCalled()
+  })
+})
+
 describe('queue edits', () => {
   it('moves only the tracks that are out of place', async () => {
     await loaded('a', 'b', 'c', 'd')
