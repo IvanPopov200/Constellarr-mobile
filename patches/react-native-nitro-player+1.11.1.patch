@@ -26,7 +26,7 @@ index 6f03f10..ad84ffd 100644
      get { objc_getAssociatedObject(self, &trackIdKey) as? String }
      set { objc_setAssociatedObject(self, &trackIdKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
-index a2d1e0e..a64bb97 100644
+index a2d1e0e..6788b51 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
 +++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
 @@ -373,6 +373,7 @@ extension TrackPlayerCore {
@@ -68,11 +68,13 @@ index a2d1e0e..a64bb97 100644
      guard !isLocal, let wrappedURL = TrackPlayerRedirectResolver.wrap(url) else {
        return AVURLAsset(url: url, options: options)
      }
-@@ -593,10 +594,40 @@ extension TrackPlayerCore {
+@@ -593,10 +594,43 @@ extension TrackPlayerCore {
      // is unchanged from before (it was already the non-preload path) and is strictly
      // less in-flight work than the previous 4-key preload on every queued item.
      EqualizerCore.shared.applyAudioMix(to: item)
-+    endFlacAtExactLength(item, asset: makeAsset(for: track, url: url, isLocal: isLocal, precise: true))
++    if url.pathExtension != "m3u8" {
++      endFlacAtExactLength(item, asset: makeAsset(for: track, url: url, isLocal: isLocal, precise: true))
++    }
 +    item.failureWatch = item.observe(\.status) { [weak self] item, _ in
 +      guard item.status == .failed else { return }
 +      self?.playerQueue.async { self?.itemFailed(item, track: track) }
@@ -82,6 +84,7 @@ index a2d1e0e..a64bb97 100644
    }
  
 +  /// Apple's FLAC decoder pads the last block with silence, a gap between tracks; the precise duration is the file's real length.
++  /// A second asset on an HLS address would open its own session on the server, so conversions are left alone.
 +  private func endFlacAtExactLength(_ item: AVPlayerItem, asset: AVURLAsset) {
 +    Task { [weak item] in
 +      guard let format = try? await asset.loadTracks(withMediaType: .audio).first?.load(.formatDescriptions).first,
