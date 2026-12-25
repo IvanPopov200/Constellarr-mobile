@@ -10,8 +10,8 @@ import { Icon } from '@/ui/icon'
 import { JellyfinPassword } from '@/ui/jellyfin-password'
 
 // Turns a song's or album's favourite on or off. A refusal is told in an alert, after the heart has gone back; the Jellyfin
-// password step opens as a sheet, rendered by whoever shows problem, and tries the press again once Constellarr has it.
-export function useFavouriteToggle() {
+// password step opens as a sheet and tries the press again once Constellarr has it.
+function useFavouriteToggle() {
   const toggleFavourite = useToggleFavourite()
   const [password, setPassword] = useState<{ note: string; retry: () => void }>()
   const toggle = (itemId: string) =>

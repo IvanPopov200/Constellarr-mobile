@@ -26,7 +26,7 @@ than building a local version.
 | A note that must not be missed | `Callout` (`ui/callout`) |
 | Secondary actions on a row, such as a track's Play next | `Menu` (`ui/menu`): an ellipsis that opens a sheet of rows; `action` sits beside its title |
 | Position in a film or song | `SeekBar` (`ui/seek-bar`): seeks where the finger lifts and shows the target until the engine catches up; `remaining` for time left |
-| A song's or album's heart | `FavouriteButton`, `FavouriteMark` and `useFavouriteToggle` (`ui/favourite-button`), reading `useFavourite` from `@/player` |
+| A song's or album's heart | `FavouriteButton` (`ui/favourite-button`), on album pages, Now Playing and in a song's `Menu` as its `action`; `FavouriteMark` beside a favourite row |
 | The Jellyfin password when Quick Connect is off | `JellyfinPassword` (`ui/jellyfin-password`), for the film player and music alike |
 | Delete, start a download, anything consequential | `confirm()` (`ui/confirm`): says what will happen, keeps a failure on screen |
 | A notice the person must read, such as a sign-out that did not go as promised | `notify()` (`ui/confirm`): the native alert, or the browser's in the web build |

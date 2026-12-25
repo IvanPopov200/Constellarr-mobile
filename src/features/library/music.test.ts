@@ -244,7 +244,7 @@ describe('favouriteMusic', () => {
       library,
     )
     expect(songs).toEqual([
-      { key: 's1', title: 'Alpha', artist: 'Band, Guest', album: 'First', duration: 240, cover: '/api/v1/music/albums/b1/cover', itemId: 's1', format: 'wma', lossless: false, albumId: 'b1', artistId: 'a' },
+      { key: 's1', title: 'Alpha', artist: 'Band, Guest', album: 'First', duration: 240, cover: '/api/v1/music/albums/b1/cover', itemId: 's1', albumItemId: 'jb1', format: 'wma', lossless: false, albumId: 'b1', artistId: 'a' },
       expect.objectContaining({ key: 's4', artist: 'Artist', album: 'Second', duration: 0, cover: null, format: '', albumId: 'b2' }),
     ])
     expect(albums.map((item) => item.id)).toEqual(['b2'])

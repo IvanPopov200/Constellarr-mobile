@@ -68,7 +68,7 @@ const signIn = (serverURL = 'https://jf.example') => ({ get: jest.fn(async () =>
 const writes = () => fetcher.mock.calls.filter(([url]) => url.includes('/UserFavoriteItems/')).map(([url, init]) => `${init?.method} ${new URL(url).pathname}`)
 const reads = () => fetcher.mock.calls.filter(([url]) => new URL(url).pathname === '/Items')
 const selected = (label: string) => screen.getByLabelText(label).props.accessibilityState?.selected
-const song: Song = { key: 's1', title: 'Alpha', artist: 'Band', album: 'First', duration: 200, cover: null, itemId: 's1', format: 'flac', lossless: true, albumId: 'b1', artistId: 'a1' }
+const song: Song = { key: 's1', title: 'Alpha', artist: 'Band', album: 'First', duration: 200, cover: null, itemId: 's1', albumItemId: 'jb1', format: 'flac', lossless: true, albumId: 'b1', artistId: 'a1' }
 
 function Page({ show = true }: { show?: boolean }) {
   const music = useMusic()

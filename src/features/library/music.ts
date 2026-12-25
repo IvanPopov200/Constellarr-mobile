@@ -65,9 +65,9 @@ export function favouriteMusic(items: FavouriteItem[], held: HeldAlbum[], artist
   const holding = new Map(held.flatMap(({ itemId, albumId }) => (albums.has(albumId) ? [[itemId, albums.get(albumId)!] as const] : [])))
   const songs = items.flatMap((item): Song[] => {
     const album = item.Type === 'Audio' && item.AlbumId ? holding.get(item.AlbumId) : undefined
-    if (!album) return []
+    if (!album || !item.AlbumId) return []
     const artist = item.Artists?.join(', ') || item.AlbumArtist || album.artistName
-    return [{ key: item.Id, title: item.Name ?? '', artist, album: album.title, duration: (item.RunTimeTicks ?? 0) / 1e7, cover: coverPath(album), itemId: item.Id, ...audioFormat(item.MediaSources?.[0]), albumId: album.id, artistId: album.artistId }]
+    return [{ key: item.Id, title: item.Name ?? '', artist, album: album.title, duration: (item.RunTimeTicks ?? 0) / 1e7, cover: coverPath(album), itemId: item.Id, albumItemId: item.AlbumId, ...audioFormat(item.MediaSources?.[0]), albumId: album.id, artistId: album.artistId }]
   })
   const favouriteAlbums = items.flatMap((item) => (item.Type === 'MusicAlbum' && holding.has(item.Id) ? [holding.get(item.Id)!] : []))
   return { songs, albums: favouriteAlbums, outside: items.length - songs.length - favouriteAlbums.length }
