@@ -3,7 +3,7 @@ import { VlcEngine } from '@/player/vlc-engine'
 
 export type { EngineHandle, EngineProps, PlaybackEngine, PlayerTrack, PlayerTracks } from '@/player/engine'
 
-export { MusicProvider, useMusic, useMusicProgress, type MusicProgress, type MusicSnapshot, type QueueEntry, type Song } from '@/player/music'
+export { MusicProvider, useMusic, useMusicProgress, useMusicQueued, type MusicProgress, type MusicSnapshot, type QueueEntry, type Song } from '@/player/music'
 export { playerHref } from '@/player/route'
 
 export const Engine: PlaybackEngine = VlcEngine
