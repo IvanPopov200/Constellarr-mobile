@@ -347,18 +347,26 @@ The rig's continuous album is five files cut from one chord, 100.0 seconds in al
 | FLAC, with the patch | 100.12 s, 19.99–20.01 s | |
 | MP3 320 | 100.14 s, 19.99–20.01 s | 100.11 s, 20.00–20.01 s |
 
+### What it adds to the app
+
+Measured on release builds: the Android arm64 APK grows by 6.4 MB (2.2 MB to download), of which the library's native
+code is 4.1 MB, Nitro's 1.0 MB, and Media3 with the library's classes 1.0 MB. On iOS the library links 2.5 MB of code
+and Nitro 0.3 MB, and its podspec always brings the Google Cast SDK, 3.5 MB of code and 2.4 MB of resources, though
+Cast is turned off in `app.json`.
+
 ### Music acceptance
 
 On one Android phone and one iPhone, in a release build, from a real Jellyfin server. Checked on the simulator and
 emulator so far: gapless albums, queue edits during a song (none restarts it; removing the playing song moves on; a
 song queued twice plays twice), background playback for minutes with track changes and progress, the Android
-notification's controls, Now Playing contents on iOS, the film handover, failures and recovery. Still for real phones:
+notification's controls, Now Playing contents on iOS, the film handover (afterwards iOS still shows the music in Now
+Playing and plays it in the background), failures and recovery, and playing a finished queue again. Still for real
+phones:
 
 - The lock screen on iOS: title, artist and artwork shown, and play, pause, next, previous and scrubbing working there
   and from a headset (the simulator draws no lock-screen player).
 - A phone call pauses and resumes; unplugging headphones pauses.
 - An hour locked, and a switch from Wi-Fi to mobile data, do not stop the music.
-- After a film closes, resumed music owns the lock screen again on iOS.
 - The format table above, and an audible check that FLAC and MP3 albums are gapless.
 
 ## Acceptance
