@@ -4,7 +4,14 @@ import { createMusicQueue, type Song } from '@/player/music-queue'
 
 // An engine that keeps its queue as ids and lets a test speak for it.
 function fakeEngine() {
-  let events: MusicEvents = {}
+  const subscribers = new Set<MusicEvents>()
+  // Speaks to every subscriber at once, as the real engine does.
+  const events: Required<MusicEvents> = {
+    onTrack: (id) => subscribers.forEach((e) => e.onTrack?.(id)),
+    onState: (state) => subscribers.forEach((e) => e.onState?.(state)),
+    onProgress: (position, duration) => subscribers.forEach((e) => e.onProgress?.(position, duration)),
+    onError: (id, message) => subscribers.forEach((e) => e.onError?.(id, message)),
+  }
   const state = { ids: [] as string[], sources: {} as Record<string, string> }
   const track = (tracks: MusicTrack[]) => tracks.forEach((t) => (state.sources[t.id] = t.source))
   const engine = {
@@ -28,8 +35,8 @@ function fakeEngine() {
     skipTo: jest.fn(async () => undefined),
     setRepeat: jest.fn(async () => undefined),
     subscribe: jest.fn((next: MusicEvents) => {
-      events = next
-      return () => undefined
+      subscribers.add(next)
+      return () => void subscribers.delete(next)
     }),
   } satisfies MusicEngine
   return { engine, state, emit: () => events }
@@ -55,12 +62,14 @@ function setup({ random = (): number => 0.5 } = {}) {
   const fake = fakeEngine()
   const signIn = jest.fn(async () => ({ serverURL: 'http://jf.example', userId: 'u1', accessToken: `token-${++tokens}` }))
   const mayReach = jest.fn(async () => true)
-  const queue = createMusicQueue({ engine: fake.engine, mayReach, random })
+  // Jellyfin answers every report; the reports themselves are tested in music-reports.test.ts.
+  const fetcher = jest.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }))
+  const queue = createMusicQueue({ engine: fake.engine, mayReach, random, fetcher: fetcher as unknown as typeof fetch })
   queue.connect(signIn)
   queue.start()
   const keys = () => queue.getSnapshot().queue.map((entry) => entry.key)
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
-  return { ...fake, queue, signIn, mayReach, keys, flush, music: queue.actions }
+  return { ...fake, queue, signIn, mayReach, fetcher, keys, flush, music: queue.actions }
 }
 
 describe('music queue', () => {
@@ -271,5 +280,32 @@ describe('music queue', () => {
     engine.next.mockRejectedValueOnce(new Error('native'))
     await music.next()
     expect(queue.getSnapshot().notice?.message).toBe('Music did not respond. Try again.')
+  })
+
+  it('reports each song under the sign-in in force, and still stops the playing one when the queue is cleared', async () => {
+    const { queue, music, emit, fetcher, flush } = setup()
+    await music.play(songs('1', '2'))
+    const [first] = queue.getSnapshot().queue
+    emit().onTrack(first.id)
+    emit().onState('playing')
+    for (let second = 0; second <= 30; second++) emit().onProgress(second, 200)
+    emit().onState('paused')
+    emit().onError(first.id, 'Unauthorized')
+    await flush()
+    emit().onState('playing')
+    await music.clear()
+    emit().onState('idle')
+    emit().onTrack(null)
+    await flush()
+    const reports = fetcher.mock.calls.map(([url, init]) => [url.split('/Sessions/Playing')[1] || 'start', /Token="([^"]+)"/.exec(String((init?.headers as Record<string, string>).Authorization))?.[1], JSON.parse(String(init?.body)).ItemId])
+    const [signedIn, renewed] = [reports[0][1], reports.at(-1)?.[1]]
+    expect(renewed).not.toBe(signedIn)
+    expect(reports).toEqual([
+      ['start', signedIn, 'jf-1'],
+      // Queued before the renewal, sent after it, so with the new sign-in.
+      ['/Progress', renewed, 'jf-1'],
+      ['/Progress', renewed, 'jf-1'],
+      ['/Stopped', renewed, 'jf-1'],
+    ])
   })
 })

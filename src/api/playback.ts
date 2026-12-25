@@ -121,10 +121,41 @@ export async function loadPlayback(client: ApiClient, target: PlaybackTarget, ma
   }
 }
 
+// Jellyfin's own clients report every ten seconds; faster only loads the server.
+export const reportInterval = 10_000
+// Pauses, and seeks and skips once the engine next reports its clock, are reported at once, but a burst of taps sends one report, not one each.
+export const reportGap = 1_000
+// A report still unanswered after this is abandoned, so one hung request cannot hold back the stop or the next player's start.
+export const reportDeadline = 10_000
+
+let reports: Promise<unknown> = Promise.resolve()
+
+// One report at a time, across players: a progress landing after a stop revives Now Playing and overwrites the resume point,
+// and a quality switch's old stop must not land after the new stream's start.
+export function enqueueReport(report: (signal: AbortSignal) => Promise<unknown>) {
+  reports = reports.then(() => {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // The abort ends the request; the race frees the queue even if the request ignores it.
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        reject(new Error('The report took too long.'))
+      }, reportDeadline)
+    })
+    return Promise.race([report(controller.signal), deadline]).finally(() => clearTimeout(timer))
+  }).catch(() => {})
+  return reports
+}
+
 const reportPaths: Record<PlaybackEvent, string> = { start: '/Sessions/Playing', progress: '/Sessions/Playing/Progress', stopped: '/Sessions/Playing/Stopped' }
 
+// What a report names: a film's playback, or a song, which has a play session only while Jellyfin converts it.
+export type Reported = Pick<Playback, 'session' | 'itemId' | 'mediaSourceId' | 'method'> & { playSessionId?: string }
+
 // Lands on the signed-in person's Jellyfin account: resume position, watched state, and the session other clients see.
-export async function reportPlayback(playback: Playback, event: PlaybackEvent, { position, paused, failed }: PlaybackState, signal?: AbortSignal, fetcher: typeof fetch = fetch) {
+// A stop naming a play session also ends that conversion.
+export async function reportPlayback(playback: Reported, event: PlaybackEvent, { position, paused, failed }: PlaybackState, signal?: AbortSignal, fetcher: typeof fetch = fetch) {
   const body = {
     ItemId: playback.itemId,
     MediaSourceId: playback.mediaSourceId,

@@ -1,0 +1,106 @@
+import type { JellyfinSession } from '@/api/jellyfin'
+import { enqueueReport, reportGap, reportInterval, reportPlayback, type PlaybackEvent, type PlaybackState } from '@/api/playback'
+import type { MusicEvents } from '@/player/music-engine'
+
+// The queue's Jellyfin sign-in: renewed in place in the middle of a song, and a new object once the queue is cleared.
+export type Account = { session: JellyfinSession | null }
+
+// A queued song as reports name it; its queue id is its play session while Jellyfin converts it.
+export type Listen = { id: string; itemId: string; converted: boolean; duration: number; account: Account }
+
+// Jellyfin counts a song from its start report, and a progress or stop past 5% of it marks it played even without one, so
+// nothing goes out before the person has listened this long: 30 seconds, as scrobblers count a play, or half a shorter song.
+const countAfter = 30
+// The engine samples its clock every second, or every five on songs over an hour; a song left this close to its end finished.
+const endSlack = 6
+
+type Play = Listen & { position: number; length: number; sampled: number; listened: number; paused: boolean; started: boolean; reported: number; jumped: boolean; failed: boolean }
+
+// Start, progress and stop for each song, from the engine's own events, so it keeps going while the screen is locked.
+export function createMusicReports(find: (id: string) => Listen | undefined, fetcher: typeof fetch = fetch): MusicEvents {
+  let current: string | null = null
+  let playing = false
+  let play: Play | null = null
+  // Plays that failed, by queue id: going back to one, as after a renewed sign-in, carries on the same listen.
+  const failed = new Map<string, Play>()
+
+  const send = (p: Play, event: PlaybackEvent, state: PlaybackState) => {
+    p.reported = Date.now()
+    void enqueueReport((signal) => {
+      const { session } = p.account
+      if (!session) return Promise.resolve()
+      const song = { session, itemId: p.itemId, mediaSourceId: p.itemId, playSessionId: p.converted ? p.id : undefined, method: p.converted ? 'Transcode' : 'DirectPlay' } as const
+      return reportPlayback(song, event, state, signal, fetcher)
+    })
+  }
+
+  const begin = () => {
+    const resumed = current === null ? undefined : failed.get(current)
+    if (resumed) {
+      failed.delete(resumed.id)
+      // Jellyfin counts every start, so a resumed listen that already counted reopens its session with progress alone.
+      play = { ...resumed, paused: !playing, failed: false, jumped: true }
+      return
+    }
+    const listen = current === null ? undefined : find(current)
+    play = listen ? { ...listen, position: 0, length: listen.duration, sampled: 0, listened: 0, paused: !playing, started: false, reported: 0, jumped: false, failed: false } : null
+  }
+
+  // A song left before it counted reports nothing, but a converted one ends its conversion with a failed stop, which Jellyfin
+  // applies to no play data. A failed song stops where it really was.
+  const finish = () => {
+    const p = play
+    play = null
+    if (!p) return
+    if (p.failed) failed.set(p.id, p)
+    const position = !p.failed && p.length > 0 && p.position >= p.length - endSlack ? p.length : p.position
+    if (p.started || p.converted) send(p, 'stopped', { position, paused: p.paused, failed: p.failed || !p.started })
+  }
+
+  return {
+    onTrack: (id) => {
+      finish()
+      if (id === null) failed.clear()
+      current = id
+      begin()
+    },
+    onState: (state) => {
+      playing = state === 'playing' || state === 'buffering'
+      if (state === 'ended' || state === 'idle') return finish()
+      if (!play || play.paused === !playing) return
+      play.paused = !playing
+      if (play.started) send(play, 'progress', { position: play.position, paused: play.paused })
+    },
+    // The engine may name a song further on; only the playing one has a report to mark.
+    onError: (id) => {
+      if (play?.id === id) play.failed = true
+    },
+    onProgress: (position, duration) => {
+      if (!play && playing) begin()
+      // Repeat one, or going back to the start of a song that finished: it plays again, and counts again.
+      if (play?.sampled && position < play.position && play.position >= play.length - endSlack && position < endSlack) {
+        finish()
+        begin()
+      }
+      const p = play
+      if (!p) return
+      if (duration > 0) p.length = duration
+      const now = Date.now()
+      const step = position - p.position
+      // The clock moving with time is listening; any other move is a seek, reported where it landed.
+      if (p.sampled && step >= 0 && step <= (now - p.sampled) / 1000 + 1) p.listened += step
+      else if (p.sampled) p.jumped = true
+      p.position = position
+      p.sampled = now
+      if (!p.started) {
+        if (p.listened < (p.length > 0 ? Math.min(countAfter, p.length / 2) : countAfter)) return
+        p.started = true
+        p.jumped = false
+        return send(p, 'start', { position, paused: p.paused })
+      }
+      if (now - p.reported < (p.jumped ? reportGap : reportInterval)) return
+      p.jumped = false
+      send(p, 'progress', { position, paused: p.paused })
+    },
+  }
+}

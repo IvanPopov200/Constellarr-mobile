@@ -1,6 +1,7 @@
 import { ApiError } from '@/api/client'
 import { artworkURL, audioSource, playsOriginal, unencryptedRefused, type JellyfinSession } from '@/api/jellyfin'
 import type { MusicEngine, MusicState, MusicTrack, RepeatMode } from '@/player/music-engine'
+import { createMusicReports, type Account } from '@/player/music-reports'
 
 // One song as a screen hands it over.
 export type Song = {
@@ -45,6 +46,7 @@ type Dependencies = {
   // Whether the token may go to this address; asked once per queue, and again only if the address changes.
   mayReach: (serverURL: string) => Promise<boolean>
   random?: () => number
+  fetcher?: typeof fetch
 }
 
 export type MusicQueue = ReturnType<typeof createMusicQueue>
@@ -52,7 +54,7 @@ export type MusicQueue = ReturnType<typeof createMusicQueue>
 const failuresToStop = 3
 
 // The queue the app shows, kept in step with the engine's. It holds the Jellyfin sign-in only while something is queued.
-export function createMusicQueue({ engine, mayReach, random = Math.random }: Dependencies) {
+export function createMusicQueue({ engine, mayReach, random = Math.random, fetcher = fetch }: Dependencies) {
   let signIn: SignIn | null = null
   let snapshot: MusicSnapshot = { queue: [], index: -1, current: null, state: 'idle', shuffle: false, repeat: 'off', notice: null }
   let progress: MusicProgress = { position: 0, duration: 0 }
@@ -62,6 +64,8 @@ export function createMusicQueue({ engine, mayReach, random = Math.random }: Dep
   let unshuffled: QueueEntry[] | null = null
   let currentId: string | null = null
   let session: Promise<JellyfinSession> | null = null
+  // What reports sign in with; a song that began under it keeps it, so its stop still goes out after the queue is cleared.
+  let account: Account = { session: null }
   let approved: string | null = null
   // The entry that already had a fresh sign-in for its failure, the failures in a row, and whether the queue skipped past one.
   let renewedFor: string | null = null
@@ -88,11 +92,13 @@ export function createMusicQueue({ engine, mayReach, random = Math.random }: Dep
 
   function jellyfin(fresh = false) {
     if (session && !fresh) return session
+    const into = account
     const pending = (async () => {
       if (!signIn) throw new ApiError('unauthorized', 'Connect to your server to play music.')
       const next = await signIn()
       if (next.serverURL !== approved && !(await mayReach(next.serverURL))) throw unencryptedRefused()
       approved = next.serverURL
+      into.session = next
       return next
     })()
     session = pending
@@ -126,6 +132,7 @@ export function createMusicQueue({ engine, mayReach, random = Math.random }: Dep
   function reset() {
     generation++
     session = null
+    account = { session: null }
     approved = null
     unshuffled = null
     currentId = null
@@ -255,8 +262,13 @@ export function createMusicQueue({ engine, mayReach, random = Math.random }: Dep
   }
 
   // The engine's own events: where it is, whether it plays, how far, and what failed.
-  const start = () =>
-    engine.subscribe({
+  const start = () => {
+    const listen = (id: string) => {
+      const entry = snapshot.queue.find((item) => item.id === id)
+      return entry && { ...entry, account }
+    }
+    const stopReports = engine.subscribe(createMusicReports(listen, fetcher))
+    const stop = engine.subscribe({
       onTrack: (id) => {
         if (id === null) return reset()
         if (id === currentId) return
@@ -272,6 +284,11 @@ export function createMusicQueue({ engine, mayReach, random = Math.random }: Dep
       onProgress: (position, duration) => setProgress({ position, duration }),
       onError: (id) => void failed(id).catch(() => note('Music stopped, because a song could not play.')),
     })
+    return () => {
+      stopReports()
+      stop()
+    }
+  }
 
   return {
     start,

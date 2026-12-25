@@ -147,6 +147,33 @@ own `playSessionId`, unique across launches, and an original file names none: Je
 play session it knows with that session's stream, whatever item it asks for. The lock screen's artwork is
 `/Items/{item}/Images/Primary`, which needs no token.
 
+Plays land on the person's Jellyfin account through the same `/Sessions/Playing*` reports as films, in the same
+one-at-a-time queue (`enqueueReport` in `src/api/playback.ts`), so a song's stop never lands after the next song's start.
+`src/player/music-reports.ts` drives them from the engine's own events (track, state, clock), never from a timer, so they
+continue with the screen locked. Jellyfin 10.11 counts a song differently from a film, as measured on the rig:
+
+- The start report alone adds one to `PlayCount`, sets `LastPlayedDate` and marks it `Played`. Progress and stop never
+  count again, except a stop without `PositionTicks`, which counts once more, so every report names a position.
+- A progress or stop past 5% of the song (Jellyfin's minimum resume percentage) marks it `Played` even without a start.
+  Below 5% nothing changes. A `Failed` stop changes no play data at all.
+- A stop naming a `PlaySessionId` ends that conversion and deletes its files; nothing else does in good time.
+
+So a song reports nothing until the person has listened to it for 30 seconds, or half of it when it is shorter than a
+minute, the rule scrobblers use, so play counts agree with theirs and a skip never counts. Listening is the engine's clock
+moving with the wall clock; a seek forward is not listening. Jellyfin then sees the start at that point, progress every ten
+seconds and at once on pause and resume or soon after a seek lands, and the stop. A song left within six seconds of its end
+(the engine samples its clock every second, every five on songs over an hour) is reported at its full length. A song left
+before it counted sends nothing, except that a converted one sends a `Failed` stop naming its play session to end the
+conversion. The clock going back from the end to the start, as repeat one and replaying a finished song do, ends the play
+and begins a new one that counts again. A failure of a song further on in the queue leaves the playing
+song's report alone. A song that fails before it counted never counts; one that fails after stops at the last position it
+really reached, marked `Failed`. Going back to a failed song, as the queue does after renewing the sign-in, carries on the
+same listen: it counts once it reaches the threshold in total, and one that already counted reopens its session with
+progress alone, since every start counts. Each report signs in with the sign-in current when it is sent, so a
+renewal in the middle of a song applies to its later reports, and a song keeps the sign-in it began under after the queue is
+cleared or the person signs out, so its stop still goes out. Other clients see a song in Jellyfin's Now Playing only once it
+has counted; that is the price of not counting skips.
+
 ## Acceptance
 
 The engine is accepted on real hardware, one Android phone and one iPhone,
