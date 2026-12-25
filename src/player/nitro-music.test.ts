@@ -54,6 +54,27 @@ describe('load', () => {
     expect(old).not.toBe(loadedList())
   })
 
+  it('loads even when tidying up the old playlists fails, and tries again at the next load', async () => {
+    await loaded('a')
+    queue.deletePlaylist.mockRejectedValueOnce(new Error('Playlist not found'))
+    await musicEngine.load([song('b')])
+    expect(fake.order()).toEqual(['b'])
+    await musicEngine.load([song('c')])
+    expect([...fake.native.playlists.keys()]).toEqual([loadedList()])
+  })
+
+  it('reports the pause a load ends in, even when the queue before it was paused too', async () => {
+    await loaded('a')
+    changeState('playing')
+    changeState('paused')
+    const loading = musicEngine.load([song('b')])
+    await musicEngine.pause()
+    await loading
+    expect(events.onState).toHaveBeenLastCalledWith('paused')
+    expect(events.onState).toHaveBeenCalledTimes(3)
+    expect(fake.native.playing).toBe(false)
+  })
+
   it('tells the library the format, and starts a new queue with every heart off', async () => {
     await musicEngine.load([{ ...song('a'), format: 'FLAC' }, song('b')])
     const [[, [first, second]]] = queue.addTracksToPlaylist.mock.calls
@@ -199,7 +220,10 @@ describe('events', () => {
     changeState('paused', 'end')
     changeState('playing')
     changeState('stopped', 'end')
-    expect(events.onState.mock.calls.flat()).toEqual(['playing', 'paused', 'ended', 'playing', 'ended'])
+    changeState('playing')
+    changeState('buffering', 'end')
+    changeState('paused')
+    expect(events.onState.mock.calls.flat()).toEqual(['playing', 'paused', 'ended', 'playing', 'ended', 'playing', 'ended'])
   })
 
   it('stays ended through the states iOS reports after the end', async () => {
@@ -402,6 +426,16 @@ describe('replaceSources', () => {
     expect(player.updateTracks).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'b', url: 'https://jf.example/b-new' })])
     changeTrack(native('b'))
     await until(() => player.updateTracks.mock.calls.length > 1)
+    expect(player.updateTracks).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'a', url: 'https://jf.example/a-new' })])
+  })
+
+  it('keeps the old address of a song whose new one the library refused, quietly, and offers it again', async () => {
+    await loaded('a', 'b')
+    await musicEngine.replaceSources({ a: 'https://jf.example/a-new' })
+    player.updateTracks.mockRejectedValueOnce(new Error('refused'))
+    changeTrack(native('b'))
+    await until(() => player.updateTracks.mock.calls.length > 1)
+    await musicEngine.replaceSources({ a: 'https://jf.example/a-new' })
     expect(player.updateTracks).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'a', url: 'https://jf.example/a-new' })])
   })
 

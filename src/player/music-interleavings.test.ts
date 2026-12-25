@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import { PlayerQueue, TrackPlayer } from 'react-native-nitro-player'
 
 import { createAccount, type Account } from '@/player/account'
@@ -76,10 +77,13 @@ async function scenario(seed: number, tracing: boolean) {
   // The native side: the shared fake, with every call held and the events the library would send.
   jest.clearAllMocks()
   jest.clearAllTimers()
-  const fake = fakeNitro()
+  // Each run plays on one platform, and now and then a native call refuses; the libraries refuse a deletion only when the
+  // playlist is gone already.
+  const platform = random() < 0.5 ? 'ios' : 'android'
+  Platform.OS = platform
+  const fake = fakeNitro({ platform, refuse: (call) => call !== 'deletePlaylist' && random() < 0.02, changeTrack, changeState })
   const state = fake.native
-  const { order, on } = fake
-  const trackOn = () => state.playlists.get(state.loaded ?? '')?.[state.index]
+  const { order, on, track: trackOn } = fake
   // The addresses the native side played, which started their conversions.
   const played = new Set<string>()
   const sounding = () => state.playing && trackOn() && played.add(trackOn()!.url)
@@ -94,8 +98,8 @@ async function scenario(seed: number, tracing: boolean) {
     if (state.playing !== playing) trace(`native ${state.playing ? 'plays' : 'pauses'}`)
     if (state.playing !== playing) changeState(state.playing ? 'playing' : 'paused', undefined)
   }
-  const held = <A extends unknown[], R>(mock: jest.Mock<Promise<R>, A>, own?: (...args: A) => Promise<R>) => {
-    const real = own ?? mock.getMockImplementation()!
+  const held = <A extends unknown[], R>(mock: jest.Mock<Promise<R>, A>) => {
+    const real = mock.getMockImplementation()!
     mock.mockImplementation((...args: A) =>
       hold(async () => {
         trace(`native ${mock.getMockName()} ${JSON.stringify(args).replace(/"url":"[^"]*"/g, '').slice(0, 80)}`)
@@ -106,15 +110,8 @@ async function scenario(seed: number, tracing: boolean) {
       }, native),
     )
   }
-  const move = (by: number) => async () => {
-    const next = state.index + by
-    if (next >= 0 && next < order().length) state.index = next
-  }
   for (const [name, mock] of Object.entries({ ...lists, ...player })) if (typeof mock === 'function' && 'mockName' in mock) (mock as jest.Mock).mockName(name)
-  for (const mock of [lists.createPlaylist, lists.deletePlaylist, lists.addTracksToPlaylist, lists.removeTracksFromPlaylist, lists.reorderTrackInPlaylist, lists.loadPlaylist, player.skipToIndex, player.play, player.pause, player.updateTracks] as jest.Mock[]) held(mock)
-  held(player.skipToNext as unknown as jest.Mock, move(1))
-  held(player.skipToPrevious as unknown as jest.Mock, move(-1))
-  held(player.seek as unknown as jest.Mock, async () => undefined)
+  for (const mock of [lists.createPlaylist, lists.deletePlaylist, lists.addTracksToPlaylist, lists.removeTracksFromPlaylist, lists.reorderTrackInPlaylist, lists.loadPlaylist, player.skipToIndex, player.skipToNext, player.skipToPrevious, player.seek, player.play, player.pause, player.updateTracks] as jest.Mock[]) held(mock)
 
   // Jellyfin and Constellarr: two connections; tokens expire, servers start redirecting, the linked user changes.
   let issued = 0
@@ -242,23 +239,8 @@ async function scenario(seed: number, tracing: boolean) {
     relink: () => connection && ((connection.userId = `${connection.name}-user${++issued}`), (connection.token = null)),
     expire: () => connection?.token && connection.expired.add(connection.token),
     redirect: () => connection && (connection.redirect = !connection.redirect),
-    fails: () => {
-      const track = trackOn()
-      if (!track) return
-      changeTrack(track, 'error')
-      return move(1)().then(() => (trackOn() && trackOn() !== track ? (sounding(), changeTrack(trackOn()!, undefined)) : undefined))
-    },
-    ends: () => {
-      if (!state.playing || !trackOn()) return
-      if (state.index < order().length - 1) {
-        state.index++
-        sounding()
-        changeTrack(trackOn()!, undefined)
-      } else {
-        state.playing = false
-        changeState('paused', 'end')
-      }
-    },
+    fails: () => (fake.fail(), sounding()),
+    ends: () => (fake.end(), sounding()),
     tick: () => {
       const track = trackOn()
       if (!state.playing || !track) return
@@ -305,7 +287,7 @@ async function scenario(seed: number, tracing: boolean) {
   const snapshot = queue.getSnapshot()
   const ids = order().map(keyOf)
   if (ids.join() !== snapshot.queue.map((e) => e.id).join()) problem(`the app shows ${snapshot.queue.length} songs, the engine holds ${ids.length}`)
-  else if (snapshot.queue.length > 0 && keyOf(on() ?? '') !== snapshot.current?.id) problem('the app and the engine are on different songs')
+  else if (snapshot.queue.length > 0 && keyOf(order()[state.index] ?? '') !== snapshot.current?.id) problem('the app and the engine are on different songs')
   if (state.playing && ids.length === 0) problem('plays with nothing queued')
   if (state.playing && quiet) problem('plays after the person asked for silence')
   if (state.playing && order().some((id) => !live(tokenOf(state.playlists.get(state.loaded!)!.find((t) => t.id === id)!.url)))) problem('plays for an account that has ended')

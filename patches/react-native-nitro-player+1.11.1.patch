@@ -1,3 +1,30 @@
+diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerPlayback.kt b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerPlayback.kt
+index a93c37a..a334048 100644
+--- a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerPlayback.kt
++++ b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerPlayback.kt
+@@ -31,6 +31,8 @@ internal fun TrackPlayerCore.playOnQueue() {
+     if (exo.playbackState == Player.STATE_IDLE && exo.mediaItemCount > 0) {
+         exo.prepare()
+     }
++    // After the end ExoPlayer ignores play; playing again starts the track it ended on from the beginning.
++    if (exo.playbackState == Player.STATE_ENDED) exo.seekToDefaultPosition(exo.currentMediaItemIndex)
+     exo.play()
+ }
+ 
+diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt
+index ea646a3..98ecabe 100644
+--- a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt
++++ b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt
+@@ -16,7 +16,8 @@ import com.margelo.nitro.nitroplayer.TrackPlayerState
+ internal const val MAX_CONSECUTIVE_SOURCE_ERRORS = 3
+ 
+ internal fun TrackPlayerCore.handlePlayerError(error: PlaybackException) {
+-    NitroPlayerLogger.log("TrackPlayer") { "Player error: ${error.errorCodeName} - ${error.message}" }
++    // The message can name the stream's address, which carries the token.
++    NitroPlayerLogger.log("TrackPlayer") { "Player error: ${error.errorCodeName} (${error.errorCode})" }
+     // Still waiting for its URL: updateTracks re-prepares it, skipping would cascade through the window
+     if (getCurrentTrack()?.url?.isEmpty() == true) {
+         checkUpcomingTracksForUrls(lookaheadCount, force = true)
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
 index 6f03f10..1bb9f59 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
@@ -127,10 +154,19 @@ index 4d1b2f4..e4416a2 100644
      let metrics = actualQueueMetrics()
      let playbackSpeed = currentPlaybackSpeed
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift
-index d45e7b0..8ca0cf7 100644
+index d45e7b0..d90a54f 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift
 +++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift
-@@ -215,7 +215,7 @@ extension TrackPlayerCore {
+@@ -210,12 +210,16 @@ extension TrackPlayerCore {
+     // interruption flag so a missed AVAudioSession `.ended` can't permanently
+     // wedge recovery off.
+     self.isInterrupted = false
++    // After the end the player holds no item, so playing again starts the track it ended on from the beginning.
++    if self.player?.currentItem == nil, currentTemporaryType == .none, currentTrackIndex >= 0, currentTrackIndex < currentTracks.count {
++      _ = rebuildQueueFromPlaylistIndex(index: currentTrackIndex)
++    }
+     if let player = self.player {
+       NitroPlayerLogger.log("TrackPlayerCore", "▶️ Player status: \(player.status.rawValue)")
        if let currentItem = player.currentItem {
          NitroPlayerLogger.log("TrackPlayerCore", "▶️ Current item status: \(currentItem.status.rawValue)")
          if let error = currentItem.error {
@@ -139,6 +175,19 @@ index d45e7b0..8ca0cf7 100644
          }
        }
        player.rate = Float(currentPlaybackSpeed)
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueue.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueue.swift
+index b0121f4..b5a2c0a 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueue.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueue.swift
+@@ -205,6 +205,8 @@ extension TrackPlayerCore {
+ 
+     // Case 2: Target is current - seek to beginning
+     if index == currentPos {
++      // After the end the player holds no item, and seeking one that is not there does nothing.
++      if player?.currentItem == nil { return rebuildQueueFromPlaylistIndex(index: index) }
+       player?.seek(to: .zero)
+       return true
+     }
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
 index a2d1e0e..5817d60 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
