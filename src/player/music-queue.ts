@@ -48,6 +48,10 @@ type Dependencies = {
   mayReach: (serverURL: string) => Promise<boolean>
   random?: () => number
   fetcher?: typeof fetch
+  // Called before the queue asks Jellyfin about songs and albums; what it returns takes the answer, favourites included.
+  reading?: () => (items: AudioItem[]) => void
+  // The person pressed the favourite button on the lock screen or notification for a song.
+  favourite?: (itemId: string, on: boolean) => void
 }
 
 export type MusicQueue = ReturnType<typeof createMusicQueue>
@@ -60,7 +64,7 @@ const loudnessWait = 300
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // The queue the app shows, kept in step with the engine's. It holds the Jellyfin sign-in only while something is queued.
-export function createMusicQueue({ engine, mayReach, random = Math.random, fetcher = fetch }: Dependencies) {
+export function createMusicQueue({ engine, mayReach, random = Math.random, fetcher = fetch, reading, favourite }: Dependencies) {
   let signIn: SignIn | null = null
   let snapshot: MusicSnapshot = { queue: [], index: -1, current: null, state: 'idle', shuffle: false, repeat: 'off', notice: null }
   let progress: MusicProgress = { position: 0, duration: 0 }
@@ -86,6 +90,9 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
   // queued entry was handed to the engine with.
   let items = new Map<string, AudioItem>()
   const handed = new Map<string, number | undefined>()
+  // Favourites by Jellyfin item, and what the engine shows for each queued entry.
+  let favourites: Record<string, boolean | undefined> = {}
+  const hearts = new Map<string, boolean>()
   let notices = 0
 
   const publish = (change: Partial<MusicSnapshot>) => {
@@ -143,10 +150,12 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
       const after = batches.at(-1) ?? Promise.resolve()
       batches.push(
         after.then(async () => {
+          const heard = reading?.()
           const songs = await audioItems(signedIn, ids.slice(i, i + batch), undefined, fetcher)
           const albums = [...new Set(songs.flatMap((song) => (song.AlbumId && !into.has(song.AlbumId) ? [song.AlbumId] : [])))]
           const found = albums.length ? await audioItems(signedIn, albums, undefined, fetcher) : []
           ;[...songs, ...found].forEach((item) => into.set(item.Id, item))
+          heard?.([...songs, ...found])
           if (into === items) level()
         }).catch(() => undefined),
       )
@@ -165,9 +174,21 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     }
     if (Object.keys(changed).length) engine.setVolumes(changed).catch(() => undefined)
   }
+  // Hands the engine each queued entry's favourite that changed, for the lock screen.
+  function heart() {
+    const changed: Record<string, boolean> = {}
+    for (const entry of snapshot.queue) {
+      const on = favourites[entry.itemId] ?? false
+      if (hearts.get(entry.id) === on || (!hearts.has(entry.id) && !on)) continue
+      changed[entry.id] = on
+      hearts.set(entry.id, on)
+    }
+    if (Object.keys(changed).length) engine.setFavourites(changed).catch(() => undefined)
+  }
   const handOver = (loaded: MusicTrack[]) => {
     loaded.forEach((track) => handed.set(track.id, track.volume))
     level()
+    heart()
   }
   const enter = (songs: Song[]) => songs.map((song): QueueEntry => ({ ...song, id: `${launch}-${++entries}`, converted: !playsOriginal(song.format) }))
   const shuffled = <T>(list: T[]) => {
@@ -185,6 +206,7 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     account = { session: null }
     items = new Map()
     handed.clear()
+    hearts.clear()
     approved = null
     unshuffled = null
     currentId = null
@@ -347,6 +369,12 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
       onState: (state) => publish({ state }),
       onProgress: (position, duration) => setProgress({ position, duration }),
       onError: (id) => void failed(id).catch(() => note('Music stopped, because a song could not play.')),
+      onFavourite: (id, on) => {
+        const entry = snapshot.queue.find((item) => item.id === id)
+        if (!entry) return
+        hearts.set(id, on)
+        favourite?.(entry.itemId, on)
+      },
     })
     return () => {
       stopReports()
@@ -358,6 +386,14 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
     start,
     // The connection the queue signs in through; null while signed out. Clearing the last one's music is the caller's.
     connect: (next: SignIn | null) => void (signIn = next),
+    // The sign-in the queue holds while music is queued, so other Jellyfin requests need not ask for one.
+    signedIn: () => account.session,
+    // Favourites by Jellyfin item, as every heart in the app shows them.
+    setFavourites: (next: Record<string, boolean | undefined>) => {
+      favourites = next
+      heart()
+    },
+    note,
     getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => {
       listeners.add(listener)

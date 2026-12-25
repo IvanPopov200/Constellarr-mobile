@@ -1,6 +1,9 @@
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, use, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 
-import { jellyfinSession } from '@/api/jellyfin'
+import { ApiError } from '@/api/client'
+import { jellyfinSession, saveFavourite } from '@/api/jellyfin'
+import { marksKey, reading, setFavourite, type Marks } from '@/player/favourite-marks'
 import { createMusicQueue, type MusicQueue } from '@/player/music-queue'
 import { musicEngine } from '@/player/nitro-music'
 import { maySendSecret } from '@/session/consent'
@@ -13,8 +16,26 @@ const MusicContext = createContext<MusicQueue | null>(null)
 // One queue for the app, mounted above the routes, so music outlives every screen.
 export function MusicProvider({ children }: { children: ReactNode }) {
   const { client } = useSession()
-  const [queue] = useState(() => createMusicQueue({ engine: musicEngine, mayReach: (serverURL) => maySendSecret(serverURL, 'Jellyfin sign-in') }))
+  const queries = useQueryClient()
+  const [queue] = useState(() => {
+    const created = createMusicQueue({
+      engine: musicEngine,
+      mayReach: (serverURL) => maySendSecret(serverURL, 'Jellyfin sign-in'),
+      reading: () => reading(queries),
+      // A press on the lock screen saves with the queue's own sign-in, which it has while the song is queued.
+      favourite: (itemId, on) =>
+        void setFavourite(queries, itemId, on, async (wanted) => {
+          const session = created.signedIn()
+          if (!session) throw new ApiError('unauthorized', 'Connect to your server to save favourites.')
+          return saveFavourite(session, itemId, wanted)
+        }).catch((error: unknown) => created.note(error instanceof ApiError ? error.message : 'Jellyfin did not save the favourite. Try again.')),
+    })
+    return created
+  })
   useEffect(() => queue.start(), [queue])
+  // The lock screen's heart follows the hearts on screen.
+  const { data: marks } = useQuery<Marks>({ queryKey: marksKey, queryFn: skipToken })
+  useEffect(() => queue.setFavourites(marks ?? {}), [marks, queue])
   // Signing out, or switching to another server or account, ends the music of the last one.
   useEffect(() => {
     queue.connect(client && (() => jellyfinSession(client)))
@@ -23,7 +44,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   return <MusicContext value={queue}>{children}</MusicContext>
 }
 
-function useQueue() {
+export function useQueue() {
   const queue = use(MusicContext)
   if (!queue) throw new Error('useMusic needs a MusicProvider above it')
   return queue

@@ -12,6 +12,7 @@ function fakeEngine() {
     onState: (state) => subscribers.forEach((e) => e.onState?.(state)),
     onProgress: (position, duration) => subscribers.forEach((e) => e.onProgress?.(position, duration)),
     onError: (id, message) => subscribers.forEach((e) => e.onError?.(id, message)),
+    onFavourite: (id, on) => subscribers.forEach((e) => e.onFavourite?.(id, on)),
   }
   const state = { ids: [] as string[], sources: {} as Record<string, string> }
   const track = (tracks: MusicTrack[]) => tracks.forEach((t) => (state.sources[t.id] = t.source))
@@ -28,6 +29,7 @@ function fakeEngine() {
     arrange: jest.fn(async (ids: string[]) => void (state.ids = ids)),
     replaceSources: jest.fn(async (sources: Record<string, string>) => void Object.assign(state.sources, sources)),
     setVolumes: jest.fn(async (_volumes: Record<string, number>) => undefined),
+    setFavourites: jest.fn(async (_favourites: Record<string, boolean>) => undefined),
     clear: jest.fn(async () => void (state.ids = [])),
     play: jest.fn(async () => undefined),
     pause: jest.fn(async () => undefined),
@@ -61,7 +63,7 @@ const songs = (...keys: string[]) => keys.map((key) => song(key))
 
 let tokens = 0
 // library is what Jellyfin knows about songs and albums, answered after late milliseconds.
-function setup({ random = (): number => 0.5, library = [] as AudioItem[], late = 0 } = {}) {
+function setup({ random = (): number => 0.5, library = [] as AudioItem[], late = 0, heard = jest.fn((_items: AudioItem[]) => undefined), favourite = jest.fn() } = {}) {
   const fake = fakeEngine()
   const signIn = jest.fn(async () => ({ serverURL: 'http://jf.example', userId: 'u1', accessToken: `token-${++tokens}` }))
   const mayReach = jest.fn(async () => true)
@@ -72,12 +74,12 @@ function setup({ random = (): number => 0.5, library = [] as AudioItem[], late =
     await new Promise((resolve) => setTimeout(resolve, late))
     return new Response(JSON.stringify({ Items: library.filter((item) => ids.includes(item.Id)) }))
   })
-  const queue = createMusicQueue({ engine: fake.engine, mayReach, random, fetcher: fetcher as unknown as typeof fetch })
+  const queue = createMusicQueue({ engine: fake.engine, mayReach, random, fetcher: fetcher as unknown as typeof fetch, reading: () => heard, favourite })
   queue.connect(signIn)
   queue.start()
   const keys = () => queue.getSnapshot().queue.map((entry) => entry.key)
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
-  return { ...fake, queue, signIn, mayReach, fetcher, keys, flush, music: queue.actions }
+  return { ...fake, queue, signIn, mayReach, fetcher, keys, flush, heard, favourite, music: queue.actions }
 }
 
 describe('music queue', () => {
@@ -315,6 +317,36 @@ describe('music queue', () => {
       ['/Progress', renewed, 'jf-1'],
       ['/Stopped', renewed, 'jf-1'],
     ])
+  })
+
+  describe('favourites', () => {
+    it('hands on what Jellyfin says about queued songs and albums, and lends its sign-in only while music is queued', async () => {
+      const library = [{ Id: 'jf-1', AlbumId: 'jb', UserData: { IsFavorite: true } }, { Id: 'jb', UserData: { IsFavorite: false } }]
+      const { queue, music, heard } = setup({ library })
+      expect(queue.signedIn()).toBeNull()
+      await music.play(songs('1'))
+      expect(heard).toHaveBeenCalledWith(library)
+      expect(queue.signedIn()).toMatchObject({ accessToken: expect.stringMatching(/^token-/) })
+      await music.clear()
+      expect(queue.signedIn()).toBeNull()
+    })
+
+    it('shows each queued copy of a song as a favourite on the lock screen, and hands a press there up by its Jellyfin item', async () => {
+      const { queue, music, engine, emit, favourite } = setup()
+      queue.setFavourites({ 'jf-1': true })
+      await music.play(songs('1', '2', '1'))
+      const [first, second, again] = queue.getSnapshot().queue
+      expect(engine.setFavourites).toHaveBeenCalledWith({ [first.id]: true, [again.id]: true })
+      engine.setFavourites.mockClear()
+      queue.setFavourites({ 'jf-1': true, 'jf-2': true })
+      expect(engine.setFavourites).toHaveBeenCalledWith({ [second.id]: true })
+      emit().onFavourite(again.id, false)
+      expect(favourite).toHaveBeenCalledWith('jf-1', false)
+      // Jellyfin refused: the hearts go back, and the one the press flipped is shown again.
+      engine.setFavourites.mockClear()
+      queue.setFavourites({ 'jf-1': true, 'jf-2': true })
+      expect(engine.setFavourites).toHaveBeenCalledWith({ [again.id]: true })
+    })
   })
 
   describe('loudness', () => {

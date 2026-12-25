@@ -4,7 +4,7 @@ import type { MusicEngine, MusicEvents, MusicState, MusicTrack, RepeatMode } fro
 import { redact } from '@/player/redact'
 
 // key is the library's id for the entry: the queue id, until a failed track returns under a fresh one.
-type Entry = MusicTrack & { key: string }
+type Entry = MusicTrack & { key: string; favourite?: boolean }
 
 const repeats: Record<RepeatMode, NitroRepeat> = { off: 'off', all: 'Playlist', one: 'track' }
 
@@ -37,6 +37,17 @@ const item = ({ key, title, artist, album, duration, source, artworkURL }: Entry
 })
 
 const entry = (key: string) => queue.find((e) => e.key === key)
+
+// One favourite toggle beside the system's controls: a heart in Android's notification and lock screen, and the system's like
+// command on iOS, which iOS 27 draws as a star on the Lock Screen and in Control Center. Its state is kept per track.
+const favourite = 'favourite'
+TrackPlayer.configure({
+  notificationButtons: {
+    android: [{ id: favourite, title: 'Favourite', icon: 'heart', activeIcon: 'heart_filled' }],
+    ios: { lockScreen: [{ id: favourite, title: 'Favourite', command: 'like' }] },
+  },
+}).catch(() => undefined)
+const showFavourite = ({ key, favourite: isActive = false }: Entry) => TrackPlayer.setNotificationButtonState({ buttonId: favourite, trackIds: [key], isActive })
 
 // The library has one volume for the whole player, so each track's is set as it starts, and only when it differs, which leaves
 // an album's gapless joins untouched. A fade steps evenly in decibels.
@@ -93,6 +104,13 @@ TrackPlayer.onPlaybackProgressChange((seconds, duration) => {
   position = seconds
   const known = Number.isFinite(duration) && duration > 0 ? duration : (queue.find((e) => e.id === current)?.duration ?? 0)
   each((events) => events.onProgress?.(seconds, known))
+})
+
+TrackPlayer.onNotificationButtonPress((buttonId, track, { isActive }) => {
+  const pressed = entry(track.id)
+  if (buttonId !== favourite || !pressed) return
+  pressed.favourite = isActive ?? !pressed.favourite
+  each((events) => events.onFavourite?.(pressed.id, pressed.favourite ?? false))
 })
 
 // The library tells only that playback failed, never why, so the message is ours.
@@ -175,6 +193,12 @@ export const musicEngine: MusicEngine = {
     const playing = queue.find((e) => e.id === current)
     if (playing && volumes[playing.id] !== undefined) setLevel(playing.volume, fadeTime)
   }),
+  setFavourites: guarded(async (favourites) => {
+    for (const e of queue.filter((e) => favourites[e.id] !== undefined)) {
+      e.favourite = favourites[e.id]
+      showFavourite(e)
+    }
+  }),
   replaceSources: guarded(async (sources) => {
     const changed = queue.filter((e) => sources[e.id] !== undefined && sources[e.id] !== e.source)
     changed.forEach((e) => (e.source = sources[e.id]))
@@ -186,6 +210,7 @@ export const musicEngine: MusicEngine = {
     retry.key = `${retry.id}~${++generation}`
     failed = null
     await PlayerQueue.addTracksToPlaylist(live(), [item(retry)], queue.indexOf(retry) + 1)
+    showFavourite(retry)
     await PlayerQueue.removeTracksFromPlaylist(live(), [old])
     if (resume > 0) await TrackPlayer.seek(resume)
     if (play) await TrackPlayer.play()

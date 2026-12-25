@@ -1,15 +1,17 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Modal, StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
 import { needs } from '@/api/jellyfin'
 import { playbackNote, usePlaybackSupported } from '@/features/library/queries'
-import { useMusic, type Song } from '@/player'
+import { useFavourite, useMusic, type Song } from '@/player'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
+import { useFavouriteToggle } from '@/ui/favourite-button'
 import { Icon } from '@/ui/icon'
 import { JellyfinPassword } from '@/ui/jellyfin-password'
+import { Menu, type MenuItem } from '@/ui/menu'
 import { Text } from '@/ui/text'
 
 // One music action at a time on a page: which control is busy, and the failure with its way forward, the Jellyfin password
@@ -54,7 +56,8 @@ export type MusicActions = ReturnType<typeof useMusicActions>
 
 // Play in order and Shuffle over songs loaded on press. A server that cannot stream, or an account that may not, gets them
 // disabled with the reason, as film pages do.
-export function PlayControls({ title, actions, songs, note }: { title: string; actions: MusicActions; songs: () => Promise<Song[]>; note?: string }) {
+// accessory sits at the end of the buttons' row, such as the album's heart.
+export function PlayControls({ title, actions, songs, note, accessory }: { title: string; actions: MusicActions; songs: () => Promise<Song[]>; note?: string; accessory?: ReactNode }) {
   const music = useMusic()
   const supported = usePlaybackSupported('music')
   const start = (shuffle: boolean) => actions.run(shuffle ? 'shuffle' : 'play', async () => music.play(await songs(), { shuffle }))
@@ -83,6 +86,7 @@ export function PlayControls({ title, actions, songs, note }: { title: string; a
             onPress={() => void start(true)}
           />
         </View>
+        {accessory}
       </View>
       {supported && supported !== 'supported' ? (
         <Text variant="label" tone="mutedForeground">
@@ -98,9 +102,30 @@ export function PlayControls({ title, actions, songs, note }: { title: string; a
   )
 }
 
+// A song's menu, the same wherever it is listed; more adds what only that place offers.
+export function SongMenu({ song, actions, more = [] }: { song: Song; actions: MusicActions; more?: MenuItem[] }) {
+  const music = useMusic()
+  const favourite = useFavourite(song.itemId)
+  const { toggle, problem } = useFavouriteToggle()
+  return (
+    <>
+      <Menu
+        title={song.title}
+        items={[
+          { label: 'Play next', onPress: () => void actions.run(song.key, () => music.playNext([song])) },
+          { label: 'Add to queue', onPress: () => void actions.run(song.key, () => music.addToQueue([song])) },
+          { label: favourite ? 'Remove from favourites' : 'Add to favourites', onPress: () => toggle(song.itemId) },
+          ...more,
+        ]}
+      />
+      {problem}
+    </>
+  )
+}
+
 const styles = StyleSheet.create({
   controls: { gap: space.sm },
-  buttons: { flexDirection: 'row', gap: space.sm },
+  buttons: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   button: { flex: 1 },
   sheet: { flex: 1, backgroundColor: colors.background },
 })

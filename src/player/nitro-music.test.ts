@@ -11,10 +11,12 @@ const player = jest.mocked(Player)
 const changeTrack = player.onChangeTrack.mock.calls[0][0]
 const changeState = player.onPlaybackStateChange.mock.calls[0][0]
 const progress = player.onPlaybackProgressChange.mock.calls[0][0]
+const press = player.onNotificationButtonPress.mock.calls[0][0]
+const buttons = player.configure.mock.calls[0][0]
 
 const song = (id: string): MusicTrack => ({ id, title: `Song ${id}`, artist: 'Artist', album: 'Album', duration: 20, source: `https://jf.example/Audio/${id}?ApiKey=secret` })
 const native = (id: string) => ({ id }) as TrackItem
-const events = { onTrack: jest.fn(), onState: jest.fn(), onProgress: jest.fn(), onError: jest.fn() }
+const events = { onTrack: jest.fn(), onState: jest.fn(), onProgress: jest.fn(), onError: jest.fn(), onFavourite: jest.fn() }
 let unsubscribe = () => {}
 let playlists = 0
 
@@ -179,6 +181,32 @@ describe('commands', () => {
   it('keeps addresses out of rejected commands', async () => {
     player.play.mockRejectedValueOnce(new Error('Could not open https://jf.example/Audio/a?ApiKey=secret'))
     await expect(musicEngine.play()).rejects.toThrow('Could not open the stream')
+  })
+})
+
+describe('favourites', () => {
+  it('offers a heart on Android and the like command on iOS', () => {
+    expect(buttons.notificationButtons).toEqual({
+      android: [{ id: 'favourite', title: 'Favourite', icon: 'heart', activeIcon: 'heart_filled' }],
+      ios: { lockScreen: [{ id: 'favourite', title: 'Favourite', command: 'like' }] },
+    })
+  })
+
+  it('shows each track’s favourite, again under a failed track’s fresh id, and reports presses by queue id', async () => {
+    await loaded('a', 'b')
+    await musicEngine.setFavourites({ a: true, gone: true })
+    expect(player.setNotificationButtonState.mock.calls).toEqual([[{ buttonId: 'favourite', trackIds: ['a'], isActive: true }]])
+    changeState('paused', 'error')
+    await musicEngine.replaceSources({ a: 'https://jf.example/fresh' })
+    const fresh = queue.addTracksToPlaylist.mock.calls[0][1][0].id
+    expect(player.setNotificationButtonState).toHaveBeenLastCalledWith({ buttonId: 'favourite', trackIds: [fresh], isActive: true })
+    press('favourite', native(fresh), { isActive: false })
+    press('favourite', native('b'), {})
+    press('other', native('b'), { isActive: true })
+    expect(events.onFavourite.mock.calls).toEqual([
+      ['a', false],
+      ['b', true],
+    ])
   })
 })
 

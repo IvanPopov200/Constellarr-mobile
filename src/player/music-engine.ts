@@ -30,6 +30,8 @@ export type MusicEvents = {
   onProgress?: (position: number, duration: number) => void
   // The message names no address, so it is safe to show and log. The engine stays on the track; the queue decides what is next.
   onError?: (id: string, message: string) => void
+  // The favourite button on the lock screen or notification was pressed for a track; on is what the person asked for.
+  onFavourite?: (id: string, on: boolean) => void
 }
 
 export type MusicEngine = {
@@ -45,6 +47,8 @@ export type MusicEngine = {
   // New volumes for queued tracks, as their loudness arrives or the queue around them changes. Each track takes its volume as
   // it starts; the current one fades to a new one instead of jumping.
   setVolumes: (volumes: Record<string, number>) => Promise<void>
+  // Whether the lock screen and notification show queued tracks as favourites; tracks start as not.
+  setFavourites: (favourites: Record<string, boolean>) => Promise<void>
   // Stops, empties the queue, leaves the lock screen, and removes what the engine keeps on disk.
   clear: () => Promise<void>
   play: () => Promise<void>

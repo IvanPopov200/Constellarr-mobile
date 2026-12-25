@@ -1,0 +1,74 @@
+import { useState } from 'react'
+import { Modal, Pressable, StyleSheet, View } from 'react-native'
+
+import { ApiError } from '@/api/client'
+import { needs } from '@/api/jellyfin'
+import { useFavourite, useToggleFavourite } from '@/player'
+import { colors } from '@/theme/tokens'
+import { notify } from '@/ui/confirm'
+import { Icon } from '@/ui/icon'
+import { JellyfinPassword } from '@/ui/jellyfin-password'
+
+// Turns a song's or album's favourite on or off. A refusal is told in an alert, after the heart has gone back; the Jellyfin
+// password step opens as a sheet, rendered by whoever shows problem, and tries the press again once Constellarr has it.
+export function useFavouriteToggle() {
+  const toggleFavourite = useToggleFavourite()
+  const [password, setPassword] = useState<{ note: string; retry: () => void }>()
+  const toggle = (itemId: string) =>
+    void toggleFavourite(itemId).catch((error: unknown) => {
+      if (needs(error, 'passwordRequired')) setPassword({ note: error.message, retry: () => toggle(itemId) })
+      else notify('Favourites did not change', error instanceof ApiError ? error.message : 'Jellyfin did not save the change. Try again.')
+    })
+  const close = () => setPassword(undefined)
+  const problem = password && (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+      <View style={styles.sheet}>
+        <JellyfinPassword
+          note={password.note}
+          onConnected={() => {
+            close()
+            password.retry()
+          }}
+          onClose={close}
+        />
+      </View>
+    </Modal>
+  )
+  return { toggle, problem }
+}
+
+// The heart for a Jellyfin song or album, for an album page, Now Playing, or anywhere else. Faint while its state is unknown,
+// which a press reads first.
+export function FavouriteButton({ itemId, title, size = 22 }: { itemId: string; title: string; size?: number }) {
+  const favourite = useFavourite(itemId)
+  const { toggle, problem } = useFavouriteToggle()
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Favourite ${title}`}
+        accessibilityState={{ selected: favourite === true }}
+        hitSlop={10}
+        onPress={() => toggle(itemId)}
+        style={({ pressed }) => pressed && styles.pressed}>
+        <Icon ios={favourite ? 'heart.fill' : 'heart'} android={favourite ? 'favorite' : 'favorite_border'} size={size} tone={favourite === undefined ? 'faintForeground' : 'foreground'} />
+      </Pressable>
+      {problem}
+    </>
+  )
+}
+
+// A small mark beside a favourite in a list.
+export function FavouriteMark({ itemId }: { itemId: string }) {
+  const favourite = useFavourite(itemId)
+  return favourite ? (
+    <View accessible accessibilityLabel="Favourite">
+      <Icon ios="heart.fill" android="favorite" size={12} tone="mutedForeground" />
+    </View>
+  ) : null
+}
+
+const styles = StyleSheet.create({
+  pressed: { opacity: 0.6 },
+  sheet: { flex: 1, backgroundColor: colors.background },
+})

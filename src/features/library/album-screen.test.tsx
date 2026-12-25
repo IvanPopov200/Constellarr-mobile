@@ -21,8 +21,8 @@ jest.mock('expo-router', () => ({
   useLocalSearchParams: () => mockParams,
   useRouter: () => ({ push: jest.fn() }),
 }))
-const mockMusic = { current: null as { albumId: string; key: string } | null, play: jest.fn(async () => undefined), playNext: jest.fn(), addToQueue: jest.fn() }
-jest.mock('@/player', () => ({ useMusic: () => mockMusic }))
+const mockMusic = { current: null as { albumId: string; itemId: string } | null, play: jest.fn(async () => undefined), playNext: jest.fn(), addToQueue: jest.fn() }
+jest.mock('@/player', () => ({ useMusic: () => mockMusic, useFavourite: () => undefined, useFavouriteMarks: () => undefined, useToggleFavourite: () => jest.fn() }))
 jest.mock('@/features/library/queries', () => ({ ...jest.requireActual('@/features/library/queries'), usePlaybackSupported: () => 'supported' }))
 jest.mock('@/api/music', () => ({
   ...jest.requireActual('@/api/music'),
