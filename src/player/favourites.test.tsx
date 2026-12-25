@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
-import type { ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { Platform, Pressable } from 'react-native'
 
 import { ApiError } from '@/api/client'
@@ -50,12 +50,13 @@ jest.mock('@/player/nitro-music', () => ({
   },
 }))
 
-// Jellyfin on the other end: which items are favourites, whether it refuses writes, and what it waits for before answering one.
-const jellyfin = { held: new Set<string>(), refuse: false, gate: Promise.resolve(), reads: Promise.resolve() }
+// Jellyfin on the other end: which items are favourites, whether it refuses writes, and what it waits for before answering one;
+// readsFrom holds the reads of one server only.
+const jellyfin = { held: new Set<string>(), refuse: false, gate: Promise.resolve(), reads: Promise.resolve(), readsFrom: {} as Record<string, Promise<void>> }
 const fetcher = jest.fn(async (url: string, init?: RequestInit) => {
-  const { pathname, searchParams } = new URL(url)
+  const { host, pathname, searchParams } = new URL(url)
   const json = (body: unknown) => new Response(JSON.stringify(body))
-  if (pathname === '/Items') await jellyfin.reads
+  if (pathname === '/Items') await Promise.all([jellyfin.reads, jellyfin.readsFrom[host]])
   if (pathname === '/Items') return json({ Items: (searchParams.get('ids') ?? '').split(',').map((Id) => ({ Id, UserData: { IsFavorite: jellyfin.held.has(Id) } })) })
   if (pathname.startsWith('/UserFavoriteItems/')) {
     await jellyfin.gate
@@ -68,8 +69,13 @@ const fetcher = jest.fn(async (url: string, init?: RequestInit) => {
   return new Response(null, { status: 204 })
 })
 
-const signIn = (serverURL = 'https://jf.example') => ({ get: jest.fn(async () => ({ serverURL, userId: 'u1', accessToken: 'jf-token' })) })
+const signIn = (serverURL = 'https://jf.example', accessToken = 'jf-token') => ({ get: jest.fn(async () => ({ serverURL, userId: 'u1', accessToken })) })
 const writes = () => fetcher.mock.calls.filter(([url]) => url.includes('/UserFavoriteItems/')).map(([url, init]) => `${init?.method} ${new URL(url).pathname}`)
+const writesTo = () => fetcher.mock.calls.filter(([url]) => url.includes('/UserFavoriteItems/')).map(([url, init]) => `${init?.method} ${new URL(url).host} ${/Token="([^"]+)"/.exec(String((init?.headers as Record<string, string>).Authorization))?.[1]}`)
+const held = () => {
+  let release = () => {}
+  return { gate: new Promise<void>((resolve) => (release = resolve)), release: () => act(async () => release()) }
+}
 const reads = () => fetcher.mock.calls.filter(([url]) => new URL(url).pathname === '/Items')
 const selected = (label: string) => screen.getByLabelText(label).props.accessibilityState?.selected
 const song: Song = { key: 's1', title: 'Alpha', artist: 'Band', album: 'First', duration: 200, cover: null, itemId: 's1', albumItemId: 'jb1', format: 'flac', lossless: true, albumId: 'b1', artistId: 'a1' }
@@ -80,6 +86,7 @@ function Page({ show = true }: { show?: boolean }) {
   return (
     <>
       <Pressable accessibilityLabel="Play Alpha" onPress={() => void music.play([song])} />
+      <Pressable accessibilityLabel="Clear" onPress={() => void music.clear()} />
       {show && <FavouriteButton itemId="s1" title="Alpha" />}
       {show && <FavouriteButton itemId="s1" title="Alpha in the menu" />}
     </>
@@ -99,6 +106,7 @@ beforeEach(() => {
   jellyfin.refuse = false
   jellyfin.gate = Promise.resolve()
   jellyfin.reads = Promise.resolve()
+  jellyfin.readsFrom = {}
   mockSession.client = signIn()
 })
 
@@ -205,5 +213,71 @@ describe('favourites', () => {
     await waitFor(() => expect(mockEngine.clear).toHaveBeenCalled())
     await act(async () => mockSubscribers.forEach((events) => events.onFavourite?.(entry.id, true)))
     expect(writes()).toHaveLength(1)
+  })
+
+  describe('accounts', () => {
+    const signOut = async (rerender: (tree: ReactElement) => Promise<void>) => {
+      mockSession.client = null
+      await rerender(tree(<Page show={false} />))
+      // As the session does when the connection changes.
+      queries.clear()
+    }
+
+    it('sends nothing to the next account for a press whose read was still out when the person signed out', async () => {
+      mockSession.client = signIn('http://203.0.113.5:8096', 'token-a')
+      const { rerender } = await render(tree(<Page />))
+      await waitFor(() => expect(mockSession.client?.get).toHaveBeenCalled())
+      const read = held()
+      jellyfin.readsFrom['203.0.113.5:8096'] = read.gate
+      await fireEvent.press(screen.getByLabelText('Favourite Alpha'))
+      await waitFor(() => expect(reads()).toHaveLength(1))
+      await signOut(rerender)
+      mockSession.client = signIn('https://jf-b.example', 'token-b')
+      await rerender(tree(<Page />))
+      await fireEvent.press(screen.getByLabelText('Play Alpha'))
+      await waitFor(() => expect(selected('Favourite Alpha')).toBe(true))
+      await read.release()
+      await act(async () => await new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(writesTo()).toEqual([])
+      expect(selected('Favourite Alpha')).toBe(true)
+      expect(notify).not.toHaveBeenCalled()
+    })
+
+    it('lets a slow write for the last account change nothing on the next one’s screen', async () => {
+      mockSession.client = signIn('https://jf-a.example', 'token-a')
+      const { rerender } = await render(tree(<Page />))
+      await waitFor(() => expect(selected('Favourite Alpha')).toBe(true))
+      const write = held()
+      jellyfin.gate = write.gate
+      await fireEvent.press(screen.getByLabelText('Favourite Alpha'))
+      await waitFor(() => expect(writes()).toHaveLength(1))
+      await signOut(rerender)
+      mockSession.client = signIn('https://jf-b.example', 'token-b')
+      await rerender(tree(<Page />))
+      await waitFor(() => expect(selected('Favourite Alpha')).toBe(true))
+      await write.release()
+      await act(async () => await new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(selected('Favourite Alpha')).toBe(true)
+      expect(selected('Favourite Alpha in the menu')).toBe(true)
+      expect(writesTo()).toEqual(['DELETE jf-a.example token-a'])
+      expect(notify).not.toHaveBeenCalled()
+    })
+
+    it('still saves a heart pressed just before the queue is cleared, with the queue’s sign-in', async () => {
+      mockSession.client = signIn('https://jf-a.example', 'queue-token')
+      await render(tree(<Page />))
+      await fireEvent.press(screen.getByLabelText('Play Alpha'))
+      await waitFor(() => expect(mockEngine.setFavourites).toHaveBeenCalled())
+      const write = held()
+      jellyfin.gate = write.gate
+      mockSession.client.get.mockResolvedValue({ serverURL: 'https://jf-a.example', userId: 'u1', accessToken: 'later-token' })
+      await fireEvent.press(screen.getByLabelText('Favourite Alpha'))
+      await fireEvent.press(screen.getByLabelText('Clear'))
+      await waitFor(() => expect(mockEngine.clear).toHaveBeenCalled())
+      await write.release()
+      await waitFor(() => expect(writesTo()).toEqual(['DELETE jf-a.example queue-token']))
+      await waitFor(() => expect(selected('Favourite Alpha')).toBe(false))
+      expect(jellyfin.held.has('s1')).toBe(false)
+    })
   })
 })
