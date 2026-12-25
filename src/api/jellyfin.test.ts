@@ -85,9 +85,9 @@ describe('favourites', () => {
 
   it('adds with POST and removes with DELETE, following no redirect, and reads what Jellyfin holds', async () => {
     const fetcher = answer({ IsFavorite: true })
-    await expect(saveFavourite(session, 'it 1', true, fetcher as unknown as typeof fetch)).resolves.toBe(true)
+    await expect(saveFavourite(session, 'it 1', true, undefined, fetcher as unknown as typeof fetch)).resolves.toBe(true)
     fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ IsFavorite: false })))
-    await expect(saveFavourite(session, 'it1', false, fetcher as unknown as typeof fetch)).resolves.toBe(false)
+    await expect(saveFavourite(session, 'it1', false, undefined, fetcher as unknown as typeof fetch)).resolves.toBe(false)
     expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method, init?.redirect])).toEqual([
       ['https://jf.example/UserFavoriteItems/it%201?userId=u1', 'POST', 'manual'],
       ['https://jf.example/UserFavoriteItems/it1?userId=u1', 'DELETE', 'manual'],
@@ -96,7 +96,7 @@ describe('favourites', () => {
 
   it('refuses without the token in the error', async () => {
     const fetcher = jest.fn(async () => new Response('', { status: 500 }))
-    const error = await saveFavourite(session, 'it1', true, fetcher as unknown as typeof fetch).catch((caught: Error) => caught)
+    const error = await saveFavourite(session, 'it1', true, undefined, fetcher as unknown as typeof fetch).catch((caught: Error) => caught)
     expect(error).toMatchObject({ message: 'Jellyfin answered 500.' })
     expect(JSON.stringify(error)).not.toContain('jf_secret')
   })

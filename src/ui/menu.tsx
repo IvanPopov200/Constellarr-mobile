@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Modal, Pressable, StyleSheet, View } from 'react-native'
+import { Modal, Platform, Pressable, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { colors, radius, space } from '@/theme/tokens'
@@ -11,24 +11,35 @@ import { Text } from '@/ui/text'
 export type MenuItem = { label: string; onPress: () => void; destructive?: boolean }
 
 // Secondary actions behind an ellipsis, in a sheet from the bottom of the screen; title names what they act on. action sits beside
-// the title, the place for a song's favourite button.
-export function Menu({ title, items, action }: { title: string; items: MenuItem[]; action?: ReactNode }) {
+// the title, the place for a song's favourite button; it gets close, whose then runs once the sheet has gone, so it can open a
+// sheet of its own, which iOS will not show over this one.
+export function Menu({ title, items, action }: { title: string; items: MenuItem[]; action?: (close: (then?: () => void) => void) => ReactNode }) {
   const [open, setOpen] = useState(false)
   const { bottom } = useSafeAreaInsets()
-  const close = () => setOpen(false)
+  const [after, setAfter] = useState<{ then: () => void }>()
+  const dismissed = () => {
+    setAfter(undefined)
+    after?.then()
+  }
+  const close = (then?: () => void) => {
+    setOpen(false)
+    // Only iOS tells when a modal has finished going.
+    if (then && Platform.OS !== 'ios') then()
+    else if (then) setAfter({ then })
+  }
   return (
     <>
       <Pressable accessibilityRole="button" accessibilityLabel={`More for ${title}`} hitSlop={12} onPress={() => setOpen(true)} style={({ pressed }) => pressed && styles.pressed}>
         <Icon ios="ellipsis" android="more_horiz" size={16} tone="mutedForeground" />
       </Pressable>
-      <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
-        <Pressable accessibilityLabel="Close" style={styles.backdrop} onPress={close} />
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => close()} onDismiss={dismissed}>
+        <Pressable accessibilityLabel="Close" style={styles.backdrop} onPress={() => close()} />
         <View style={[styles.sheet, { paddingBottom: bottom + space.lg }]}>
           <View style={styles.header}>
             <Text variant="section" numberOfLines={1} style={styles.title}>
               {title}
             </Text>
-            {action}
+            {action?.(close)}
           </View>
           <List>
             {items.map((item) => (
@@ -43,7 +54,7 @@ export function Menu({ title, items, action }: { title: string; items: MenuItem[
               />
             ))}
           </List>
-          <Button label="Cancel" variant="outline" onPress={close} />
+          <Button label="Cancel" variant="outline" onPress={() => close()} />
         </View>
       </Modal>
     </>

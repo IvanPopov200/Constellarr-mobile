@@ -10,13 +10,14 @@ import { Icon } from '@/ui/icon'
 import { JellyfinPassword } from '@/ui/jellyfin-password'
 
 // Turns a song's or album's favourite on or off. A refusal is told in an alert, after the heart has gone back; the Jellyfin
-// password step opens as a sheet and tries the press again once Constellarr has it.
-function useFavouriteToggle() {
+// password step opens as a sheet, problem, and tries the press again once Constellarr has it. A heart inside another sheet
+// passes beforeAsking, which closes that sheet and then asks, since iOS shows no sheet over a sheet.
+export function useFavouriteToggle() {
   const toggleFavourite = useToggleFavourite()
   const [password, setPassword] = useState<{ note: string; retry: () => void }>()
-  const toggle = (itemId: string) =>
+  const toggle = (itemId: string, beforeAsking = (ask: () => void) => ask()): void =>
     void toggleFavourite(itemId).catch((error: unknown) => {
-      if (needs(error, 'passwordRequired')) setPassword({ note: error.message, retry: () => toggle(itemId) })
+      if (needs(error, 'passwordRequired')) beforeAsking(() => setPassword({ note: error.message, retry: () => toggle(itemId) }))
       else notify('Favourites did not change', error instanceof ApiError ? error.message : 'Jellyfin did not save the change. Try again.')
     })
   const close = () => setPassword(undefined)
@@ -38,8 +39,8 @@ function useFavouriteToggle() {
 }
 
 // The heart for a Jellyfin song or album, for an album page, Now Playing, or anywhere else. Faint while its state is unknown,
-// which a press reads first.
-export function FavouriteButton({ itemId, title, size = 22 }: { itemId: string; title: string; size?: number }) {
+// which a press reads first. onPress replaces its own toggle, for a heart whose password step must open elsewhere.
+export function FavouriteButton({ itemId, title, size = 22, onPress }: { itemId: string; title: string; size?: number; onPress?: () => void }) {
   const favourite = useFavourite(itemId)
   const { toggle, problem } = useFavouriteToggle()
   return (
@@ -49,7 +50,7 @@ export function FavouriteButton({ itemId, title, size = 22 }: { itemId: string; 
         accessibilityLabel={`Favourite ${title}`}
         accessibilityState={{ selected: favourite === true }}
         hitSlop={10}
-        onPress={() => toggle(itemId)}
+        onPress={onPress ?? (() => toggle(itemId))}
         style={({ pressed }) => pressed && styles.pressed}>
         <Icon ios={favourite ? 'heart.fill' : 'heart'} android={favourite ? 'favorite' : 'favorite_border'} size={size} tone={favourite === undefined ? 'faintForeground' : 'foreground'} />
       </Pressable>

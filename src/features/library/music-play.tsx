@@ -8,7 +8,7 @@ import { useMusic, type Song } from '@/player'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
-import { FavouriteButton } from '@/ui/favourite-button'
+import { FavouriteButton, useFavouriteToggle } from '@/ui/favourite-button'
 import { Icon } from '@/ui/icon'
 import { JellyfinPassword } from '@/ui/jellyfin-password'
 import { Menu, type MenuItem } from '@/ui/menu'
@@ -109,19 +109,24 @@ export function PlayControls({ title, actions, songs, note, accessory }: { title
   )
 }
 
-// A song's menu, the same wherever it is listed, with its heart beside the title; more adds what only that place offers.
+// A song's menu, the same wherever it is listed, with its heart beside the title; more adds what only that place offers. The
+// heart's password step opens from here, after the menu has closed.
 export function SongMenu({ song, actions, more = [] }: { song: Song; actions: MusicActions; more?: MenuItem[] }) {
   const music = useMusic()
+  const { toggle, problem } = useFavouriteToggle()
   return (
-    <Menu
-      title={song.title}
-      action={<FavouriteButton itemId={song.itemId} title={song.title} />}
-      items={[
-        { label: 'Play next', onPress: () => void actions.run(song.key, () => music.playNext([song])) },
-        { label: 'Add to queue', onPress: () => void actions.run(song.key, () => music.addToQueue([song])) },
-        ...more,
-      ]}
-    />
+    <>
+      <Menu
+        title={song.title}
+        action={(close) => <FavouriteButton itemId={song.itemId} title={song.title} onPress={() => toggle(song.itemId, close)} />}
+        items={[
+          { label: 'Play next', onPress: () => void actions.run(song.key, () => music.playNext([song])) },
+          { label: 'Add to queue', onPress: () => void actions.run(song.key, () => music.addToQueue([song])) },
+          ...more,
+        ]}
+      />
+      {problem}
+    </>
   )
 }
 
