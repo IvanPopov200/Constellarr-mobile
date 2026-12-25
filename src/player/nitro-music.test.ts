@@ -1,7 +1,7 @@
 import { Platform } from 'react-native'
 import { PlayerQueue as Queue, TrackPlayer as Player, type TrackItem } from 'react-native-nitro-player'
 
-import type { MusicTrack } from '@/player/music-engine'
+import { QueueLostError, type MusicTrack } from '@/player/music-engine'
 import { fakeNitro } from '@/player/nitro-fake'
 import { musicEngine } from '@/player/nitro-music'
 
@@ -162,16 +162,23 @@ describe('overtaking', () => {
     expect(queue.reorderTrackInPlaylist).toHaveBeenCalledTimes(1)
   })
 
-  it('gives a native call that never answers ten seconds, then goes on', async () => {
+  it('gives a native call that never answers ten seconds, then empties the queue, refuses calls made for it, and ignores the late answer', async () => {
     jest.useFakeTimers()
     await loaded('a', 'b')
-    player.skipToNext.mockImplementationOnce(() => new Promise<void>(() => {}))
-    const stuck = expect(musicEngine.next()).rejects.toThrow('The music engine did not answer.')
-    const after = musicEngine.skipTo('b')
+    let answer = () => {}
+    player.skipToNext.mockImplementationOnce(() => new Promise<void>((resolve) => (answer = resolve)))
+    const stuck = expect(musicEngine.next()).rejects.toBeInstanceOf(QueueLostError)
+    const after = expect(musicEngine.skipTo('b')).rejects.toBeInstanceOf(QueueLostError)
     await jest.advanceTimersByTimeAsync(10_000)
     await stuck
     await after
-    expect(fake.on()).toBe('b')
+    expect(events.onTrack).toHaveBeenCalledWith(null)
+    expect(fake.order()).toEqual([])
+    answer()
+    changeTrack(native('b'))
+    expect(events.onTrack).not.toHaveBeenCalledWith('b')
+    await musicEngine.load([song('c')])
+    expect(fake.order()).toEqual(['c'])
     jest.useRealTimers()
   })
 })
@@ -344,6 +351,26 @@ describe('queue edits', () => {
     await loaded('a', 'b')
     await musicEngine.insert([song('a2')], 1)
     expect(queue.addTracksToPlaylist).toHaveBeenCalledWith(loadedList(), [expect.objectContaining({ id: 'a2' })], 1)
+  })
+
+  it('still tells about a removed song the library plays before it confirms the removal', async () => {
+    await loaded('a', 'b', 'c')
+    let confirm = () => {}
+    const real = queue.removeTracksFromPlaylist.getMockImplementation()!
+    queue.removeTracksFromPlaylist.mockImplementationOnce((...args) => new Promise((resolve) => (confirm = () => resolve(real(...args)))))
+    const removing = musicEngine.remove(['b'])
+    await until(() => queue.removeTracksFromPlaylist.mock.calls.length > 0)
+    changeTrack(native('b'))
+    confirm()
+    await removing
+    changeTrack(native('b'))
+    changeTrack(native('c'))
+    expect(events.onTrack.mock.calls).toEqual([['b'], ['c']])
+  })
+
+  it('refuses to add to an empty engine, which only a load fills', async () => {
+    await expect(musicEngine.insert([song('a')], 0)).rejects.toBeInstanceOf(QueueLostError)
+    expect(queue.createPlaylist).not.toHaveBeenCalled()
   })
 })
 

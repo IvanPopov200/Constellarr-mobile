@@ -39,6 +39,14 @@ export type MusicEvents = {
   onFavourite?: (id: string, on: boolean) => void
 }
 
+// A call rejects with this when the engine's queue is gone or unknown, as when the library stopped answering; the engine is
+// then empty and has said so with onTrack(null). Any other rejection leaves the queue as it was.
+export class QueueLostError extends Error {
+  constructor() {
+    super('The music engine lost its queue.')
+  }
+}
+
 export type MusicEngine = {
   // Replaces the queue and starts at index, position seconds in.
   load: (tracks: MusicTrack[], options?: { index?: number; position?: number; paused?: boolean }) => Promise<void>

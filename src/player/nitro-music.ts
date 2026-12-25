@@ -1,7 +1,7 @@
 import { Platform } from 'react-native'
 import { PlayerQueue, TrackPlayer, type RepeatMode as NitroRepeat, type TrackItem } from 'react-native-nitro-player'
 
-import type { MusicEngine, MusicEvents, MusicState, MusicTrack, RepeatMode } from '@/player/music-engine'
+import { QueueLostError, type MusicEngine, type MusicEvents, type MusicState, type MusicTrack, type RepeatMode } from '@/player/music-engine'
 import { redact } from '@/player/redact'
 
 // key is the library's id for the entry: the queue id, until a failed track returns under a fresh one.
@@ -40,7 +40,9 @@ const item = ({ key, title, artist, album, duration, source, artworkURL, format 
   ...(format === undefined ? {} : { extraPayload: { format: format.toLowerCase() } }),
 })
 
-const entry = (key: string) => queue.find((e) => e.key === key)
+// Songs taken out stay known until the library confirms, since it may still play one meanwhile.
+const leaving = new Map<string, Entry>()
+const entry = (key: string) => queue.find((e) => e.key === key) ?? leaving.get(key)
 
 // One favourite toggle beside the system's controls: a heart in Android's notification and lock screen, and the system's like
 // command on iOS, which iOS 27 draws as a star on the Lock Screen and in Control Center. Its state is kept per track.
@@ -166,33 +168,55 @@ const fail = (id: string) => {
 
 // Calls run one at a time in the order they were made, and a load or clear makes moot whatever was submitted before it,
 // so an old queue cannot start after a sign-out cleared it. A native call that never answers holds the rest up for
-// at most the deadline.
+// at most the deadline, and then the library's state is unknown: the queue is emptied, the late call's rest is ignored, and
+// calls made for the queue that was lost are refused.
 let chain: Promise<unknown> = Promise.resolve()
 let epoch = 0
+let lost = 0
+const stale = (mine: number, was: number) => mine !== epoch || was !== lost
 // Loads and clears not finished yet, and pauses so far: a pause takes back every wish to play made before it.
 let replacing = 0
 let pauses = 0
 const deadline = 10_000
-const inTime = (work: Promise<void>) => {
+const inTime = (work: Promise<void>, missed = () => {}) => {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<void>((_, reject) => (timer = setTimeout(() => reject(new Error('The music engine did not answer.')), deadline)))
-  return Promise.race([work, late]).finally(() => clearTimeout(timer))
+  const limit = new Promise<void>((_, reject) => (timer = setTimeout(() => (missed(), reject(new QueueLostError())), deadline)))
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer))
+}
+const lose = async () => {
+  lost++
+  queue = []
+  leaving.clear()
+  current = failed = playlist = null
+  later.clear()
+  over = false
+  setState('idle')
+  each((events) => events.onTrack?.(null))
+  await inTime(empty()).catch(() => undefined)
 }
 const redacted = (error: unknown) => {
-  throw new Error(redact(error instanceof Error ? error.message : String(error)))
+  throw error instanceof QueueLostError ? error : new Error(redact(error instanceof Error ? error.message : String(error)))
 }
 const serial =
   <A extends unknown[]>(run: (...args: A) => Promise<void>, replaces = false) =>
   (...args: A) => {
-    const mine = replaces ? ++epoch : epoch
+    const [mine, was] = [replaces ? ++epoch : epoch, lost]
     if (replaces) replacing++
-    const done = chain.then(() => (mine === epoch ? inTime(run(...args)) : undefined))
+    const done = chain.then(() => {
+      if (mine !== epoch) return
+      if (!replaces && was !== lost) throw new QueueLostError()
+      let late = false
+      return inTime(run(...args), () => (late = true)).catch(async (error: unknown) => {
+        if (late) await lose()
+        throw error
+      })
+    })
     chain = done.catch(() => undefined)
     return done.finally(() => replaces && replacing--).catch(redacted)
   }
 
 const live = () => {
-  if (playlist === null) throw new Error('Nothing is queued.')
+  if (playlist === null) throw new QueueLostError()
   return playlist
 }
 
@@ -202,12 +226,12 @@ const purgeOthers = (keep: string | null) =>
 
 const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0, paused = false }: Parameters<MusicEngine['load']>[1] = {}, quiet = pauses) => {
   if (tracks.length === 0) return emptyQueue()
-  const mine = epoch
+  const [mine, was] = [epoch, lost]
   await ready
   // Paused first, so neither the old queue nor the new one's first second plays during the switch.
   await TrackPlayer.pause()
   const made = await PlayerQueue.createPlaylist('Queue')
-  if (mine !== epoch) return void PlayerQueue.deletePlaylist(made).catch(() => undefined)
+  if (stale(mine, was)) return void PlayerQueue.deletePlaylist(made).catch(() => undefined)
   playlist = made
   queue = tracks.map((track) => ({ ...track, key: track.id }))
   current = failed = null
@@ -216,31 +240,37 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
   later.clear()
   over = false
   await PlayerQueue.addTracksToPlaylist(made, queue.map(item))
-  if (mine !== epoch) return
+  if (stale(mine, was)) return
   // The library keeps each track's heart until told otherwise; a new queue starts from its own.
   TrackPlayer.setNotificationButtonState({ buttonId: favourite, isActive: false })
   TrackPlayer.setNotificationButtonState({ buttonId: favourite, trackIds: queue.map((e) => e.key), isActive: false })
   setLevel(queue[index]?.volume)
   await PlayerQueue.loadPlaylist(made, index)
-  if (mine !== epoch) return
+  if (stale(mine, was)) return
   if (start > 0) await TrackPlayer.seek(start)
-  if (mine !== epoch) return
+  if (stale(mine, was)) return
   if (!paused && quiet === pauses) await TrackPlayer.play()
   await purgeOthers(made)
 }
 
+// An empty playlist is the only way to make the library drop its items and leave the lock screen.
+const empty = async () => {
+  await PlayerQueue.loadPlaylist(await PlayerQueue.createPlaylist('Queue'))
+  await purgeOthers(null)
+}
+
 const emptyQueue = async () => {
-  const mine = epoch
+  const [mine, was] = [epoch, lost]
   await TrackPlayer.pause()
+  if (was !== lost) return
   queue = []
+  leaving.clear()
   current = failed = playlist = null
   later.clear()
   over = false
-  // An empty playlist is the only way to make the library drop its items and leave the lock screen.
-  await PlayerQueue.loadPlaylist(await PlayerQueue.createPlaylist('Queue'))
-  await purgeOthers(null)
+  await empty()
   // A queue loaded meanwhile is not emptied by a clear that finished late.
-  if (mine !== epoch) return
+  if (stale(mine, was)) return
   setState('idle')
   each((events) => events.onTrack?.(null))
 }
@@ -278,7 +308,7 @@ const settled = (ranks: number[]) => {
 // Only the newest order matters: one submitted later stops this one between moves.
 let orders = 0
 const arrange = serial(async (ids: string[], mine: number) => {
-  const era = epoch
+  const [era, was] = [epoch, lost]
   const known = new Set(queue.map((e) => e.id))
   const target = [...ids.filter((id) => known.has(id)), ...queue.filter((e) => !ids.includes(e.id)).map((e) => e.id)]
   const rank = new Map(target.map((id, i) => [id, i]))
@@ -287,7 +317,7 @@ const arrange = serial(async (ids: string[], mine: number) => {
   for (const [at, id] of target.entries()) {
     if (staying.has(id)) continue
     // A newer order, load or clear goes first.
-    if (mine !== orders || era !== epoch) return
+    if (mine !== orders || stale(era, was)) return
     const [moved] = queue.splice(queue.findIndex((e) => e.id === id), 1)
     // Right after the song it now follows, which is already in place.
     const to = at === 0 ? 0 : queue.findIndex((e) => e.id === target[at - 1]) + 1
@@ -311,16 +341,17 @@ export const musicEngine: MusicEngine = {
     return clearQueue()
   },
   insert: serial(async (tracks, index) => {
-    if (playlist === null) return startQueue(tracks, { paused: true })
     const added = tracks.map((track) => ({ ...track, key: track.id }))
+    const into = live()
     queue.splice(index, 0, ...added)
-    await PlayerQueue.addTracksToPlaylist(playlist, added.map(item), index)
+    await PlayerQueue.addTracksToPlaylist(into, added.map(item), index)
   }),
   remove: serial(async (ids) => {
     const gone = queue.filter((e) => ids.includes(e.id))
-    queue = queue.filter((e) => !ids.includes(e.id))
-    if (queue.length === 0) return emptyQueue()
-    await PlayerQueue.removeTracksFromPlaylist(live(), gone.map((e) => e.key))
+    if (gone.length === queue.length) return emptyQueue()
+    queue = queue.filter((e) => !gone.includes(e))
+    gone.forEach((e) => leaving.set(e.key, e))
+    await PlayerQueue.removeTracksFromPlaylist(live(), gone.map((e) => e.key)).finally(() => gone.forEach((e) => leaving.delete(e.key)))
   }),
   arrange: (ids) => arrange(ids, ++orders),
   setVolumes: serial(async (volumes) => {
