@@ -14,6 +14,10 @@ function writes() {
   return { write, calls }
 }
 
+// Whose favourites a test is about, signed in until the test says otherwise.
+let me: { signal: AbortSignal }
+beforeEach(() => (me = { signal: new AbortController().signal }))
+
 const setup = () => {
   // No garbage collection timers, which would keep Jest from exiting.
   const queries = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })
@@ -26,9 +30,9 @@ describe('favourite marks', () => {
   it('shows a press at once, keeps it when Jellyfin saves it, and marks the Favourites list stale', async () => {
     const { queries, marks, flush } = setup()
     queries.setQueryData(favouritesKey, [])
-    reading(queries)([{ Id: 's1', UserData: { IsFavorite: false } }])
+    reading(queries, me)([{ Id: 's1', UserData: { IsFavorite: false } }])
     const { write, calls } = writes()
-    const saved = setFavourite(queries, 's1', true, write)
+    const saved = setFavourite(queries, 's1', true, write, me)
     expect(marks().s1).toBe(true)
     await flush()
     calls[0].answer()
@@ -40,9 +44,9 @@ describe('favourite marks', () => {
 
   it('puts the heart back and rejects when Jellyfin refuses', async () => {
     const { queries, marks, flush } = setup()
-    reading(queries)([{ Id: 's1', UserData: { IsFavorite: true } }])
+    reading(queries, me)([{ Id: 's1', UserData: { IsFavorite: true } }])
     const { write, calls } = writes()
-    const saved = setFavourite(queries, 's1', false, write)
+    const saved = setFavourite(queries, 's1', false, write, me)
     expect(marks().s1).toBe(false)
     await flush()
     calls[0].refuse()
@@ -52,10 +56,10 @@ describe('favourite marks', () => {
 
   it('settles two quick presses on the last one, sending nothing when it undoes the first', async () => {
     const { queries, marks } = setup()
-    reading(queries)([{ Id: 's1', UserData: { IsFavorite: false } }])
+    reading(queries, me)([{ Id: 's1', UserData: { IsFavorite: false } }])
     const { write } = writes()
-    const first = setFavourite(queries, 's1', true, write)
-    const second = setFavourite(queries, 's1', false, write)
+    const first = setFavourite(queries, 's1', true, write, me)
+    const second = setFavourite(queries, 's1', false, write, me)
     await Promise.all([first, second])
     expect(write).not.toHaveBeenCalled()
     expect(marks().s1).toBe(false)
@@ -63,11 +67,11 @@ describe('favourite marks', () => {
 
   it('sends a press made while a write is under way after it, and only the last press reports a refusal', async () => {
     const { queries, marks, flush } = setup()
-    reading(queries)([{ Id: 's1', UserData: { IsFavorite: false } }])
+    reading(queries, me)([{ Id: 's1', UserData: { IsFavorite: false } }])
     const { write, calls } = writes()
-    const first = setFavourite(queries, 's1', true, write)
+    const first = setFavourite(queries, 's1', true, write, me)
     await flush()
-    const second = setFavourite(queries, 's1', false, write)
+    const second = setFavourite(queries, 's1', false, write, me)
     expect(marks().s1).toBe(false)
     calls[0].refuse()
     await expect(first).resolves.toBeUndefined()
@@ -77,9 +81,9 @@ describe('favourite marks', () => {
     expect(write.mock.calls).toEqual([[true]])
     expect(marks().s1).toBe(false)
 
-    const third = setFavourite(queries, 's1', true, write)
+    const third = setFavourite(queries, 's1', true, write, me)
     await flush()
-    const fourth = setFavourite(queries, 's1', false, write)
+    const fourth = setFavourite(queries, 's1', false, write, me)
     calls[1].answer()
     await flush()
     calls[2].refuse()
@@ -92,9 +96,9 @@ describe('favourite marks', () => {
 
   it('lets no answer that was asked before a write undo it, and takes later ones', async () => {
     const { queries, marks, flush } = setup()
-    const before = reading(queries)
+    const before = reading(queries, me)
     const { write, calls } = writes()
-    const saved = setFavourite(queries, 's1', true, write)
+    const saved = setFavourite(queries, 's1', true, write, me)
     before([{ Id: 's1', UserData: { IsFavorite: false } }])
     expect(marks().s1).toBe(true)
     await flush()
@@ -103,14 +107,14 @@ describe('favourite marks', () => {
     before([{ Id: 's1', UserData: { IsFavorite: false } }])
     expect(marks().s1).toBe(true)
     // Changed in another Jellyfin app since.
-    reading(queries)([{ Id: 's1', UserData: { IsFavorite: false } }, { Id: 'a1', UserData: { IsFavorite: true } }, { Id: 'x' }])
+    reading(queries, me)([{ Id: 's1', UserData: { IsFavorite: false } }, { Id: 'a1', UserData: { IsFavorite: true } }, { Id: 'x' }])
     expect(marks()).toEqual({ s1: false, a1: true })
   })
 
   it('goes back to not knowing when a heart pressed without a known state fails', async () => {
     const { queries, marks, flush } = setup()
     const { write, calls } = writes()
-    const saved = setFavourite(queries, 's1', true, write)
+    const saved = setFavourite(queries, 's1', true, write, me)
     await flush()
     calls[0].refuse()
     await expect(saved).rejects.toThrow()
@@ -124,14 +128,14 @@ describe('favourite marks', () => {
       () =>
         new Promise<boolean>((resolve) => {
           answer = (on) => {
-            reading(queries)([{ Id: 's1', UserData: { IsFavorite: on } }])
+            reading(queries, me)([{ Id: 's1', UserData: { IsFavorite: on } }])
             resolve(on)
           }
         }),
     )
     const { write, calls } = writes()
-    const first = toggleFavourite(queries, 's1', read, write)
-    const second = toggleFavourite(queries, 's1', read, write)
+    const first = toggleFavourite(queries, 's1', read, write, me)
+    const second = toggleFavourite(queries, 's1', read, write, me)
     await flush()
     answer(true)
     await flush()
@@ -148,10 +152,10 @@ describe('favourite marks', () => {
 
   it('applies presses in order from the state the one before left', async () => {
     const { queries, marks, flush } = setup()
-    reading(queries)([{ Id: 's1', UserData: { IsFavorite: false } }])
+    reading(queries, me)([{ Id: 's1', UserData: { IsFavorite: false } }])
     const { write, calls } = writes()
     const read = jest.fn(async () => false)
-    const presses = [toggleFavourite(queries, 's1', read, write), toggleFavourite(queries, 's1', read, write), toggleFavourite(queries, 's1', read, write)]
+    const presses = [toggleFavourite(queries, 's1', read, write, me), toggleFavourite(queries, 's1', read, write, me), toggleFavourite(queries, 's1', read, write, me)]
     await flush()
     expect(marks().s1).toBe(true)
     calls[0].answer()

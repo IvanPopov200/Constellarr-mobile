@@ -1,10 +1,9 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, use, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 
-import { ApiError } from '@/api/client'
-import { jellyfinSession, saveFavourite } from '@/api/jellyfin'
+import { jellyfinSession } from '@/api/jellyfin'
 import { createAccount } from '@/player/account'
-import { marksKey, reading, setFavourite, type Marks } from '@/player/favourite-marks'
+import { marksKey, reading, saveFromLockScreen, type Marks } from '@/player/favourite-marks'
 import { createMusicQueue, type MusicQueue } from '@/player/music-queue'
 import { musicEngine } from '@/player/nitro-music'
 import { maySendSecret } from '@/session/consent'
@@ -21,14 +20,16 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const [queue] = useState(() => {
     const created = createMusicQueue({
       engine: musicEngine,
-      reading: () => reading(queries),
-      // A press on the lock screen saves with the queue's own sign-in, which it has while the song is queued.
-      favourite: (itemId, on) =>
-        void setFavourite(queries, itemId, on, async (wanted) => {
-          const session = created.signedIn()
-          if (!session) throw new ApiError('unauthorized', 'Connect to your server to save favourites.')
-          return saveFavourite(session, itemId, wanted)
-        }).catch((error: unknown) => created.note(error instanceof ApiError ? error.message : 'Jellyfin did not save the favourite. Try again.')),
+      // Answers for an account that has since ended change no heart.
+      reading: () => {
+        const account = created.account()
+        return account ? reading(queries, account) : undefined
+      },
+      // A press on the lock screen saves for the account and with the sign-in it was made under, captured now.
+      favourite: (itemId, on) => {
+        const [account, session] = [created.account(), created.signedIn()]
+        if (account && session) void saveFromLockScreen(queries, account, session, itemId, on).then((message) => message && created.note(message))
+      },
     })
     return created
   })

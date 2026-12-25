@@ -47,7 +47,7 @@ type Dependencies = {
   random?: () => number
   fetcher?: typeof fetch
   // Called before the queue asks Jellyfin about songs and albums; what it returns takes the answer, favourites included.
-  reading?: () => (items: AudioItem[]) => void
+  reading?: () => ((items: AudioItem[]) => void) | undefined
   // The person pressed the favourite button on the lock screen or notification for a song.
   favourite?: (itemId: string, on: boolean) => void
 }

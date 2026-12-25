@@ -35,23 +35,13 @@ const booksOf = (owner: Owner) => {
   return fresh
 }
 
-// Callers that name no owner share one per cache that never ends.
-const standIns = new WeakMap<QueryClient, Owner>()
-const ownerOf = (queries: QueryClient, owner?: Owner) => {
-  if (owner) return owner
-  const found = standIns.get(queries) ?? { signal: new AbortController().signal }
-  standIns.set(queries, found)
-  return found
-}
-
 const mark = (queries: QueryClient, owner: Owner, change: Marks) => {
   if (!owner.signal.aborted) queries.setQueryData<Marks>(marksKey, (old) => ({ ...old, ...change }))
 }
 
 // Call before asking Jellyfin about items; the function it returns takes the answer. An item with a write under way, or one
 // settled since the question went out, keeps the person's choice.
-export function reading(queries: QueryClient, of?: Owner) {
-  const owner = ownerOf(queries, of)
+export function reading(queries: QueryClient, owner: Owner) {
   const books = booksOf(owner)
   const at = ++books.reads
   return (items: Pick<AudioItem, 'Id' | 'UserData'>[]) => {
@@ -68,8 +58,7 @@ export function reading(queries: QueryClient, of?: Owner) {
 // Shows the choice at once and saves it with write, one write per item at a time; when its turn comes a write sends the latest
 // choice, or nothing if Jellyfin already holds it, so quick presses settle on the last. Rejects, with the heart put back to
 // what Jellyfin holds, only when the last press's write fails, and never once the owner has ended.
-export function setFavourite(queries: QueryClient, itemId: string, on: boolean, write: (on: boolean) => Promise<boolean>, of?: Owner) {
-  const owner = ownerOf(queries, of)
+export function setFavourite(queries: QueryClient, itemId: string, on: boolean, write: (on: boolean) => Promise<boolean>, owner: Owner) {
   const { signal } = owner
   if (signal.aborted) return Promise.resolve()
   const books = booksOf(owner)
@@ -106,8 +95,7 @@ export function setFavourite(queries: QueryClient, itemId: string, on: boolean, 
 // Turns a heart over. Presses on one item are decided in order, each from where the one before left it, so a heart whose
 // state is not known yet is read once, by the first press, and two quick presses change it twice. Resolves when the press's
 // write settles.
-export function toggleFavourite(queries: QueryClient, itemId: string, read: () => Promise<boolean>, write: (on: boolean) => Promise<boolean>, of?: Owner) {
-  const owner = ownerOf(queries, of)
+export function toggleFavourite(queries: QueryClient, itemId: string, read: () => Promise<boolean>, write: (on: boolean) => Promise<boolean>, owner: Owner) {
   const books = booksOf(owner)
   let saved: Promise<void> = Promise.resolve()
   const turn = (books.turns.get(itemId) ?? Promise.resolve())
