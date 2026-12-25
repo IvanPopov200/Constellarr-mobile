@@ -5,9 +5,9 @@ import { ActivityIndicator, Pressable, StyleSheet, View, useWindowDimensions } f
 import { ApiError } from '@/api/client'
 import { albumPlayback, album as loadAlbum, coverPath, grabRelease, searchAlbum, type Album } from '@/api/music'
 import { albumSongs, albumStatus, plural, trackRows, typeLabel } from '@/features/library/music'
-import { PlayControls, useMusicActions, type MusicActions } from '@/features/library/music-play'
+import { PlayControls, SongMenu, useMusicActions, type MusicActions } from '@/features/library/music-play'
 import { libraryPoll, usePlaybackSupported } from '@/features/library/queries'
-import { useMusic, type Song } from '@/player'
+import { useFavouriteMarks, useMusic, type Song } from '@/player'
 import { ReleaseSearch } from '@/features/library/release-search'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
@@ -15,10 +15,10 @@ import { colors, radius, space } from '@/theme/tokens'
 import { BackdropArtwork } from '@/ui/cinematic'
 import { Callout } from '@/ui/callout'
 import { EmptyState } from '@/ui/empty-state'
+import { FavouriteButton, FavouriteMark } from '@/ui/favourite-button'
 import { formatBytes, formatDuration } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
-import { Menu } from '@/ui/menu'
 import { Poster } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
 import { routes } from '@/ui/routes'
@@ -45,7 +45,8 @@ function Tracks({ album, songs, actions }: { album: Album; songs: Song[]; action
           .map((row) => {
             const index = songs.findIndex((song) => song.key === row.key)
             const song = songs[index]
-            const playing = music.current?.albumId === album.id && music.current.key === row.key
+            // By Jellyfin item, so a song started from Favourites or anywhere else is marked too.
+            const playing = song !== undefined && music.current?.itemId === song.itemId
             return (
               <ListRow
                 key={row.key}
@@ -68,20 +69,13 @@ function Tracks({ album, songs, actions }: { album: Album; songs: Song[]; action
                 trailing={
                   <View style={styles.trailing}>
                     {partial && !row.hasFile && <StatusLabel status={statuses.missing} />}
+                    {song && <FavouriteMark itemId={song.itemId} />}
                     {row.duration > 0 && (
                       <Text variant="label" tone="mutedForeground" style={styles.figures}>
                         {formatDuration(row.duration)}
                       </Text>
                     )}
-                    {song && (
-                      <Menu
-                        title={row.title}
-                        items={[
-                          { label: 'Play next', onPress: () => void actions.run(row.key, () => music.playNext([song])) },
-                          { label: 'Add to queue', onPress: () => void actions.run(row.key, () => music.addToQueue([song])) },
-                        ]}
-                      />
-                    )}
+                    {song && <SongMenu song={song} actions={actions} />}
                   </View>
                 }
               />
@@ -105,6 +99,7 @@ function AlbumView({ album, openReleases }: { album: Album; openReleases: boolea
   const playbackQuery = { queryKey: ['music', 'album', album.id, 'playback'] as const, queryFn: ({ signal }: { signal?: AbortSignal }) => albumPlayback(client, album.id, signal), staleTime: 0 }
   const playback = useQuery({ ...playbackQuery, enabled: usePlaybackSupported('music') === 'supported' && onDisk })
   const { songs, missing } = playback.data ? albumSongs(album, playback.data) : { songs: [], missing: 0 }
+  useFavouriteMarks(playback.data ? [playback.data.itemId, ...songs.map((song) => song.itemId)] : [])
   const none = 'Jellyfin is still adding this album. Press Play again in a minute.'
   const playNote = playback.error
     ? playback.error instanceof ApiError
@@ -163,7 +158,15 @@ function AlbumView({ album, openReleases }: { album: Album; openReleases: boolea
           {reason || 'The download could not complete.'}
         </Callout>
       )}
-      {onDisk && <PlayControls title={album.title} actions={actions} songs={load} note={playNote} />}
+      {onDisk && (
+        <PlayControls
+          title={album.title}
+          actions={actions}
+          songs={load}
+          note={playNote}
+          accessory={playback.data?.itemId ? <FavouriteButton itemId={playback.data.itemId} title={album.title} /> : undefined}
+        />
+      )}
       {can('library.write') && (
         <ReleaseSearch
           label={failed ? 'Choose another release' : 'Choose a release'}

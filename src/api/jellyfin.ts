@@ -15,7 +15,7 @@ export function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: t
   const headers = { Authorization: authorization, 'X-Emby-Authorization': authorization, Accept: 'application/json', 'Content-Type': 'application/json' }
   const url = (path: string, query: Record<string, string> = {}) => `${base}${path}${Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''}`
 
-  async function request<T>(method: 'GET' | 'POST', path: string, query?: Record<string, string>, body?: unknown, signal?: AbortSignal): Promise<T> {
+  async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, query?: Record<string, string>, body?: unknown, signal?: AbortSignal): Promise<T> {
     const address = url(path, query)
     let response: Response
     try {
@@ -68,8 +68,8 @@ export const setupFailed = (step: 'session' | 'item', missing = 'Jellyfin does n
 
 export const jellyfinSession = (client: ApiClient, signal?: AbortSignal) => client.get<JellyfinSession>('/playback/session', { signal }).catch(setupFailed('session'))
 
-export const unencryptedRefused = () =>
-  new ApiError('invalid', 'Playback did not start, because Jellyfin\'s address in Constellarr is unencrypted http:// across the internet. Ask an administrator to give Jellyfin an https:// address in Constellarr.', 0)
+export const unencryptedRefused = (what = 'Playback did not start') =>
+  new ApiError('invalid', `${what}, because Jellyfin\'s address in Constellarr is unencrypted http:// across the internet. Ask an administrator to give Jellyfin an https:// address in Constellarr.`, 0)
 
 // Quick Connect is off: the person's Jellyfin password goes to Constellarr once, which signs in and keeps only the Jellyfin token.
 export async function connectPlayback(client: ApiClient, password: string) {
@@ -91,6 +91,17 @@ const originalFormats: Partial<Record<typeof Platform.OS, string[]>> = {
 }
 
 export const playsOriginal = (format: string, os = Platform.OS) => originalFormats[os]?.includes(format.toLowerCase()) ?? false
+
+// Constellarr's lossless formats (backend/internal/music/releases.go).
+const losslessFormats = ['flac', 'alac', 'wav', 'aiff', 'ape', 'dsd', 'wavpack']
+
+// A song's file in Constellarr's format names, from what Jellyfin probed: the audio codec, and the container for raw PCM.
+export function audioFormat(source: { Container?: string; MediaStreams?: { Type?: string; Codec?: string }[] } | undefined) {
+  const codec = source?.MediaStreams?.find((stream) => stream.Type === 'Audio')?.Codec?.toLowerCase() ?? ''
+  const container = source?.Container?.toLowerCase() ?? ''
+  const format = codec.startsWith('pcm_') ? (container.startsWith('aif') ? 'aiff' : 'wav') : codec.startsWith('wma') ? 'wma' : codec.startsWith('dsd_') ? 'dsd' : codec || container
+  return { format, lossless: losslessFormats.includes(format) || codec === 'wmalossless' }
+}
 
 // converted: Jellyfin converts it even where the table says the phone plays it, after the original failed there.
 export type AudioFile = { itemId: string; format: string; lossless: boolean; converted?: boolean }
@@ -115,7 +126,35 @@ export const artworkURL = (session: JellyfinSession, itemId: string) => jellyfin
 // What the music queue reads about songs and albums: Jellyfin's loudness measurement, in decibels to -18 LUFS, and the person's own marks.
 export type AudioItem = { Id: string; AlbumId?: string; NormalizationGain?: number; UserData?: { IsFavorite?: boolean } }
 
+// A favourite song or album as the Favourites view reads it.
+export type FavouriteItem = AudioItem & {
+  Type: 'Audio' | 'MusicAlbum'
+  Name?: string
+  Artists?: string[]
+  AlbumArtist?: string
+  RunTimeTicks?: number
+  MediaSources?: { Container?: string; MediaStreams?: { Type?: string; Codec?: string }[] }[]
+}
+
 export const audioItems = (session: JellyfinSession, ids: string[], signal?: AbortSignal, fetcher: typeof fetch = fetch) =>
   jellyfin(session, fetcher)
     .request<{ Items?: AudioItem[] }>('GET', '/Items', { userId: session.userId, ids: ids.join(','), enableUserData: 'true' }, undefined, signal)
     .then((answer) => answer?.Items ?? [])
+
+// The person's favourite songs and albums, by name: Jellyfin keeps no date for a favourite to sort by.
+export const favouriteItems = (session: JellyfinSession, signal?: AbortSignal, fetcher: typeof fetch = fetch) =>
+  jellyfin(session, fetcher)
+    .request<{ Items?: FavouriteItem[] }>(
+      'GET',
+      '/Items',
+      { userId: session.userId, recursive: 'true', filters: 'IsFavorite', includeItemTypes: 'Audio,MusicAlbum', sortBy: 'SortName', fields: 'MediaSources', enableImages: 'false', enableUserData: 'true' },
+      undefined,
+      signal,
+    )
+    .then((answer) => answer?.Items ?? [])
+
+// Saves a favourite to the person's Jellyfin account (Jellyfin 10.9 and later) and resolves with what Jellyfin then holds.
+export const saveFavourite = (session: JellyfinSession, itemId: string, on: boolean, fetcher: typeof fetch = fetch) =>
+  jellyfin(session, fetcher)
+    .request<{ IsFavorite?: boolean } | undefined>(on ? 'POST' : 'DELETE', `/UserFavoriteItems/${encodeURIComponent(itemId)}`, { userId: session.userId })
+    .then((answer) => answer?.IsFavorite ?? on)

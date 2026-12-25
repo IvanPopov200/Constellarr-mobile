@@ -11,6 +11,7 @@ import { useMusic, useMusicProgress, useMusicQueued } from '@/player'
 import { colors, radius, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
+import { FavouriteButton } from '@/ui/favourite-button'
 import { stackOptions } from '@/ui/navigation'
 import { Poster } from '@/ui/poster'
 import { routes } from '@/ui/routes'
@@ -102,7 +103,7 @@ export function NowPlayingScreen() {
                 </Text>
               </Pressable>
             </View>
-            {/* The favourite button for this song goes here, beside its title. */}
+            <FavouriteButton itemId={entry.itemId} title={entry.title} size={24} />
           </View>
           <Clock key={entry.id} fallback={entry.duration} />
           <View style={styles.controls}>

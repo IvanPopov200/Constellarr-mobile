@@ -1,5 +1,5 @@
 import type { Album, Artist, MusicRelease } from '@/api/music'
-import { albumCount, albumGroups, albumSongs, albumStatus, artistStatus, monitorOption, musicCount, musicItems, releaseDetail, trackRows, unmonitoredAlbums } from '@/features/library/music'
+import { albumCount, albumGroups, albumSongs, albumStatus, artistStatus, favouriteMusic, monitorOption, musicCount, musicItems, releaseDetail, trackRows, unmonitoredAlbums } from '@/features/library/music'
 import { statuses } from '@/ui/status'
 
 // The status words come with their label component, whose pulse needs the native animation runtime.
@@ -192,7 +192,7 @@ describe('albumSongs', () => {
     const tracked = album({ id: 'b', artistId: 'a', title: 'Two Discs', musicBrainzId: 'mb', tracks: [track('2a', 2, 1, '/2a.flac'), track('1a', 1, 1, '/1a.flac'), track('1b', 1, 2), track('1c', 1, 3, '/1c.flac')] })
     const { songs, missing } = albumSongs(tracked, playback({ trackId: '1a', path: '/1a.flac' }, { trackId: '2a', path: '/2a.flac' }))
     expect(songs.map((song) => song.key)).toEqual(['1a', '2a'])
-    expect(songs[0]).toEqual({ key: '1a', title: 'T1a', artist: 'Artist', album: 'Two Discs', duration: 60, cover: '/api/v1/music/albums/b/cover', itemId: 'j-/1a.flac', format: 'flac', lossless: true, albumId: 'b', artistId: 'a' })
+    expect(songs[0]).toEqual({ key: '1a', title: 'T1a', artist: 'Artist', album: 'Two Discs', duration: 60, cover: '/api/v1/music/albums/b/cover', itemId: 'j-/1a.flac', albumItemId: 'jb', format: 'flac', lossless: true, albumId: 'b', artistId: 'a' })
     // 1b has no file, so only 1c is one Jellyfin lacks.
     expect(missing).toBe(1)
   })
@@ -218,6 +218,38 @@ describe('albumSongs', () => {
 it('reads an unmonitored artist as monitoring nothing, whatever option it kept', () => {
   expect(monitorOption(artist({ monitored: false, monitorOption: 'all' }))).toBe('none')
   expect(monitorOption(artist({ monitorOption: '' }))).toBe('all')
+})
+
+describe('favouriteMusic', () => {
+  const library = [artist({ albums: [album({ id: 'b1', title: 'First', artistName: 'Band', musicBrainzId: 'mb1' }), album({ id: 'b2', title: 'Second' })] })]
+  const held = [
+    { albumId: 'b1', artistId: 'a', itemId: 'jb1' },
+    { albumId: 'b2', artistId: 'a', itemId: 'jb2' },
+    // Jellyfin holds it for an album the library has since dropped.
+    { albumId: 'gone', artistId: 'a', itemId: 'jgone' },
+  ]
+  const wma = { Container: 'asf', MediaStreams: [{ Type: 'Audio', Codec: 'wmav2' }] }
+
+  it('links songs and albums to Constellarr, in Jellyfin’s order, and counts what exists only in Jellyfin', () => {
+    const { songs, albums, outside } = favouriteMusic(
+      [
+        { Id: 's1', Type: 'Audio', Name: 'Alpha', AlbumId: 'jb1', Artists: ['Band', 'Guest'], RunTimeTicks: 2_400_000_000, MediaSources: [wma] },
+        { Id: 's2', Type: 'Audio', Name: 'Bravo', AlbumId: 'jelsewhere', MediaSources: [wma] },
+        { Id: 's3', Type: 'Audio', Name: 'Charlie', AlbumId: 'jgone' },
+        { Id: 's4', Type: 'Audio', Name: 'Delta', AlbumId: 'jb2', AlbumArtist: 'Artist' },
+        { Id: 'jb2', Type: 'MusicAlbum', Name: 'Second' },
+        { Id: 'jother', Type: 'MusicAlbum', Name: 'Not managed' },
+      ],
+      held,
+      library,
+    )
+    expect(songs).toEqual([
+      { key: 's1', title: 'Alpha', artist: 'Band, Guest', album: 'First', duration: 240, cover: '/api/v1/music/albums/b1/cover', itemId: 's1', albumItemId: 'jb1', format: 'wma', lossless: false, albumId: 'b1', artistId: 'a' },
+      expect.objectContaining({ key: 's4', artist: 'Artist', album: 'Second', duration: 0, cover: null, format: '', albumId: 'b2' }),
+    ])
+    expect(albums.map((item) => item.id)).toEqual(['b2'])
+    expect(outside).toBe(3)
+  })
 })
 
 describe('releases', () => {

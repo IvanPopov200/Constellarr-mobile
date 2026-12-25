@@ -26,6 +26,7 @@ than building a local version.
 | A note that must not be missed | `Callout` (`ui/callout`) |
 | Secondary actions on a row, such as a track's Play next | `Menu` (`ui/menu`): an ellipsis that opens a sheet of rows; `action` sits beside its title |
 | Position in a film or song | `SeekBar` (`ui/seek-bar`): seeks where the finger lifts and shows the target until the engine catches up; `remaining` for time left |
+| A song's or album's heart | `FavouriteButton` (`ui/favourite-button`), on album pages, Now Playing and in a song's `Menu` as its `action`; `FavouriteMark` beside a favourite row |
 | The Jellyfin password when Quick Connect is off | `JellyfinPassword` (`ui/jellyfin-password`), for the film player and music alike |
 | Delete, start a download, anything consequential | `confirm()` (`ui/confirm`): says what will happen, keeps a failure on screen |
 | A notice the person must read, such as a sign-out that did not go as promised | `notify()` (`ui/confirm`): the native alert, or the browser's in the web build |
@@ -46,6 +47,10 @@ Queries go through TanStack Query with the client from `useApi()`.
 `['downloads', 'queue']`, `['calendar', from, to]`. A key with another first
 element does not type-check. Calendar, Explore, and Home keys start with
 `calendar`, `explore`, and `home` even though they read several areas.
+Jellyfin's own data, read with the playback sign-in, starts with `playback`, which no change event refetches:
+`['playback', 'favourite-marks']` is the one entry every heart reads, Jellyfin item id to favourite;
+`['playback', 'favourites', 'list']` is the Favourites view and `['playback', 'favourites', 'items', ids]` a page's
+question about its songs, both of which only feed the marks. `['music', 'playback']` maps Jellyfin albums to Constellarr's.
 
 **Live updates.** `LiveProvider` (`src/session/live.tsx`) holds one
 `GET /api/v1/events` stream open while the app is signed in and in front. Each
@@ -104,6 +109,14 @@ against a fake engine; `src/player/music-engine.ts` is the seam to the engine.
   in front announces it to screen readers.
 - Now Playing and its queue are one sheet over the tabs (`/now-playing`, `features/music`). Its album and artist links close
   the sheet and push the page onto the tab underneath. The sheet closes itself when the queue empties.
+- Favourites are the person's own on Jellyfin, so other Jellyfin apps and Constellarr's recommendations see them. Every heart
+  reads one TanStack Query entry of marks by Jellyfin item (`src/player/favourite-marks.ts`), so a song shows the same heart on
+  its album page, in its menu, in Favourites, on Now Playing and on the lock screen. Jellyfin's answers feed it from the queue
+  (`reading`), a page (`useFavouriteMarks`) and the Favourites view; a press changes it at once and saves with one write per
+  item at a time, the latest choice winning, and puts it back with a message when Jellyfin refuses. The album page marks the
+  playing song by its Jellyfin item, so a song started from Favourites, which names no Constellarr track, is marked there too.
+  Library › Music › Favourites shows only favourites Constellarr manages, linked through `GET /music/playback`, and says
+  how many it leaves out.
 
 ## Signing in and out
 

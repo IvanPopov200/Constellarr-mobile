@@ -200,6 +200,35 @@ each track change, only when the level differs: an album's gapless joins never s
 lands one event round trip (the library's callback into JavaScript, then the native call) after the next song starts; that
 delay has not been measured on a device yet.
 
+### Favourites
+
+A heart saves to the person's own Jellyfin account with `POST` and `DELETE /UserFavoriteItems/{item}` (Jellyfin 10.9 and
+later, so 10.10 and 10.11 both have it; the older `/Users/{user}/FavoriteItems/{item}` still answers on 10.11). Each write
+answers with the item's `UserData`, which becomes what the heart shows. Favourites are read from the `UserData` of
+`/Items`: the queue's loudness question already carries it for queued songs and albums, so those are never asked again, an
+album page asks for the rest of its songs and itself, and the Favourites view lists `filters=IsFavorite` songs and albums.
+Jellyfin keeps no date for a favourite, so the list is by name. Its songs take `format` and `lossless` from the media
+source: the audio codec, and the container for raw PCM (`wav` or `aiff`), with `wmav2` and the other WMA codecs as `wma`;
+on the rig every file of Every Format gets the same name and losslessness Constellarr gives it.
+
+The sign-in is the queue's while music is queued; otherwise a fresh one from Constellarr with every rule above. Nothing
+the person did not press may ask them anything, so when that address would raise the "Not encrypted" warning, or
+Constellarr needs the Jellyfin password, a page shows hearts without a state until a heart is pressed or music plays, and
+the Favourites view offers a button that asks. A press on a heart without a state reads it first, then turns it.
+
+Writes for one item go one at a time; when its turn comes a write sends the latest choice, or nothing if Jellyfin already
+holds it, so two quick presses that cancel out send nothing. Only the last press's failure puts the heart back and says
+so, and an answer to a read that went out before a write settled cannot undo it.
+
+The lock screen has the same heart: `setFavourites` on the seam says which queued tracks are favourites, and
+`onFavourite` reports a press there with the state asked for, which saves with the queue's sign-in and, if Jellyfin
+refuses, puts the button back and leaves a `notice`. The library calls it a notification button (`notificationButtons`
+in `TrackPlayer.configure`, `setNotificationButtonState` per track, `onNotificationButtonPress`): Android shows a heart
+toggle in the media notification and on the lock screen, among the first two extra buttons Android 13 and later show
+beside previous, play and next; iOS has no custom lock-screen buttons, only the system's `like` command, which iOS 27 draws
+as a star on the Lock Screen and in Control Center. A failed track that comes back under a fresh library id gets its state
+again.
+
 ## The music engine
 
 Music plays through `react-native-nitro-player` (AVQueuePlayer on iOS, Media3 on Android) behind
