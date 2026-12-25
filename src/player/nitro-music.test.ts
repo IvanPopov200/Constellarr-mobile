@@ -50,6 +50,17 @@ describe('load', () => {
     expect(queue.deletePlaylist).toHaveBeenCalledWith(`list${playlists - 1}`)
   })
 
+  it('tells the library the format, and starts a new queue with every heart off', async () => {
+    await musicEngine.load([{ ...song('a'), format: 'FLAC' }, song('b')])
+    const [[, [first, second]]] = queue.addTracksToPlaylist.mock.calls
+    expect(first.extraPayload).toEqual({ format: 'flac' })
+    expect(second.extraPayload).toBeUndefined()
+    expect(player.setNotificationButtonState.mock.calls).toEqual([
+      [{ buttonId: 'favourite', isActive: false }],
+      [{ buttonId: 'favourite', trackIds: ['a', 'b'], isActive: false }],
+    ])
+  })
+
   it('reports the first track of a new queue even when an id repeats', async () => {
     await loaded('a')
     await musicEngine.load([song('a')])

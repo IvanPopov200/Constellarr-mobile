@@ -12,6 +12,8 @@ export type MusicTrack = {
   duration: number
   // Carries an access token: never log it, never put it in an error or a link.
   source: string
+  // The original file's format, such as flac; left out for a conversion. Unknown, the engine checks more than it needs.
+  format?: string
   // The share of full volume, 0 to 1, that levels this song with the others; left out, it plays unchanged.
   volume?: number
   // Loaded by the system for the lock screen, so it must open without a token.

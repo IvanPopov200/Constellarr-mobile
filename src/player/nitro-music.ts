@@ -28,7 +28,7 @@ let aim = 1
 let fading: ReturnType<typeof setInterval> | undefined
 const fadeTime = 1500
 
-const item = ({ key, title, artist, album, duration, source, artworkURL }: Entry): TrackItem => ({
+const item = ({ key, title, artist, album, duration, source, artworkURL, format }: Entry): TrackItem => ({
   id: key,
   title,
   artist,
@@ -36,6 +36,8 @@ const item = ({ key, title, artist, album, duration, source, artworkURL }: Entry
   duration,
   url: source,
   artwork: artworkURL ?? null,
+  // The iOS patch checks the exact length of FLAC files, and of files whose format it is not told.
+  ...(format === undefined ? {} : { extraPayload: { format: format.toLowerCase() } }),
 })
 
 const entry = (key: string) => queue.find((e) => e.key === key)
@@ -194,6 +196,9 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
   over = false
   await PlayerQueue.addTracksToPlaylist(made, queue.map(item))
   if (mine !== epoch) return
+  // The library keeps each track's heart until told otherwise; a new queue starts from its own.
+  TrackPlayer.setNotificationButtonState({ buttonId: favourite, isActive: false })
+  TrackPlayer.setNotificationButtonState({ buttonId: favourite, trackIds: queue.map((e) => e.key), isActive: false })
   setLevel(queue[index]?.volume)
   await PlayerQueue.loadPlaylist(made, index)
   if (mine !== epoch) return
