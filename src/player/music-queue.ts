@@ -16,6 +16,8 @@ export type Song = {
   cover: string | null
   // The Jellyfin item that streams it.
   itemId: string
+  // The Jellyfin album, whose picture the lock screen shows; a song has one of its own only when its file carries it.
+  albumItemId: string
   format: string
   lossless: boolean
   albumId: string
@@ -136,7 +138,7 @@ export function createMusicQueue({ engine, mayReach, random = Math.random, fetch
         album: entry.album,
         duration: entry.duration,
         source: audioSource(signedIn, entry, entry.id),
-        artworkURL: artworkURL(signedIn, entry.itemId),
+        artworkURL: artworkURL(signedIn, entry.albumItemId),
         volume: levels[entry.id],
       }),
     )

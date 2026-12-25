@@ -166,7 +166,7 @@ export function albumSongs(album: Album, playback: AlbumPlayback) {
     if (!item) return []
     const file = album.files?.find((candidate) => candidate.path === item.path) ?? album.tracks?.find((track) => track.id === row.key)?.file
     const format = file?.format ?? ''
-    return [{ key: row.key, title: row.title, artist: row.artist || album.artistName, album: album.title, duration: row.duration, cover: coverPath(album), itemId: item.itemId, format, lossless: file?.lossless ?? false, albumId: album.id, artistId: album.artistId }]
+    return [{ key: row.key, title: row.title, artist: row.artist || album.artistName, album: album.title, duration: row.duration, cover: coverPath(album), itemId: item.itemId, albumItemId: playback.itemId, format, lossless: file?.lossless ?? false, albumId: album.id, artistId: album.artistId }]
   })
   return { songs, missing: onDisk.length - songs.length }
 }

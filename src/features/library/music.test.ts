@@ -192,7 +192,7 @@ describe('albumSongs', () => {
     const tracked = album({ id: 'b', artistId: 'a', title: 'Two Discs', musicBrainzId: 'mb', tracks: [track('2a', 2, 1, '/2a.flac'), track('1a', 1, 1, '/1a.flac'), track('1b', 1, 2), track('1c', 1, 3, '/1c.flac')] })
     const { songs, missing } = albumSongs(tracked, playback({ trackId: '1a', path: '/1a.flac' }, { trackId: '2a', path: '/2a.flac' }))
     expect(songs.map((song) => song.key)).toEqual(['1a', '2a'])
-    expect(songs[0]).toEqual({ key: '1a', title: 'T1a', artist: 'Artist', album: 'Two Discs', duration: 60, cover: '/api/v1/music/albums/b/cover', itemId: 'j-/1a.flac', format: 'flac', lossless: true, albumId: 'b', artistId: 'a' })
+    expect(songs[0]).toEqual({ key: '1a', title: 'T1a', artist: 'Artist', album: 'Two Discs', duration: 60, cover: '/api/v1/music/albums/b/cover', itemId: 'j-/1a.flac', albumItemId: 'jb', format: 'flac', lossless: true, albumId: 'b', artistId: 'a' })
     // 1b has no file, so only 1c is one Jellyfin lacks.
     expect(missing).toBe(1)
   })
