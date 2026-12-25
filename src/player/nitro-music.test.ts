@@ -170,6 +170,36 @@ describe('overtaking', () => {
     expect(player.play).not.toHaveBeenCalled()
   })
 
+  it('lets a pause from outside take back a play still waiting behind another call', async () => {
+    await loaded('a', 'b', 'c')
+    changeState('playing')
+    let release = () => {}
+    queue.reorderTrackInPlaylist.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)))
+    const moving = musicEngine.arrange(['c', 'a', 'b'])
+    const playing = musicEngine.play()
+    await until(() => queue.reorderTrackInPlaylist.mock.calls.length > 0)
+    changeState('paused')
+    release()
+    await Promise.all([moving, playing])
+    expect(player.play).not.toHaveBeenCalled()
+    await musicEngine.play()
+    expect(player.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a queue alone when the one it replaced failed to load', async () => {
+    let refuse = () => {}
+    queue.loadPlaylist.mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = () => reject(new Error('refused')))))
+    const first = musicEngine.load([song('a')]).catch((error: unknown) => error)
+    await until(() => queue.loadPlaylist.mock.calls.length > 0)
+    const second = musicEngine.load([song('b')])
+    refuse()
+    await second
+    expect(await first).not.toBeInstanceOf(QueueLostError)
+    expect(events.onState).not.toHaveBeenCalledWith('idle')
+    expect(fake.order()).toEqual(['b'])
+    expect(fake.native.playing).toBe(true)
+  })
+
   it('stops a long arrangement for a clear', async () => {
     const ids = Array.from({ length: 50 }, (_, i) => `s${i}`)
     await loaded(...ids)
@@ -223,7 +253,7 @@ describe('events', () => {
     changeState('playing')
     changeState('buffering', 'end')
     changeState('paused')
-    expect(events.onState.mock.calls.flat()).toEqual(['playing', 'paused', 'ended', 'playing', 'ended', 'playing', 'ended'])
+    expect(events.onState.mock.calls.map(([state]) => state)).toEqual(['playing', 'paused', 'ended', 'playing', 'ended', 'playing', 'ended'])
   })
 
   it('stays ended through the states iOS reports after the end', async () => {
@@ -272,7 +302,7 @@ describe('events', () => {
     await loaded('a', 'b', 'c', 'd')
     changeState('stopped', 'error')
     expect(events.onError).toHaveBeenLastCalledWith('a', 'This song could not be played.')
-    expect(events.onState).toHaveBeenLastCalledWith('paused', true)
+    expect(events.onState).toHaveBeenLastCalledWith('paused')
     changeTrack(native('b'))
     changeState('stopped', 'error')
     changeTrack(native('c'))
@@ -282,10 +312,28 @@ describe('events', () => {
     Platform.OS = 'ios'
   })
 
-  it('tells its own pause after three failures in a row apart from every other pause', async () => {
+  it('tells a pause from outside apart from its own after three failures in a row and from one the app asked for', async () => {
     await loaded('a', 'b', 'c', 'd')
     changeState('playing')
     changeState('paused', 'user_action')
+    changeState('playing')
+    await musicEngine.pause()
+    changeState('paused')
+    await musicEngine.play()
+    changeState('playing')
+    // The end of the queue is not the answer to a pause.
+    let done = () => {}
+    player.pause.mockImplementationOnce(() => new Promise<void>((resolve) => (done = resolve)))
+    const pausing = musicEngine.pause()
+    changeState('paused', 'end')
+    changeState('playing')
+    changeState('paused')
+    done()
+    await pausing
+    changeState('playing')
+    player.pause.mockRejectedValueOnce(new Error('refused'))
+    await musicEngine.pause().catch(() => undefined)
+    changeState('paused')
     changeState('playing')
     for (const id of ['a', 'b', 'c']) {
       changeTrack(native(id))
@@ -294,7 +342,8 @@ describe('events', () => {
     changeState('paused')
     changeState('playing')
     changeState('paused')
-    expect(events.onState.mock.calls).toEqual([['playing'], ['paused'], ['playing'], ['paused', true], ['playing'], ['paused']])
+    const [playing, asked, outside] = [['playing'], ['paused'], ['paused', true]]
+    expect(events.onState.mock.calls).toEqual([playing, outside, playing, asked, playing, ['ended'], playing, asked, playing, outside, playing, asked, playing, outside])
   })
 
   it('counts failures in a row only until music plays', async () => {
@@ -374,6 +423,29 @@ describe('queue edits', () => {
     expect(fake.order()).toEqual(['a', 'b', 'c', 'd'])
     await musicEngine.skipTo('b')
     expect(fake.on()).toBe('b')
+  })
+
+  it('keeps its order when the library refuses the first move, and gives the queue up when it refuses a later one', async () => {
+    await loaded('a', 'b', 'c', 'd')
+    queue.reorderTrackInPlaylist.mockRejectedValueOnce(new Error('refused'))
+    await expect(musicEngine.arrange(['a', 'c', 'b', 'd'])).rejects.toThrow('refused')
+    await musicEngine.skipTo('b')
+    expect(fake.on()).toBe('b')
+    expect(fake.order()).toEqual(['a', 'b', 'c', 'd'])
+    const move = queue.reorderTrackInPlaylist.getMockImplementation()!
+    queue.reorderTrackInPlaylist.mockImplementationOnce(move).mockRejectedValueOnce(new Error('refused'))
+    await expect(musicEngine.arrange(['d', 'c', 'b', 'a'])).rejects.toBeInstanceOf(QueueLostError)
+    expect(fake.order()).toEqual([])
+    expect(events.onState).toHaveBeenLastCalledWith('idle')
+  })
+
+  it('gives the queue up when an order that overtook another is refused, since the library has neither', async () => {
+    await loaded('a', 'b', 'c')
+    const first = musicEngine.arrange(['b', 'a', 'c'])
+    queue.reorderTrackInPlaylist.mockRejectedValueOnce(new Error('refused'))
+    await expect(musicEngine.arrange(['c', 'b', 'a'])).rejects.toBeInstanceOf(QueueLostError)
+    await first
+    expect(fake.order()).toEqual([])
   })
 
   it('removes by the library id and empties through clear', async () => {

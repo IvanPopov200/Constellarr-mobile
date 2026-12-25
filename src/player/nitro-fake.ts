@@ -75,7 +75,8 @@ export function fakeNitro({ platform = 'ios', refuse = () => false, changeTrack 
   )
   queue.loadPlaylist.mockImplementation(
     refusing('loadPlaylist', (id: string, index?: number) => {
-      list(id)
+      // An empty playlist leaves nothing to play, also when the pause before it was refused.
+      if (list(id).length === 0) native.playing = false
       native.loaded = id
       native.index = index ?? 0
       fresh()

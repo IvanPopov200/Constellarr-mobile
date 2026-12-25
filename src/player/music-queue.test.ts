@@ -10,7 +10,7 @@ function fakeEngine() {
   // Speaks to every subscriber at once, as the real engine does.
   const events: Required<MusicEvents> = {
     onTrack: (id) => subscribers.forEach((e) => e.onTrack?.(id)),
-    onState: (state, failed) => subscribers.forEach((e) => e.onState?.(state, failed)),
+    onState: (state, outside) => subscribers.forEach((e) => e.onState?.(state, outside)),
     onProgress: (position, duration, sought) => subscribers.forEach((e) => e.onProgress?.(position, duration, sought)),
     onError: (id, message) => subscribers.forEach((e) => e.onError?.(id, message)),
     onFavourite: (id, on) => subscribers.forEach((e) => e.onFavourite?.(id, on)),
@@ -272,6 +272,7 @@ describe('music queue', () => {
       expect(queue.getSnapshot().notice?.message).toBe('“Song 1” could not play, so it was skipped.')
       await music.play([song('4', 'alac')])
       expect(queue.getSnapshot().queue[0].converted).toBe(true)
+      expect(engine.load.mock.calls.at(-1)?.[0][0].source).toContain('/main.m3u8')
     })
 
     it('tells about a skipped song without retrying, and stops after three in a row', async () => {
@@ -979,14 +980,14 @@ describe('music queue', () => {
     })
 
     it.each([
-      ['takes back the wish to play on a pause the person, the system or a call made', false, 0],
-      ['keeps it on a pause because songs failed', true, 1],
-    ])('%s, so a renewal plays again only then', async (_name, failed, plays) => {
+      ['takes back the wish to play on a pause from outside, such as a call', true, 0],
+      ['keeps it on a pause because songs failed', false, 1],
+    ])('%s, so a renewal plays again only then', async (_name, outside, plays) => {
       const { queue, music, emit, engine, flush } = setup()
       await music.play(songs('1', '2'))
       emit().onState('playing')
       emit().onProgress(30, 200)
-      emit().onState('paused', failed)
+      emit().onState('paused', outside)
       engine.play.mockClear()
       emit().onError(queue.getSnapshot().queue[0].id, 'failed')
       await flush()
@@ -1021,6 +1022,61 @@ describe('music queue', () => {
       await music.addToQueue(songs('3'))
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(keys()).toEqual(['1', '2', '3'])
+    })
+
+    it('ends a press still on its way on a pause from outside, such as unplugged headphones', async () => {
+      const { queue, music, engine, emit, keys } = setup()
+      await music.play(songs('1'))
+      emit().onState('playing')
+      let found: (list: Song[]) => void = () => undefined
+      const album = music.play(() => new Promise<Song[]>((resolve) => (found = resolve)))
+      emit().onState('paused', true)
+      found(songs('9'))
+      await album
+      expect(keys()).toEqual(['1'])
+      expect(engine.load).toHaveBeenCalledTimes(1)
+      expect(queue.getSnapshot()).toMatchObject({ state: 'paused', notice: null })
+    })
+
+    it.each<[string, (page: AbortController, add: () => Promise<void>) => Promise<void>, () => Promise<Song[]>]>([
+      ['whose page closed after it', async (page, add) => (await add(), page.abort()), async () => songs('9')],
+      ['whose page closed before it', async (page, add) => (page.abort(), add()), async () => songs('9')],
+      ['whose songs were not found', async (_page, add) => add(), () => Promise.reject(new ApiError('network', 'offline'))],
+      ['that had no songs', async (_page, add) => add(), async () => []],
+    ])('keeps an addition made to a press %s, playing next in the queue or on its own', async (_name, during, songsFound) => {
+      const { music, engine, keys, flush } = setup()
+      for (const [queued, left] of [
+        [['1', '2'], ['1', '3', '2']],
+        [[], ['3']],
+      ]) {
+        await music.clear()
+        if (queued.length) await music.play(songs(...queued))
+        engine.load.mockClear()
+        const page = new AbortController()
+        let find = () => {}
+        const album = music.play(() => new Promise<void>((resolve) => (find = resolve)).then(songsFound), { signal: page.signal }).catch(() => undefined)
+        await during(page, () => music.playNext(songs('3')))
+        find()
+        await album
+        await flush()
+        expect(keys()).toEqual(left)
+        expect(engine.load).toHaveBeenCalledTimes(queued.length ? 0 : 1)
+      }
+    })
+
+    it.each<[string, (test: ReturnType<typeof setup>) => unknown]>([
+      ['its last song is removed', ({ queue, music }) => music.remove(queue.getSnapshot().queue[0].id)],
+      ['the engine loses it', ({ emit }) => emit().onState('idle')],
+    ])('still starts a press on its way when the queue before it is gone because %s', async (_name, gone) => {
+      const test = setup()
+      await test.music.play(songs('1'))
+      let find = () => {}
+      const album = test.music.play(() => new Promise<Song[]>((resolve) => (find = () => resolve(songs('9')))))
+      await gone(test)
+      expect(test.keys()).toEqual([])
+      find()
+      await album
+      expect(test.keys()).toEqual(['9'])
     })
 
     it('says so when the songs take too long to load', async () => {

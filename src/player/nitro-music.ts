@@ -74,20 +74,27 @@ const setLevel = (target = 1, over = 0) => {
   else step()
 }
 
-// Set from the moment the engine pauses itself because songs failed until that pause arrives.
-let failing = false
-const setState = (next: MusicState) => {
+const setState = (next: MusicState, outside = false) => {
   if (next === state) return
   state = next
-  const failed = failing && next === 'paused'
-  if (next === 'paused' || next === 'playing') failing = false
   watch()
-  each((events) => (failed ? events.onState?.(next, true) : events.onState?.(next)))
+  each((events) => (outside ? events.onState?.(next, true) : events.onState?.(next)))
 }
-const stopFailing = () => {
-  failing = true
-  void TrackPlayer.pause().catch(() => undefined)
+// The last pause asked for here, until the library tells of it or plays again after it. Any other pause comes from outside:
+// the lock screen, unplugged headphones, a call.
+let asked: { done: boolean } | null = null
+const halt = () => {
+  const mine = { done: false }
+  asked = mine
+  return TrackPlayer.pause().then(
+    () => void (mine.done = true),
+    (error: unknown) => {
+      if (asked === mine) asked = null
+      throw error
+    },
+  )
 }
+const stopFailing = () => void halt().catch(() => undefined)
 
 // A song that neither plays nor fails, as when the server stops answering or iOS opens a file it cannot decode, counts as
 // failed once the clock has stood still this long while it should play. A phone that loses signal in a lift or a tunnel
@@ -132,13 +139,17 @@ TrackPlayer.onChangeTrack((track, reason) => {
 })
 
 TrackPlayer.onPlaybackStateChange((next, reason) => {
+  const paused = next === 'paused' && reason !== 'end'
+  const outside = paused && asked === null && (state === 'playing' || state === 'buffering')
+  if (paused || ((next === 'playing' || next === 'buffering') && asked?.done)) asked = null
+  // Like a pause asked for here, it takes back every wish to play made before it.
+  if (outside) pauses++
   // While a queue is being replaced, what the old one reports is no longer news.
   if (replacing > 0 && current === null) return
   // Android reports a failure as a state while still on the track that failed, then moves on by itself. On iOS the
   // library's error states can arrive after the patch has moved on, so they are left out.
   if (reason === 'error') {
     if (Platform.OS !== 'android' || current === null) return
-    failing = true
     setState('paused')
     return fail(current)
   }
@@ -147,7 +158,7 @@ TrackPlayer.onPlaybackStateChange((next, reason) => {
   if (reason === 'end') over = true
   else if (over && next !== 'playing') return
   else if (next === 'playing') over = false
-  setState(queue.length === 0 ? 'idle' : reason === 'end' ? 'ended' : next === 'playing' || next === 'buffering' ? next : over ? 'ended' : 'paused')
+  setState(queue.length === 0 ? 'idle' : reason === 'end' ? 'ended' : next === 'playing' || next === 'buffering' ? next : over ? 'ended' : 'paused', outside)
 })
 
 TrackPlayer.onPlaybackProgressChange((seconds, duration, sought) => {
@@ -185,6 +196,8 @@ const fail = (id: string) => {
 let chain: Promise<unknown> = Promise.resolve()
 let epoch = 0
 let lost = 0
+// The epoch the last loss fell in: calls made for a queue that has replaced it since still count.
+let lostIn = 0
 const stale = (mine: number, was: number) => mine !== epoch || was !== lost
 // Loads and clears not finished yet, and pauses so far: a pause takes back every wish to play made before it.
 let replacing = 0
@@ -195,18 +208,21 @@ const inTime = (work: Promise<void>, missed = () => {}) => {
   const limit = new Promise<void>((_, reject) => (timer = setTimeout(() => (missed(), reject(new QueueLostError())), deadline)))
   return Promise.race([work, limit]).finally(() => clearTimeout(timer))
 }
-// What the library still plays of the lost queue before it is emptied is reported, so its conversions end.
-const lose = async () => {
+// What the library still plays of the lost queue before it is emptied is reported, so its conversions end. A queue already
+// waiting to replace the lost one is not told the engine went idle, which would clear it too.
+const lose = async (mine = epoch) => {
   lost++
+  lostIn = mine
   const gone = queue
   queue = []
   gone.forEach((e) => leaving.set(e.key, e))
   current = failed = playlist = null
   later.clear()
   over = false
-  setState('idle')
+  between = false
+  if (mine === epoch) setState('idle')
   each((events) => events.onTrack?.(null))
-  const emptied = TrackPlayer.pause()
+  const emptied = halt()
     .catch(() => undefined)
     .then(empty)
     .catch(() => undefined)
@@ -229,10 +245,10 @@ const serial =
     if (replaces) replacing++
     const done = chain.then(() => {
       if (mine !== epoch) return
-      if (!replaces && was !== lost) throw new QueueLostError()
+      if (!replaces && was !== lost && lostIn === epoch) throw new QueueLostError()
       let late = false
       return inTime(run(...args), () => (late = true)).catch(async (error: unknown) => {
-        if (late) await lose()
+        if (late) await lose(mine)
         throw error
       })
     })
@@ -241,15 +257,16 @@ const serial =
   }
 
 // A call that fails part of the way through leaves the library's queue unknown, so it is emptied and the call refused
-// as lost; one that failed after its turn was lost already leaves alone what came since.
+// as lost; one that failed after its turn was lost already, or with a load or clear waiting that starts over anyway, leaves
+// alone what came since.
 const whole =
   <A extends unknown[]>(run: (...args: A) => Promise<void>) =>
   async (...args: A) => {
-    const was = lost
+    const [mine, was] = [epoch, lost]
     try {
       await run(...args)
     } catch (error) {
-      if (error instanceof QueueLostError || was !== lost) throw error
+      if (error instanceof QueueLostError || stale(mine, was)) throw error
       await lose()
       throw new QueueLostError()
     }
@@ -272,7 +289,7 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
   const [mine, was] = [epoch, lost]
   await ready
   // Paused first, so neither the old queue nor the new one's first second plays during the switch.
-  await TrackPlayer.pause()
+  await halt()
   const made = await PlayerQueue.createPlaylist('Queue')
   if (stale(mine, was)) return void PlayerQueue.deletePlaylist(made).catch(() => undefined)
   playlist = made
@@ -282,7 +299,7 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
   failures = 0
   reported = new Set()
   later.clear()
-  over = false
+  over = between = false
   await PlayerQueue.addTracksToPlaylist(made, queue.map(item))
   if (stale(mine, was)) return
   // The library keeps each track's heart until told otherwise; a new queue starts from its own.
@@ -307,13 +324,13 @@ const empty = () =>
 
 const emptyQueue = async () => {
   const [mine, was] = [epoch, lost]
-  await TrackPlayer.pause()
+  await halt()
   if (was !== lost) return
   queue = []
   leaving.clear()
   current = failed = playlist = null
   later.clear()
-  over = false
+  over = between = false
   await empty()
   // A queue loaded meanwhile is not emptied by a clear that finished late.
   if (stale(mine, was)) return
@@ -353,7 +370,10 @@ const settled = (ranks: number[]) => {
 
 // Only the newest order matters: one submitted later stops this one between moves.
 let orders = 0
-const arrange = serial(whole(async (ids: string[], mine: number) => {
+// The library is short of an order it was given, part of the way there or because a newer one stopped it: a move refused then
+// leaves an order nobody asked for, and the queue is lost, while one refused before that leaves the order as it was.
+let between = false
+const arrange = serial(async (ids: string[], mine: number) => {
   const [era, was] = [epoch, lost]
   const known = new Set(queue.map((e) => e.id))
   const target = [...ids.filter((id) => known.has(id)), ...queue.filter((e) => !ids.includes(e.id)).map((e) => e.id)]
@@ -363,14 +383,24 @@ const arrange = serial(whole(async (ids: string[], mine: number) => {
   for (const [at, id] of target.entries()) {
     if (staying.has(id)) continue
     // A newer order, load or clear goes first.
-    if (mine !== orders || stale(era, was)) return
+    if (stale(era, was)) return
+    if (mine !== orders) return void (between = true)
+    const before = [...queue]
     const [moved] = queue.splice(queue.findIndex((e) => e.id === id), 1)
     // Right after the song it now follows, which is already in place.
     const to = at === 0 ? 0 : queue.findIndex((e) => e.id === target[at - 1]) + 1
     queue.splice(to, 0, moved)
-    await PlayerQueue.reorderTrackInPlaylist(live(), moved.key, to)
+    await PlayerQueue.reorderTrackInPlaylist(live(), moved.key, to).catch((error: unknown) => {
+      if (stale(era, was)) throw error
+      if (between) return whole(() => Promise.reject(error))()
+      queue = before
+      throw error
+    })
+    if (stale(era, was)) return
+    between = true
   }
-}))
+  between = false
+})
 
 const loadQueue = serial(whole(startQueue), true)
 const clearQueue = serial(whole(emptyQueue), true)
@@ -384,8 +414,7 @@ export const musicEngine: MusicEngine = {
   // Silence comes at once; emptying waits its turn.
   clear: () => {
     pauses++
-    failing = false
-    void TrackPlayer.pause().catch(() => undefined)
+    void halt().catch(() => undefined)
     return clearQueue()
   },
   // A refused insert or remove changed nothing, so the queue goes back to what it was.
@@ -445,8 +474,7 @@ export const musicEngine: MusicEngine = {
   play: () => playQueued(pauses),
   pause: () => {
     pauses++
-    failing = false
-    return TrackPlayer.pause().catch(redacted)
+    return halt().catch(redacted)
   },
   // Moving in an empty engine is refused as lost, like every other call made for a queue it does not hold.
   seek: serial(async (seconds) => (live(), TrackPlayer.seek(Math.max(0, seconds)))),

@@ -154,23 +154,27 @@ Each queue is a run (`createRun` in `src/player/music-queue.ts`): its hold on th
 encrypted" question, an abort signal tied to the account's, the entries and their unshuffled order, the order the engine
 has confirmed and the changes still on their way to it, loudness and the volumes and hearts handed to the engine, the
 renewal, the song to go back to, skipped songs and failures. A press is a pending run from the moment it is made, before its
-songs are looked up: additions made meanwhile join it, or the queue playing if the press ends; a later press, a clear, an
-account change, a pause (a film opening pauses music) or leaving the page ends it, and the queue playing stays as it was.
+songs are looked up: a later press, a clear, an account change, a pause (a film opening pauses music) or leaving the page
+ends it, and the queue playing stays as it was. Songs added meanwhile join it, or the queue playing if it ends; with nothing
+playing they start on their own when it failed or its page closed, and are dropped when the person moved on or paused.
 
 The sinks are guarded, not the awaits. Everything a run does outside itself, an engine call, a request to Jellyfin, a
 change to what the screen shows, a cache write or an address handed out, goes through `act`, which checks in the same tick
 that the run is still the pending or current one and that its account lives; awaits may come back as late as they like,
 and nothing begun for one queue lands in another or reaches another person's Jellyfin. Only `start` asks the engine to
 play, and only while the person wants music: pressing play, a row or the play button wants it, and so does the engine
-starting, unless a pause the app asked for is still on its way; any pause that is not the engine's own after failures takes
-it back, whether the person, a film, the lock screen, unplugged headphones or a call made it.
+starting, unless a pause the app asked for is still on its way. Any pause takes it back. The adapter tells a pause from
+outside, the lock screen, unplugged headphones or a call, apart from those it asked the library for; it ends a press still on
+its way and every play still waiting in the adapter, so nothing asked for before starts through the speaker afterwards.
 
 Engine events are taken only for the queue on the engine; a queue that was replaced or cleared stays known to the reports
 until the engine has finished replacing it, and a removed song until the engine has taken it out, so a song the engine
 still played is closed. When the engine refuses a change to the queue, the queue becomes what the engine has, its
 confirmed order with the changes still on their way, back on the song the engine is on, and says so; a queue the engine
 did not take at the start is not shown, and the press says why. Only `QueueLostError`, from whichever call, clears the
-queue, and the person is told why, as they are when an account change clears it.
+queue it was made for, and the person is told why, as they are when an account change clears it; a press on its way starts
+all the same. The adapter gives the queue up only when it cannot know what the library holds: a load, a clear or a failed
+song's replacement that broke off, a call that never answered, or a reorder refused part of the way.
 
 `src/player/music-interleavings.test.ts` runs the real queue, reports and engine adapter on the native fake and a fake
 Constellarr and Jellyfin. A seeded generator picks the order in which every held call settles, the platform, and random
@@ -180,6 +184,8 @@ engine calls, expired tokens, redirects, 403s, login pages, another user behind 
 encrypted" question, and sign-outs between single microtasks. Music plays in virtual time, so songs end, repeat and count.
 A small model of what the person asked for (the songs, their order, the order shuffle returns to, silence or not, whose
 music) is compared with the app at every step, and at rest the engine must hold the app's queue and play only when wanted.
+A press must start with its songs on the one chosen or say why not, an addition must land where it was asked for or say why
+not, and a queue may be cleared only for a refusal that could have changed it.
 Every request and address must carry a verified token for its own server and a live account. At the end each listen long
 enough must have counted once and no shorter one, every start has its stop, every conversion that played has its end, and
 nothing plays or stays saved after signing out. The run prints how often each outcome happened and fails when one never did.

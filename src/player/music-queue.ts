@@ -137,8 +137,8 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   let currentId: string | null = null
   // The song the engine last said it is on, also one the queue had taken out by then.
   let engineOn: string | null = null
-  // Whether the person wants music playing: set by what they press and by the engine starting, taken back by any pause that is
-  // not a failure, whoever made it. Nothing starts playback without it.
+  // Whether the person wants music playing: set by what they press and by the engine starting, taken back by any pause, theirs
+  // or from outside the app. Nothing starts playback without it.
   let wanted = false
   // Pauses asked of the engine and not done yet: music that starts meanwhile was asked for before them.
   let pausing = 0
@@ -163,23 +163,25 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   }
   const note = (message: string) => publish({ notice: { id: ++notices, message } })
   // The engine emptied itself, as it does after a call it could not finish in time: the queue goes too, and the person is told.
-  const lost = () => {
-    // An empty queue has nothing to lose, as when next is pressed with nothing queued.
-    if (current.queue.length === 0) return Promise.resolve()
-    const cleared = clear().catch(() => undefined)
+  const lost = (run: Run) => {
+    // An empty queue has nothing to lose, as when next is pressed with nothing queued, and one replaced since is gone already.
+    if (run !== current || run.queue.length === 0) return Promise.resolve()
+    const cleared = empty().catch(() => undefined)
     note('The music engine stopped answering, so the queue was cleared.')
     return cleared
   }
   // A call that changes nothing the person sees needs no word when refused, unless the engine lost the queue.
-  const lostFor = (run: Run) => (error: unknown) => void (error instanceof QueueLostError && alive(run) && lost())
+  const lostFor = (run: Run) => (error: unknown) => void (error instanceof QueueLostError && lost(run))
   // Controls report a refusal instead of throwing into a press handler.
   const control =
     <A extends unknown[]>(work: (...args: A) => Promise<unknown>) =>
-    (...args: A) =>
-      work(...args).then(
+    (...args: A) => {
+      const run = current
+      return work(...args).then(
         () => undefined,
-        (error: unknown) => (error === over ? undefined : error instanceof QueueLostError ? lost() : note('Music did not respond. Try again.')),
+        (error: unknown) => (error === over ? undefined : error instanceof QueueLostError ? lost(run) : note('Music did not respond. Try again.')),
       )
+    }
 
   // The one way work for a run reaches anything outside it: the engine, Jellyfin, a cache or the screen. It acts only while the
   // run is still the pending or current one and its account lives, checked in the same tick as the effect, so nothing begun for
@@ -203,7 +205,7 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
       async (error: unknown) => {
         done()
         if (!alive(run)) throw over
-        if (error instanceof QueueLostError) await lost()
+        if (error instanceof QueueLostError) await lost(run)
         else {
           undo?.()
           const entries = new Map([...known, ...run.queue.map((entry): [string, QueueEntry] => [entry.id, entry])])
@@ -236,8 +238,9 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   const sources = (session: JellyfinSession, list: QueueEntry[]) => Object.fromEntries(list.map((entry) => [entry.id, audioSource(session, entry, entry.id)]))
   const tracks = (run: Run, list: QueueEntry[], session: JellyfinSession) => {
     const levels = volumes(run.queue, run.shuffle, run.items)
-    return list.map(({ id, title, artist, album, duration, converted, format, albumItemId, ...entry }): MusicTrack => {
-      const source = audioSource(session, { ...entry, format }, id)
+    return list.map((entry): MusicTrack => {
+      const { id, title, artist, album, duration, converted, format, albumItemId } = entry
+      const source = audioSource(session, entry, id)
       return { id, title, artist, album, duration, source, format: converted ? undefined : format, artworkURL: artworkURL(session, albumItemId), volume: levels[id] }
     })
   }
@@ -318,15 +321,15 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     return index
   }
 
-  // Ends a press that has not started; what was added to it goes to the queue playing, if there is one.
-  const cancel = () => {
+  // Ends a press that has not started; what was added to it goes to the queue playing. With none playing it is a press of its
+  // own when the first ended by itself, by failing or its page closing, and is dropped when the person moved on or paused.
+  const cancel = (alone = false) => {
     const left = pending
     pending = null
     left?.end()
-    const into = current
-    if (into.queue.length > 0)
-      for (const { songs, where } of left?.added ?? [])
-        void add(songs, where).catch((error: unknown) => error === over || !alive(into) || note(error instanceof ApiError ? error.message : 'Music did not respond. Try again.'))
+    if (!alone && current.queue.length === 0) return
+    for (const { songs, where } of left?.added ?? [])
+      void add(songs, where).catch((error: unknown) => error === over || note(error instanceof ApiError ? error.message : 'Music did not respond. Try again.'))
   }
   // Puts run on the engine in place of the queue there; replace hands the engine over, and until it is done the songs of the
   // queue replaced may still play, so reports close them.
@@ -351,9 +354,9 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
   async function play(songs: Songs, options: { index?: number; shuffle?: boolean; signal?: AbortSignal } = {}) {
     cancel()
     const run = (pending = createRun(account, options.shuffle ?? snapshot.shuffle))
-    const leave = () => run.end()
+    const leave = () => (pending === run ? cancel(true) : run.end())
     options.signal?.addEventListener('abort', leave)
-    if (options.signal?.aborted) run.end()
+    if (options.signal?.aborted) leave()
     let refusal: ApiError | undefined
     try {
       const chosen = typeof songs === 'function' ? await inTime(songs, 'The songs did not load within 10 seconds. Check your connection, then try again.', run.signal) : songs
@@ -375,14 +378,14 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
       // A queue the engine did not take is not shown, and the press says why.
       await loaded.loading.catch(() => {
         if (!alive(run)) throw over
-        void clear().catch(() => undefined)
+        void empty().catch(() => undefined)
         throw (refusal = new ApiError('network', 'The music engine did not answer, so the music did not start. Try again.'))
       })
       handOver(run, loaded.handed)
     } catch (error) {
       // A press that is no longer the person's ends quietly, whatever stopped it.
       const ended = error !== refusal && !alive(run)
-      if (pending === run) pending = null
+      if (pending === run) cancel(true)
       if (run !== current) run.end()
       if (!ended) quietly(error)
     } finally {
@@ -413,7 +416,7 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     const run = current
     const entry = run.queue.find((item) => item.id === id)
     if (!entry) return
-    if (run.queue.length === 1) return clear()
+    if (run.queue.length === 1) return empty()
     const changing = change(run, (ids) => ids.filter((item) => item !== id), engine.remove([id]))
     run.leaving.set(id, entry)
     run.queue = run.queue.filter((item) => item.id !== id)
@@ -480,9 +483,11 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
     await engine.pause().finally(() => pausing--)
   }
 
+  // Takes the queue off the engine, which a press still on its way outlives.
+  const empty = () => takeOver(createRun(account, current.shuffle), null, () => engine.clear())
   async function clear() {
     cancel()
-    await takeOver(createRun(account, current.shuffle), null, () => engine.clear())
+    await empty()
   }
 
   // The engine has already gone on by itself. A failure asks for the sign-in again; the server returns the same token while it
@@ -507,7 +512,7 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
       // A song ahead can wait: the one playing may still finish, and the engine stops by itself at a song that fails.
       if (!playing) return void run.skipped.push(entry)
       const message = error instanceof ApiError ? error.message : 'Music stopped, because the Jellyfin sign-in could not be renewed.'
-      await act(run, () => engine.pause())
+      await act(run, () => ((wanted = false), engine.pause()))
       // Every song that fails while the network is gone asks again; the person hears it once.
       return act(run, () => (snapshot.notice?.message === message ? undefined : note(message)))
     }
@@ -607,12 +612,15 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
           publish()
           announce(snapshot.index)
         },
-        onState: (state, failed) => {
-          // Headphones unplugged, a call, the lock screen: any pause but a failure ends the wish to play, so a renewal does not
-          // start the music again through the speaker.
+        onState: (state, outside) => {
           if (state === 'playing' && pausing === 0) wanted = true
-          else if (state === 'paused' && !failed) wanted = false
-          if (state === 'idle' && current.queue.length > 0) return void lost()
+          // Headphones unplugged, a call, the lock screen: nothing asked for before starts through the speaker afterwards, not a
+          // renewal and not a press still on its way.
+          else if (outside) {
+            wanted = false
+            cancel()
+          }
+          if (state === 'idle' && current.queue.length > 0) return void lost(current)
           publish({ state: current.queue.length > 0 ? state : 'idle' })
           if (state === 'ended') announce(Infinity)
         },
@@ -626,8 +634,10 @@ export function createMusicQueue({ engine, random = Math.random, fetcher = fetch
           }
           setProgress({ position, duration })
         },
-        onError: (id) =>
-          void failed(current, id).catch((error: unknown) => (error === over ? undefined : error instanceof QueueLostError ? lost() : note('Music stopped, because a song could not play.'))),
+        onError: (id) => {
+          const run = current
+          void failed(run, id).catch((error: unknown) => (error === over ? undefined : error instanceof QueueLostError ? lost(run) : note('Music stopped, because a song could not play.')))
+        },
         onFavourite: (id, on) => {
           const entry = current.queue.find((item) => item.id === id)
           if (!entry) return

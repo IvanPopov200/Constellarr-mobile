@@ -40,19 +40,21 @@ function Song({ entry, playing, played }: { entry: QueueEntry; playing: boolean;
 function Row({ entry, index, count, current, height, drag }: { entry: QueueEntry; index: number; count: number; current: number; height: number; drag: Drag }) {
   const music = useMusic()
   const playing = index === current
+  // The song the queue ended on plays again like any other.
+  const plays = !playing || music.state === 'ended'
   // The held row is drawn by the list as it follows the finger; the rows it passes make room.
   const moving = useAnimatedStyle(
     () => ({ opacity: drag.from.get() === index ? 0 : 1, transform: [{ translateY: rowShift(index, drag.from.get(), drag.to.get()) * height }] }),
     [index, height],
   )
   const actions = [
-    ...(playing ? [] : [{ name: 'activate', label: 'Play' }]),
+    ...(plays ? [{ name: 'activate', label: 'Play' }] : []),
     ...(index > 0 ? [{ name: 'up', label: 'Move up' }] : []),
     ...(index < count - 1 ? [{ name: 'down', label: 'Move down' }] : []),
     { name: 'remove', label: 'Remove from queue' },
   ]
   const act = (name: string) => {
-    if (name === 'activate' && !playing) void music.skipTo(entry.id)
+    if (name === 'activate' && plays) void music.skipTo(entry.id)
     if (name === 'up') void music.move(index, index - 1)
     if (name === 'down') void music.move(index, index + 1)
     if (name === 'remove') void music.remove(entry.id)

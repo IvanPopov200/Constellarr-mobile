@@ -69,8 +69,13 @@ type Connection = { name: string; origin: string; user: string; token: string | 
 type Grant = { connection: Connection; user: string; account: Account }
 // One stretch of the engine on one track; fresh when the song starts over, as with repeat, rather than going on.
 type Visit = { entry: string; item: string; address: string; seconds: number; transitions: number; failed: boolean; fresh: boolean; lost?: boolean }
+// Songs added to a queue or to a press on its way. passed: a press left them to the queue, so only a notice tells of a failure;
+// excused: a notice may have, or the same songs added twice hide which of them came.
+type Addition = { keys: string[]; where: 'next' | 'end'; passed?: boolean; excused?: boolean }
+// alone: songs left by a press that ended, which became one of their own.
+type Press = { keys: string[]; index?: number; shuffle: boolean; added: Addition[]; alone?: boolean }
 
-const outcomes = ['counted listens', 'conversions closed', 'renewals', 'native pauses', 'refused native calls', 'refused engine calls', 'queues lost', 'account changes', 'refused sign-ins', 'second loudness batches', 'repeats', 'seeks', 'songs ended'] as const
+const outcomes = ['counted listens', 'conversions closed', 'renewals', 'native pauses', 'refused native calls', 'refused engine calls', 'queues lost', 'account changes', 'refused sign-ins', 'second loudness batches', 'repeats', 'seeks', 'songs ended', 'additions', 'additions to a press', 'pages closed'] as const
 type Outcome = (typeof outcomes)[number]
 
 async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, number>) {
@@ -108,9 +113,16 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
   const platform = chance(0.5) ? 'ios' : 'android'
   Platform.OS = platform
   let refuseNext = false
+  // What a refusal may cost: the queue only when a load or clear refuses with none after it, or a change is left half done.
+  let mayLose = false
+  let replacements = 0
+  let arranging = 0
+  let moved = 0
+  const harmless = ['updateTracks', 'skipToIndex', 'skipToNext', 'skipToPrevious', 'play', 'pause', 'seek', 'setRepeatMode']
   const refuse = (call: string) => {
     if (call === 'deletePlaylist' || !(refuseNext || chance(0.02))) return false
     refuseNext = false
+    if (replacements === 1 || (replacements === 0 && !(harmless.includes(call) || (call === 'reorderTrackInPlaylist' && moved === 0)))) mayLose = true
     count('refused native calls')
     trace(`native ${call} refused`)
     return true
@@ -152,20 +164,26 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
     trace(`native ${playing ? 'plays' : 'pauses'}`)
     changeState(playing ? 'playing' : 'paused', undefined)
   }
+  // Plays and pauses the library has been asked for and not done yet.
+  let asked = 0
   const held = <A extends unknown[], R>(mock: jest.Mock<Promise<R>, A>, own?: (...args: A) => Promise<R>) => {
     const real = own ?? mock.getMockImplementation()!
-    mock.mockImplementation((...args: A) =>
-      hold(async () => {
+    const asks = ['play', 'pause'].includes(mock.getMockName())
+    mock.mockImplementation((...args: A) => {
+      if (asks) asked++
+      return hold(async () => {
         trace(`native ${mock.getMockName()}`)
+        if (asks) asked--
         const [before, playing] = [trackOn(), state.playing]
         const result = await real(...args)
+        if (mock.getMockName() === 'reorderTrackInPlaylist') moved++
         const now = state.playing
         state.playing = playing
         on(before)
         sound(now)
         return result
-      }, native),
-    )
+      }, native)
+    })
   }
   for (const [name, mock] of Object.entries({ ...lists, ...player })) if (typeof mock === 'function' && 'mockName' in mock) (mock as jest.Mock).mockName(name)
   for (const mock of [lists.createPlaylist, lists.deletePlaylist, lists.addTracksToPlaylist, lists.removeTracksFromPlaylist, lists.reorderTrackInPlaylist, lists.loadPlaylist, player.skipToIndex, player.skipToNext, player.skipToPrevious, player.play, player.pause, player.updateTracks] as jest.Mock[]) held(mock)
@@ -290,9 +308,7 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
     }
   }
   const hand = (sources: string[]) => (audit(sources), sources.forEach((source) => handed.add(tokenOf(source))))
-  // Starts the engine has been asked for and not finished: the adapter does not let a pause of the system take them back.
-  let starting = 0
-  const starts = (work: Promise<void>) => (starting++, work.finally(() => starting--))
+  const replaces = (work: Promise<void>) => (replacements++, work.finally(() => replacements--))
   // A refused engine call leaves the engine as it was, or says the engine lost its queue.
   let refuseEngine = false
   const refusing =
@@ -302,15 +318,25 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
       refuseEngine = false
       count('refused engine calls')
       trace(`engine.${name} refused`)
-      return Promise.reject(chance(0.3) ? new QueueLostError() : new Error('The engine refused.'))
+      if (chance(0.7)) return Promise.reject(new Error('The engine refused.'))
+      mayLose = true
+      return Promise.reject(new QueueLostError())
     }
   const engine: MusicEngine = {
     ...musicEngine,
-    ...Object.fromEntries((['remove', 'arrange', 'skipTo', 'next', 'previous', 'seek', 'setRepeat'] as const).map((name) => [name, refusing(name, musicEngine[name] as (...args: unknown[]) => Promise<void>)])),
-    clear: () => (trace('engine.clear'), musicEngine.clear()),
-    load: (tracks: MusicTrack[], options) => (hand(tracks.map((t) => t.source)), trace(`engine.load ${tracks.length > 10 ? tracks.length : tracks.map((t) => keyOf(t.id)).join()}`), starts(musicEngine.load(tracks, options))),
-    play: () => starts(refusing('play', musicEngine.play)()),
-    insert: refusing('insert', (tracks: MusicTrack[], index: number) => (hand(tracks.map((t) => t.source)), trace('engine.insert'), musicEngine.insert(tracks, index))),
+    ...Object.fromEntries((['remove', 'skipTo', 'next', 'previous', 'seek', 'setRepeat'] as const).map((name) => [name, refusing(name, musicEngine[name] as (...args: unknown[]) => Promise<void>)])),
+    clear: () => (trace('engine.clear'), replaces(musicEngine.clear())),
+    load: (tracks: MusicTrack[], options) => (hand(tracks.map((t) => t.source)), trace(`engine.load ${tracks.length > 10 ? tracks.length : tracks.map((t) => keyOf(t.id)).join()}`), replaces(musicEngine.load(tracks, options))),
+    play: refusing('play', musicEngine.play),
+    arrange: refusing('arrange', (ids: string[]) => {
+      // One order overtaking another leaves the first unfinished, as moves made toward it do.
+      if (arranging++ > 0) moved++
+      return musicEngine.arrange(ids).finally(() => --arranging === 0 && (moved = 0))
+    }),
+    insert: (tracks: MusicTrack[], index: number) => {
+      landed(tracks.map((t) => t.id), index)
+      return refusing('insert', () => (hand(tracks.map((t) => t.source)), trace('engine.insert'), musicEngine.insert(tracks, index)))()
+    },
     replaceSources: (sources) => {
       if (Object.values(sources).some((source) => !handed.has(tokenOf(source)))) count('renewals')
       hand(Object.values(sources))
@@ -326,69 +352,141 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
   const queue = createMusicQueue({ engine, random, fetcher: fetcher as unknown as typeof fetch })
   snapshot = queue.getSnapshot
   const stop = queue.start()
+  // Every notice, also one another replaced before anyone looked.
+  const notices: string[] = []
+  let heard = 0
+  queue.subscribe(() => {
+    const { notice } = queue.getSnapshot()
+    if (!notice || notice.id === heard) return
+    heard = notice.id
+    notices.push(notice.message)
+    trace(`notice ${notice.message}`)
+  })
 
   // What the person asked for, kept apart from the app: whom music plays for, the entries in order, the order shuffle returns to,
-  // presses still on their way with their songs, and whether they asked for silence.
-  const model = { connection: connections[0] as Connection | null, queue: [] as string[], unshuffled: null as string[] | null | undefined, presses: [] as string[][], quiet: true }
+  // the press on its way, songs added and not there yet, and whether they asked for silence.
+  const model = { connection: connections[0] as Connection | null, queue: [] as string[], unshuffled: null as string[] | null | undefined, press: null as Press | null, adding: [] as Addition[], quiet: true }
   // What a press that failed told the person, as the start screen shows it.
   let told = ''
   const keysOf = (ids: string[], shown: { id: string; key: string }[]) => ids.map((id) => shown.find((e) => e.id === id)?.key ?? '?')
-  // The app's queue may only be what the person has, or the songs of their latest press; anything else is a problem.
-  let heard = 0
   // Whether the engine refused something since the person last asked for silence, which may leave music playing.
   let excused = false
   const seen = new Set<string>()
-  const judge = () => {
-    const { queue: shown, current, notice } = queue.getSnapshot()
-    // A notice the model has not seen yet, which may explain a change it did not ask for.
-    const fresh = notice && notice.id !== heard ? notice.message : ''
-    if (notice) heard = notice.id
-    if (/stopped answering/.test(fresh)) count('queues lost')
-    // What the library still plays once the queue is gone, lost, cleared or signed out, is not the queue's to report.
-    if (visit && shown.length === 0) visit.lost = true
-    if (/did not respond/.test(fresh)) excused = true
+  // The press on its way is over. What was added to it goes to the queue; with none, it is a press of its own when the first
+  // ended by itself, and nothing when the person moved on or asked for silence.
+  const drop = (itself: boolean) => {
+    const ended = model.press
+    model.press = null
+    if (!ended) return
+    if (model.queue.length > 0) return void model.adding.push(...ended.added.map((addition) => ({ ...addition, passed: true })))
+    const [first, ...rest] = itself ? ended.added : []
+    if (first) model.press = { keys: first.keys, shuffle: queue.getSnapshot().shuffle, added: rest, alone: true }
+  }
+  const endPress = (itself = false, which = model.press) => {
+    judge()
+    if (model.press === which) drop(itself)
+  }
+  const silence = () => (endPress(), void (model.quiet = true))
+  const gone = () => ((model.queue = []), (model.unshuffled = null), (model.adding = []))
+  const leave = () => (gone(), (model.press = null), void (model.quiet = true))
+  // Deadlines that pass together leave open whether a press ended before the queue it left its songs to did.
+  const unsure = (press: Press) => press.alone && process.env.MUSIC_SLOW
+  // Whether the app shows the press's songs with those added to it in the places asked for, on the song asked for.
+  const asPressed = ({ keys, index, shuffle, added }: Press, shown: string[], on: number) => {
+    const [next, end] = [added.filter((a) => a.where === 'next').reverse(), added.filter((a) => a.where === 'end')].map((list) => list.flatMap((a) => a.keys))
+    const at = shuffle ? 0 : (index ?? 0)
+    if (on !== at) return false
+    if (!shuffle) return shown.join() === [...keys.slice(0, at + 1), ...next, ...keys.slice(at + 1), ...end].join()
+    const rest = shown.slice(1 + next.length, shown.length - end.length)
+    if (shown.join() !== [shown[0], ...next, ...rest, ...end].join() || (index !== undefined && shown[0] !== keys[index])) return false
+    return [shown[0], ...rest].sort().join() === [...keys].sort().join()
+  }
+  // The app's queue may only be what the person has, or the songs of their press; anything else is a problem. Songs landing
+  // this moment are judged on their own.
+  const judge = (landing: string[] = []) => {
+    const { queue: all, current, shuffle } = queue.getSnapshot()
+    const shown = all.filter((e) => !landing.includes(e.id))
+    // Notices the model has not seen yet, which may explain a change it did not ask for.
+    const fresh = notices.splice(0)
+    const says = (pattern: RegExp) => fresh.some((message) => pattern.test(message))
+    if (says(/stopped answering/)) {
+      count('queues lost')
+      if (!mayLose && !process.env.MUSIC_SLOW) problem('cleared the queue for a refusal that left it whole')
+      mayLose = false
+    }
+    // What the library still plays once the queue is gone, lost, cleared or signed out, is not the queue's to report, nor what
+    // it plays of a queue replaced while a call hung.
+    if (visit && (shown.length === 0 || (process.env.MUSIC_SLOW && !shown.some((e) => e.id === visit?.entry)))) visit.lost = true
+    if (says(/did not respond/)) excused = true
     const ids = shown.map((e) => e.id)
     const keys = shown.map((e) => e.key)
-    if (current && !ids.includes(current.id)) problem('the app marks a song that is not queued')
+    if (current && !all.includes(current)) problem('the app marks a song that is not queued')
     const familiar = ids.every((id) => seen.has(id))
     ids.forEach((id) => seen.add(id))
-    if (ids.join() === model.queue.join()) return
-    const unknown = ids.every((id) => !model.queue.includes(id))
-    const latest = model.presses.at(-1)
-    // A press starts with its songs, in order or, shuffled, the same songs; songs added to it meanwhile join them.
-    const contains = (all: string[], part: string[]) => part.every((key) => part.filter((k) => k === key).length <= all.filter((k) => k === key).length)
-    if (latest && unknown && contains(keys, latest)) {
+    const settled = () => {
+      if (says(/account changed/)) model.press = null
+      // Songs a press left behind fail with a notice of their own.
+      for (const message of fresh)
+        if (!/could not play|in a row|as it was|cleared|account changed|did not respond\. Try/.test(message)) {
+          model.adding.forEach((addition) => (addition.excused ||= addition.passed))
+          if (model.press?.alone) drop(true)
+        }
+    }
+    if (ids.join() === model.queue.join()) return settled()
+    // A press starts with its songs, in order or, shuffled, in any, on the song chosen; songs added to it meanwhile join them.
+    if (model.press && ids.length > 0 && ids.every((id) => !model.queue.includes(id))) {
+      if (!unsure(model.press) && !asPressed(model.press, keys, current ? ids.indexOf(current.id) : -1)) problem(`a press started otherwise than asked${tracing ? ` (${JSON.stringify(model.press)} as [${keys.join()}] on ${current?.key})` : ''}`)
+      gone()
       model.queue = ids
       // Shuffled from the start, the order to return to is the press's, which the model cannot name entry by entry.
-      model.unshuffled = queue.getSnapshot().shuffle ? undefined : null
-      model.presses = []
+      model.unshuffled = shuffle ? undefined : null
+      model.press = null
+      model.quiet = false
+      mayLose = replacements > 0 && mayLose
       return
     }
-    if (ids.length === 0 && /cleared|account changed|did not start/.test(`${fresh} ${told}`)) {
-      model.queue = []
-      model.unshuffled = null
+    if (ids.length === 0 && (says(/cleared|account changed|did not start/) || told.includes('did not start'))) {
+      gone()
       told = ''
-      return
+      return settled()
     }
     // A change the engine refused is undone, which may also bring back a song the person removed meanwhile.
-    if (/as it was/.test(fresh) && familiar) {
+    if (says(/as it was/) && familiar) {
       model.queue = ids
-      if (model.unshuffled) model.unshuffled = model.unshuffled.filter((id) => ids.includes(id))
-      if (!queue.getSnapshot().shuffle) model.unshuffled = null
-      return
+      // Where a song brought back belongs in the order shuffle returns to, the model no longer knows.
+      if (model.unshuffled) model.unshuffled = ids.every((id) => model.unshuffled!.includes(id)) ? model.unshuffled.filter((id) => ids.includes(id)) : undefined
+      if (!shuffle) model.unshuffled = null
+      return settled()
     }
-    // Songs added to a queue that was playing appear once their sign-in comes back, around the songs the person has.
-    const kept = ids.filter((id) => model.queue.includes(id))
-    if (kept.length === model.queue.length && kept.join() === model.queue.join()) {
-      model.queue = ids
-      return
-    }
-    problem(`the app shows [${keys.join()}] where the person has [${keysOf(model.queue, shown).join()}]${tracing ? ` (notice ${notice?.message}, told ${told})` : ''}`)
+    problem(`the app shows [${keys.join()}] where the person has [${keysOf(model.queue, shown).join()}]${tracing ? ` (notices ${fresh.join()}, told ${told})` : ''}`)
     model.queue = ids
+  }
+  // Songs added to a queue appear once their sign-in comes back, where they were asked for: after the song it is on, or last.
+  const landed = (ids: string[], index: number) => {
+    judge(ids)
+    // A refused change can leave a queue empty, and the engine takes songs into an empty one only with a press.
+    if (model.queue.length === 0) mayLose = true
+    const { queue: shown, current } = queue.getSnapshot()
+    const keys = keysOf(ids, shown).join()
+    const placeOf = ({ where }: Addition, list: string[]) => (where === 'end' ? list.length : list.indexOf(current?.id ?? '') + 1)
+    const asked = model.adding.filter((addition) => addition.keys.join() === keys).sort((a, b) => Number(a.excused ?? false) - Number(b.excused ?? false))
+    const addition = asked.find((a) => placeOf(a, model.queue) === index) ?? asked[0]
+    if (!addition) problem('added songs nobody asked for')
+    else if (!addition.excused && placeOf(addition, model.queue) !== index) problem('added songs in another place than asked')
+    if (addition) {
+      count('additions')
+      model.adding = model.adding.filter((a) => a !== addition)
+      // Of two additions of the same songs, nobody can tell which one this was.
+      asked.forEach((a) => (a.excused ||= asked.length > 1))
+      if (model.unshuffled) model.unshuffled.splice(placeOf(addition, model.unshuffled), 0, ...ids)
+    }
+    model.queue = [...model.queue.slice(0, index), ...ids, ...model.queue.slice(index)]
+    ids.forEach((id) => seen.add(id))
   }
   // At rest: the engine holds the app's queue, plays only when wanted, and only for the person signed in.
   const atRest = () => {
     if (native.length > 0 || busy > 0) return
+    mayLose = false
     const snapshot = queue.getSnapshot()
     const ids = order().map(keyOf)
     if (ids.join() !== snapshot.queue.map((e) => e.id).join()) problem(`the app shows ${snapshot.queue.length} songs, the engine holds ${ids.length}`)
@@ -409,23 +507,70 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
     const begin = Math.floor(random() * library.length)
     return library.slice(begin, begin + 1 + Math.floor(random() * 5))
   }
-  // A press that fails says why and leaves nothing on its way.
-  const refused = (error: Error) => (trace(`press refused: ${error.message}`), (model.presses = []), void (told = error.message))
   let pressed = 0
-  const press = (chosen: Song[], how: { lookup?: boolean; index?: number; shuffle?: boolean; leave?: boolean } = {}) => {
-    const page = new AbortController()
+  // The page of the last press that has one, which may close at any time.
+  let page: { press: Press; close: () => void } | null = null
+  const closePage = () => {
+    if (!page) return
+    const { press, close } = page
+    page = null
+    judge()
+    if (model.press === press) count('pages closed')
+    close()
+    endPress(true, press)
+  }
+  const press = (chosen: Song[], how: { lookup?: boolean; index?: number; shuffle?: boolean; leave?: boolean; add?: (songs: Song[]) => Promise<void> } = {}) => {
+    endPress()
+    const life = new AbortController()
     const keys = chosen.map((s) => s.key)
     const number = ++pressed
     trace(`press ${number} [${keys.length > 10 ? `${keys.length} songs` : keys.join()}]`)
-    model.presses.push(keys)
+    const mine: Press = { keys, index: how.index, shuffle: how.shuffle ?? queue.getSnapshot().shuffle, added: [] }
+    model.press = mine
     model.quiet = false
-    const failing = how.lookup && chance(0.1)
-    const started = queue.actions
-      .play(how.lookup ? () => hold(() => (failing ? Promise.reject(new Error('The lookup failed.')) : chosen), loose) : chosen, { index: how.index, shuffle: how.shuffle, signal: page.signal })
-      .then(() => trace(`press ${number} done`), (error: Error) => (trace(`press ${number}`), refused(error)))
+    if (!how.add) page = { press: mine, close: () => life.abort() }
+    const [failing, empty] = [how.lookup && chance(0.1), how.lookup && chance(0.1)]
+    const starting = how.add?.(chosen) ?? queue.actions.play(how.lookup ? () => hold(() => (failing ? Promise.reject(new Error('The lookup failed.')) : empty ? [] : chosen), loose) : chosen, { index: how.index, shuffle: how.shuffle, signal: life.signal })
+    const started = starting.then(
+        () => {
+          trace(`press ${number} done`)
+          judge()
+          if (model.press === mine && !empty) problem('a press ended without starting or saying why')
+          endPress(true, mine)
+        },
+        // A press that fails says why.
+        (error: Error) => {
+          trace(`press ${number} refused: ${error.message}`)
+          told = error.message
+          endPress(true, mine)
+        },
+      )
     // Closing the password step or leaving the page ends the press.
-    if (how.leave) soon.push(() => (page.abort(), (model.presses = model.presses.filter((p) => p !== keys))))
+    if (how.leave) soon.push(closePage)
     return started
+  }
+  const add = (where: Addition['where']) => {
+    const chosen = songs(false)
+    const addition: Addition = { keys: chosen.map((s) => s.key), where }
+    const action = where === 'next' ? queue.actions.playNext : queue.actions.addToQueue
+    if (model.press) {
+      count('additions to a press')
+      model.press.added.push(addition)
+      return action(chosen)
+    }
+    // With nothing queued and no press on its way, adding is a press.
+    if (model.queue.length === 0) return press(chosen, { add: action })
+    model.adding.push(addition)
+    return action(chosen).then(
+      () => {
+        judge()
+        if (model.adding.includes(addition) && !addition.excused) problem('songs added never arrived, and nobody was told')
+      },
+      (error: Error) => {
+        told = error.message
+        model.adding = model.adding.filter((a) => a !== addition)
+      },
+    )
   }
   const presses: Record<string, () => unknown> = {
     play: () => press(songs(), { lookup: true, shuffle: chance(0.3) }),
@@ -436,35 +581,16 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
     leave: () => press(songs(false), { lookup: true, leave: true }),
     next: () => queue.actions.next(),
     previous: () => queue.actions.previous(),
-    playNext: () => {
-      const chosen = songs(false)
-      // With nothing queued and no press on its way, adding starts the music, and its refusal is a press's.
-      const starts = queue.getSnapshot().queue.length === 0 && model.presses.length === 0
-      if (starts) {
-        model.quiet = false
-        model.presses.push(chosen.map((s) => s.key))
-      }
-      return queue.actions.playNext(chosen).catch((error: Error) => (starts ? refused(error) : void (told = error.message)))
-    },
-    addToQueue: () => {
-      const chosen = songs(false)
-      // With nothing queued and no press on its way, adding starts the music, and its refusal is a press's.
-      const starts = queue.getSnapshot().queue.length === 0 && model.presses.length === 0
-      if (starts) {
-        model.quiet = false
-        model.presses.push(chosen.map((s) => s.key))
-      }
-      return queue.actions.addToQueue(chosen).catch((error: Error) => (starts ? refused(error) : void (told = error.message)))
-    },
+    playNext: () => add('next'),
+    addToQueue: () => add('end'),
     remove: () => {
       const entry = pick(queue.getSnapshot().queue)
       if (!entry) return
       model.queue = model.queue.filter((id) => id !== entry.id)
       if (model.unshuffled) model.unshuffled = model.unshuffled.filter((id) => id !== entry.id)
-      // Taking out the last song clears the queue, which also ends a press on its way.
       if (model.queue.length === 0) {
-        model.quiet = true
-        model.presses = []
+        gone()
+        model.quiet = model.press === null
       }
       return queue.actions.remove(entry.id)
     },
@@ -504,38 +630,35 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
     toggle: () => {
       const { state: now, queue: queued } = queue.getSnapshot()
       if (queued.length === 0) return
-      model.quiet = now === 'playing' || now === 'buffering'
+      if (now === 'playing' || now === 'buffering') silence()
+      else model.quiet = false
       return queue.actions.toggle()
     },
-    pause: () => ((model.quiet = true), (model.presses = []), queue.actions.pause()),
-    film: () => ((model.quiet = true), (model.presses = []), queue.actions.pause()),
+    pause: () => (silence(), queue.actions.pause()),
+    film: () => (silence(), queue.actions.pause()),
+    closePage,
     pauseDuringStart: () => {
       void press(songs(false), { lookup: true })
-      model.quiet = true
-      model.presses = []
+      silence()
       return queue.actions.pause()
     },
     // Headphones unplugged, the lock screen, a call: the player pauses by itself.
     nativePause: () => {
-      if (!state.playing) return
+      // Nobody can tell it from a pause the library is about to make for the app, nor take back a play it was already asked for,
+      // which takes a few milliseconds.
+      if (!state.playing || asked > 0) return
+      if (!['playing', 'buffering'].includes(queue.getSnapshot().state)) return process.env.MUSIC_SLOW ? undefined : problem('plays without the app knowing')
       count('native pauses')
-      // A press still on its way is a wish made before it, which the queue keeps.
-      if (starting === 0 && model.presses.length === 0) model.quiet = true
+      silence()
       sound(false)
     },
     clear: () => {
-      model.quiet = true
-      model.queue = []
-      model.unshuffled = null
-      model.presses = []
+      leave()
       return queue.actions.clear()
     },
     signOut: () => {
       const out = () => {
-        model.quiet = true
-        model.queue = []
-        model.unshuffled = null
-        model.presses = []
+        leave()
         model.connection = connection = null
         void queue.connect(null)
       }
@@ -544,10 +667,7 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
       else out()
     },
     switchAccount: () => {
-      model.quiet = true
-      model.queue = []
-      model.unshuffled = null
-      model.presses = []
+      leave()
       connection = connections.find((c) => c !== connection) ?? connections[0]
       model.connection = connection
       count('account changes')
@@ -581,7 +701,7 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
     },
   }
   const weights: [string, number][] = [
-    ['release', 40], ['play', 6], ['tap', 4], ['leave', 1], ['next', 2], ['previous', 1], ['playNext', 3], ['addToQueue', 3], ['remove', 2], ['move', 2], ['shuffle', 2],
+    ['release', 40], ['play', 6], ['tap', 4], ['leave', 1], ['closePage', 2], ['next', 2], ['previous', 1], ['playNext', 3], ['addToQueue', 3], ['remove', 2], ['move', 2], ['shuffle', 2],
     ['repeat', 1], ['seek', 2], ['row', 2], ['toggle', 3], ['pause', 2], ['film', 1], ['pauseDuringStart', 1], ['nativePause', 2], ['clear', 1], ['signOut', 1],
     ['switchAccount', 1], ['relink', 1], ['expire', 2], ['page', 1], ['refuse', 1], ['fails', 3], ['time', 8],
   ]
@@ -612,7 +732,7 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
       }
       time(1)
       // Music on repeat plays until the person pauses it, again if the pause was refused.
-      if (round >= 300 && round % 50 === 0 && state.playing) void ((model.quiet = true), (model.presses = []), queue.actions.pause())
+      if (round >= 300 && round % 50 === 0 && state.playing) void (silence(), queue.actions.pause())
       await drain(soon)
       judge()
       quietly = native.length === 0 && loose.length === 0 && !state.playing ? quietly + 1 : 0
@@ -632,35 +752,37 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
   for (let i = 0; i < steps; i++) await step(choose())
   await settle()
   atRest()
+  if (model.press && !unsure(model.press)) problem('a press never started')
+  if (model.adding.some((addition) => !addition.excused)) problem(`songs added never arrived${tracing ? ` (${JSON.stringify(model.adding)})` : ''}`)
 
   // Signed out, every start has its stop, every listen long enough counted, and every conversion that played its end.
-  model.queue = []
-  model.presses = []
+  leave()
   model.connection = null
   void queue.connect(null)
   await settle()
   const counted = new Map<string, number>()
-  // The song each account has a start open for; a renewed sign-in stops it under its new token.
-  const open = new Map<Account | undefined, string>()
+  // The song each person has a start open for; a renewed sign-in stops it under its new token.
+  const open = new Map<string | undefined, string>()
   for (const { event, token, item } of reports) {
-    const account = grants.get(token)?.account
+    const person = grants.get(token)?.user
     if (event === '/Sessions/Playing') {
       counted.set(item, (counted.get(item) ?? 0) + 1)
       count('counted listens')
-      if (open.has(account)) problem('started a second song before stopping the first')
-      open.set(account, item)
-      if (!visits.some((v) => v.item === item && grants.get(tokenOf(v.address))?.account === account)) problem('counted a play under another account than the one it played for')
+      if (open.has(person)) problem('started a second song before stopping the first')
+      open.set(person, item)
+      if (!visits.some((v) => v.item === item && grants.get(tokenOf(v.address))?.user === person)) problem('counted a play for another person than the one it played for')
     }
-    if (event === '/Sessions/Playing/Stopped' && open.get(account) === item) open.delete(account)
+    if (event === '/Sessions/Playing/Stopped' && open.get(person) === item) open.delete(person)
   }
   if (open.size > 0) problem('a start without a stop')
   // Listens of one entry joined by failures may count once or each on its own; a listen long enough counts, a short one never.
-  // A listen goes on across a failure and the return to the song, and across a new address for the song playing.
+  // A listen goes on across a failure and the return to the song, however often it was touched without playing in between, and
+  // across a new address for the song playing.
   const chains = new Map<string, Visit[][]>()
   visits.forEach((v, i) => {
     const list = chains.get(v.entry) ?? []
     const last = list.at(-1)
-    if (last && (last.at(-1)!.failed || (!v.fresh && last.at(-1) === visits[i - 1]))) last.push(v)
+    if (last && ([...last].reverse().find((l) => l.seconds > 0 || l.failed)?.failed || (!v.fresh && last.at(-1) === visits[i - 1]))) last.push(v)
     else list.push([v])
     chains.set(v.entry, list)
   })
@@ -671,7 +793,13 @@ async function scenario(seed: number, tracing: boolean, counts: Map<Outcome, num
       const item = chain[0].item
       const need = threshold(item)
       least.set(item, (least.get(item) ?? 0) + (!chain.some((v) => v.lost) && chain.some((v) => v.seconds - v.transitions >= need + 3) ? 1 : 0))
-      most.set(item, (most.get(item) ?? 0) + Math.max(chain.filter((v) => v.seconds >= need - 1).length, chain.reduce((sum, v) => sum + v.seconds, 0) >= need - 1 ? 1 : 0))
+      // At most, each time the visits since the last count add up to enough.
+      let since = 0
+      for (const v of chain)
+        if ((since += v.seconds) >= need - 1) {
+          since = 0
+          most.set(item, (most.get(item) ?? 0) + 1)
+        }
     }
   for (const item of new Set([...least.keys(), ...counted.keys()])) {
     const n = counted.get(item) ?? 0
