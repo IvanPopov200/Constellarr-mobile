@@ -1,5 +1,5 @@
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
-index 6f03f10..ad84ffd 100644
+index 6f03f10..3253272 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
 +++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
 @@ -110,6 +110,8 @@ class TrackPlayerCore: NSObject {
@@ -11,12 +11,26 @@ index 6f03f10..ad84ffd 100644
    // Players replaced after failing since playback last actually ran (see replaceFailedPlayer).
    internal var failedPlayerReplacements = 0
    // A seek waiting for its item to reach .readyToPlay (see seekInternal).
-@@ -397,7 +399,13 @@ extension Array {
+@@ -397,7 +399,27 @@ extension Array {
  
  // Associated object for AVPlayerItem trackId
  private var trackIdKey: UInt8 = 0
 +private var failureWatchKey: UInt8 = 0
++private var lengthCheckKey: UInt8 = 0
++
++/// Stops the item's length check when the item goes away.
++final class LengthCheck {
++  private let task: Task<Void, Never>
++  init(_ task: Task<Void, Never>) { self.task = task }
++  deinit { task.cancel() }
++}
++
  extension AVPlayerItem {
++  var lengthCheck: LengthCheck? {
++    get { objc_getAssociatedObject(self, &lengthCheckKey) as? LengthCheck }
++    set { objc_setAssociatedObject(self, &lengthCheckKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
++  }
++
 +  var failureWatch: NSKeyValueObservation? {
 +    get { objc_getAssociatedObject(self, &failureWatchKey) as? NSKeyValueObservation }
 +    set { objc_setAssociatedObject(self, &failureWatchKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
@@ -25,8 +39,25 @@ index 6f03f10..ad84ffd 100644
    var trackId: String? {
      get { objc_getAssociatedObject(self, &trackIdKey) as? String }
      set { objc_setAssociatedObject(self, &trackIdKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift
+index 4d1b2f4..e4416a2 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift
+@@ -23,7 +23,11 @@ extension TrackPlayerCore {
+ 
+   /// Must run on playerQueue — values are captured here and handed to main pre-computed
+   func refreshMediaSession(track providedTrack: TrackItem? = nil) {
+-    guard let track = providedTrack ?? getCurrentTrack() else { return }
++    // With nothing queued, the lock screen lets go of the last song.
++    guard let track = providedTrack ?? getCurrentTrack() else {
++      DispatchQueue.main.async { [weak self] in self?.mediaSessionManager?.clearTrack() }
++      return
++    }
+     let state = getStateInternal()
+     let metrics = actualQueueMetrics()
+     let playbackSpeed = currentPlaybackSpeed
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
-index a2d1e0e..b42ec48 100644
+index a2d1e0e..62983c1 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
 +++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
 @@ -373,6 +373,7 @@ extension TrackPlayerCore {
@@ -88,12 +119,14 @@ index a2d1e0e..b42ec48 100644
          return nil
        }
        url = remoteUrl
-@@ -593,10 +594,43 @@ extension TrackPlayerCore {
+@@ -593,10 +594,46 @@ extension TrackPlayerCore {
      // is unchanged from before (it was already the non-preload path) and is strictly
      // less in-flight work than the previous 4-key preload on every queued item.
      EqualizerCore.shared.applyAudioMix(to: item)
-+    if url.pathExtension != "m3u8" {
-+      endFlacAtExactLength(item, asset: makeAsset(for: track, url: url, isLocal: isLocal, precise: true))
++    // The app names a track's format when it knows it; only FLAC, or a file of unknown format, needs its length checked.
++    let format = track.extraPayload?.toDictionary()["format"] as? String
++    if url.pathExtension != "m3u8", format == nil || format == "flac" {
++      item.lengthCheck = LengthCheck(endFlacAtExactLength(item, asset: makeAsset(for: track, url: url, isLocal: isLocal, precise: true)))
 +    }
 +    item.failureWatch = item.observe(\.status) { [weak self] item, _ in
 +      guard item.status == .failed else { return }
@@ -105,7 +138,7 @@ index a2d1e0e..b42ec48 100644
  
 +  /// Apple's FLAC decoder pads the last block with silence, a gap between tracks; the precise duration is the file's real length.
 +  /// A second asset on an HLS address would open its own session on the server, so conversions are left alone.
-+  private func endFlacAtExactLength(_ item: AVPlayerItem, asset: AVURLAsset) {
++  private func endFlacAtExactLength(_ item: AVPlayerItem, asset: AVURLAsset) -> Task<Void, Never> {
 +    Task { [weak item] in
 +      guard let format = try? await asset.loadTracks(withMediaType: .audio).first?.load(.formatDescriptions).first,
 +        CMFormatDescriptionGetMediaSubType(format) == kAudioFormatFLAC,
@@ -118,7 +151,8 @@ index a2d1e0e..b42ec48 100644
 +  /// AVQueuePlayer drops a failed item without a word and can be left playing nothing, so each item reports its own
 +  /// failure, as a track change with reason error, and playback goes on to the next track that has not failed.
 +  func itemFailed(_ item: AVPlayerItem, track: TrackItem) {
-+    guard let player else { return }
++    // A late report for an address the track no longer has changes nothing.
++    guard let player, currentTracks.contains(where: { $0.id == track.id && $0.url == track.url }) else { return }
 +    failedTrackIds.insert(track.id)
 +    onChangeTrackListeners.forEach { $0(track, .error) }
 +    if player.currentItem === item {
@@ -191,3 +225,19 @@ index fafea25..53975cb 100644
      NitroPlayerLogger.log("DownloadFileManager", "   Suggested Filename: \(suggestedFilename ?? "nil")")
  
      let destinationDirectory =
+diff --git a/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift b/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
+index b5334d6..08914ce 100644
+--- a/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
++++ b/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
+@@ -112,6 +112,11 @@ class MediaSessionManager {
+   //
+   // Receives pre-computed values captured on playerQueue — no player access here.
+ 
++  func clearTrack() {
++    cachedTrack = nil
++    refreshInternal()
++  }
++
+   func updateFromPlayerQueue(
+     track: TrackItem, state: PlayerState, queueCount: Int, positionInQueue: Int,
+     playbackSpeed: Double, repeatMode: RepeatMode
