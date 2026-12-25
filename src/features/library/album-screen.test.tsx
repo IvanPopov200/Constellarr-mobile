@@ -138,7 +138,7 @@ describe('album playback', () => {
     jest.mocked(loadAlbum).mockResolvedValue(owned)
     jest.mocked(albumPlayback).mockResolvedValue({ albumId: 'alb-1', itemId: 'j', tracks: [{ trackId: 't1', path: '/1.flac', disc: 1, number: 1, itemId: 'j1' }, { trackId: 't2', path: '/2.flac', disc: 1, number: 2, itemId: 'j2' }] })
     const { queries, unmount } = await open()
-    await screen.findByText('Jellyfin does not have one of these songs yet, so Play leaves it out.')
+    await screen.findByText('Jellyfin is still adding one of these songs, so Play leaves it out for now.')
     await fireEvent.press(screen.getByText('Song t3'))
     await fireEvent.press(screen.getByText('Song t4'))
     expect(mockMusic.play).not.toHaveBeenCalled()
@@ -149,13 +149,17 @@ describe('album playback', () => {
     queries.clear()
   })
 
-  it('says Jellyfin has not picked the album up when it has none of it', async () => {
+  it('says Jellyfin is still adding the album when it has none of it, and asks again on the next press', async () => {
     jest.mocked(loadAlbum).mockResolvedValue(owned)
     const { queries, unmount } = await open()
-    await screen.findByText('Jellyfin has not picked this album up yet.')
+    await screen.findByText('Jellyfin is still adding this album. Press Play again in a minute.')
     await fireEvent.press(screen.getByLabelText('Play Homogenic'))
     await screen.findByText('The music did not start')
     expect(mockMusic.play).not.toHaveBeenCalled()
+    // Jellyfin finished adding it; the next press asks again instead of reusing the empty answer.
+    jest.mocked(albumPlayback).mockResolvedValue({ albumId: 'alb-1', itemId: 'j', tracks: [{ trackId: 't1', path: '/1.flac', disc: 1, number: 1, itemId: 'j1' }] })
+    await fireEvent.press(screen.getByText('Try again'))
+    await waitFor(() => expect(mockMusic.play).toHaveBeenCalledWith([expect.objectContaining({ key: 't1' })], { shuffle: false }))
     await unmount()
     queries.clear()
   })

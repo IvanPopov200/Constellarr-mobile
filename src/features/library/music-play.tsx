@@ -56,7 +56,7 @@ export type MusicActions = ReturnType<typeof useMusicActions>
 // disabled with the reason, as film pages do.
 export function PlayControls({ title, actions, songs, note }: { title: string; actions: MusicActions; songs: () => Promise<Song[]>; note?: string }) {
   const music = useMusic()
-  const supported = usePlaybackSupported()
+  const supported = usePlaybackSupported('music')
   const start = (shuffle: boolean) => actions.run(shuffle ? 'shuffle' : 'play', async () => music.play(await songs(), { shuffle }))
   const unavailable = supported !== 'supported'
   return (
@@ -86,9 +86,9 @@ export function PlayControls({ title, actions, songs, note }: { title: string; a
       </View>
       {supported && supported !== 'supported' ? (
         <Text variant="label" tone="mutedForeground">
-          {playbackNote(supported)}
+          {playbackNote(supported, 'music')}
         </Text>
-      ) : note ? (
+      ) : note && !actions.problem ? (
         <Text variant="label" tone="mutedForeground">
           {note}
         </Text>

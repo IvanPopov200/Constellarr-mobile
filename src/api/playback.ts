@@ -173,8 +173,17 @@ export type PlaybackSupport = 'supported' | 'unsupported' | 'forbidden'
 // Unsupported when this Constellarr server has no playback routes (404), forbidden when it refuses this sign-in (403: the
 // session is given only to a phone's own sign-in, not to an API token), so Play can say so before opening the player. Any other
 // answer means the route exists and the player explains it; the session itself is dropped, never kept.
-export const playbackSupported = (client: ApiClient, signal?: AbortSignal) =>
-  client.get<unknown>('/playback/session', { signal }).then(
+export const playbackSupported = (client: ApiClient, signal?: AbortSignal) => routeSupport(client, '/playback/session', signal)
+
+// Music came later than films. The library-wide list answers on every server that can stream music, even with nothing in it,
+// so a 404 there means the server is too old, while a 404 for one album means Jellyfin does not have it yet.
+export async function musicSupported(client: ApiClient, signal?: AbortSignal) {
+  const support = await playbackSupported(client, signal)
+  return support === 'supported' ? routeSupport(client, '/music/playback', signal) : support
+}
+
+const routeSupport = (client: ApiClient, path: string, signal?: AbortSignal) =>
+  client.get<unknown>(path, { signal }).then(
     (): PlaybackSupport => 'supported',
     (error: unknown): PlaybackSupport => {
       if (!(error instanceof ApiError) || error.kind === 'network') throw error

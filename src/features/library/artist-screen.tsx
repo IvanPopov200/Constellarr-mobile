@@ -40,7 +40,7 @@ function ArtistView({ artist }: { artist: Artist }) {
         }),
       )
     ).flat()
-    if (songs.length === 0) throw new ApiError('notFound', 'Jellyfin has not picked up this artist’s albums yet.')
+    if (songs.length === 0) throw new ApiError('notFound', 'Jellyfin is still adding this artist’s albums. Press Play again in a minute.')
     return songs
   }
   const meta = [artist.type && artist.type !== 'Person' ? artist.type : '', artist.disambiguation, albumCount(albums)].filter(Boolean).join(' · ')

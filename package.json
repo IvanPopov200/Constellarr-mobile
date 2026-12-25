@@ -11,7 +11,8 @@
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "test": "jest",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "postinstall": "patch-package --error-on-fail --error-on-warn"
   },
   "jest": {
     "preset": "jest-expo"
@@ -37,7 +38,7 @@
     "react-native": "0.88.2",
     "react-native-gesture-handler": "~3.3.0",
     "react-native-nitro-modules": "0.36.5",
-    "react-native-nitro-player": "^1.11.1",
+    "react-native-nitro-player": "1.11.1",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
@@ -52,6 +53,7 @@
     "eslint-config-expo": "~58.0.4",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.18",
+    "patch-package": "^8.0.1",
     "typescript": "~6.0.3"
   }
 }

@@ -84,6 +84,15 @@ describe('events', () => {
     expect(events.onState).toHaveBeenLastCalledWith('buffering')
   })
 
+  it('keeps its state while nobody listens', async () => {
+    await loaded('a')
+    unsubscribe()
+    changeState('playing')
+    unsubscribe = musicEngine.subscribe(events)
+    changeState('playing')
+    expect(events.onState).not.toHaveBeenCalled()
+  })
+
   it('falls back to the known duration while the library has none', async () => {
     await loaded('a')
     progress(3, 0)
@@ -113,6 +122,7 @@ describe('queue edits', () => {
     await loaded('a', 'b')
     await musicEngine.remove(['b'])
     expect(queue.removeTracksFromPlaylist).toHaveBeenCalledWith(`list${playlists}`, ['b'])
+    changeState('playing')
     await musicEngine.remove(['a'])
     expect(events.onState).toHaveBeenLastCalledWith('idle')
     expect(events.onTrack).toHaveBeenLastCalledWith(null)
