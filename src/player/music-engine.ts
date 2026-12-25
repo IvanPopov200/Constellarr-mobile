@@ -28,7 +28,9 @@ export type RepeatMode = 'off' | 'all' | 'one'
 export type MusicEvents = {
   // The engine moved to another place in the queue, by itself or when asked; null when the queue was cleared.
   onTrack?: (id: string | null) => void
-  onState?: (state: MusicState) => void
+  // failed: the engine paused by itself because songs failed. A pause by the person, the lock screen, unplugged headphones or a
+  // call comes without it.
+  onState?: (state: MusicState, failed?: boolean) => void
   // sought: the position moved because someone sought, not by playing.
   onProgress?: (position: number, duration: number, sought?: boolean) => void
   // A song that could not play: the current one or one still ahead, once per song until its source is replaced, it is
@@ -37,6 +39,14 @@ export type MusicEvents = {
   onError?: (id: string, message: string) => void
   // The favourite button on the lock screen or notification was pressed for a track; on is what the person asked for.
   onFavourite?: (id: string, on: boolean) => void
+}
+
+// A call rejects with this when the engine's queue is gone or unknown, as when the library stopped answering; the engine is
+// then empty and has said so with onTrack(null). Any other rejection leaves the queue as it was.
+export class QueueLostError extends Error {
+  constructor() {
+    super('The music engine lost its queue.')
+  }
 }
 
 export type MusicEngine = {
