@@ -126,6 +126,27 @@ with a bitrate cap and a transcoding profile, offered when the original fails an
 from the quality menu. Constellarr's error sentences are not shown in the player,
 since they could quote an address; the player maps each failure to its own. `src/api/playback.ts` holds all of it.
 
+### Music
+
+Music comes the same way. `GET /api/v1/music/albums/{id}/playback` and `GET /api/v1/music/artists/{id}/playback`
+name the Jellyfin item of each track Jellyfin has, by the file's `path` and the track's id (`albumPlayback`,
+`artistPlayback` in `src/api/music.ts`), and the sign-in is `/playback/session`, shared with films through
+`src/api/jellyfin.ts` with every rule above: no redirects, the token never logged or put in a route, `maySendSecret`
+before it first goes to Jellyfin, and the password step. Both answer 404 when Jellyfin has none of it and when the
+server is too old to have the route, which the app cannot tell apart and says so.
+
+The library already names each file's `format` and whether it is `lossless`, so the stream is chosen without asking:
+`playsOriginal` is one table of what each platform's engine opens, and those files play from
+`/Audio/{item}/stream?static=true`. Anything else Jellyfin converts as HLS from `/Audio/{item}/main.m3u8`, the one
+converted form with an exact length that seeks (a progressive conversion answers `Accept-Ranges: none` with no
+length): lossy sources to AAC in MPEG-TS, lossless ones to FLAC in fMP4, the only container that carries FLAC in HLS.
+MPEG-TS keeps absolute timestamps when a seek past what Jellyfin has converted restarts the conversion; fMP4's start
+again at zero then. Jellyfin 10.11 converts far faster than real time, so for songs the restart is rare, but the
+device check has to cover a far seek straight after starting a converted lossless song. Each conversion names its
+own `playSessionId`, unique across launches, and an original file names none: Jellyfin answers a request naming a
+play session it knows with that session's stream, whatever item it asks for. The lock screen's artwork is
+`/Items/{item}/Images/Primary`, which needs no token.
+
 ## Acceptance
 
 The engine is accepted on real hardware, one Android phone and one iPhone,
