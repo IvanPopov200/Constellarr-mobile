@@ -119,10 +119,10 @@ describe('favourites', () => {
   it('shows one song the same in two places, saves a press, and puts both back with a message when Jellyfin refuses', async () => {
     await render(tree(<Page />))
     await waitFor(() => expect(selected('Favourite Alpha')).toBe(true))
-    expect(selected('Favourite Alpha in the menu')).toBe(true)
+    await waitFor(() => expect(selected('Favourite Alpha in the menu')).toBe(true))
     await fireEvent.press(screen.getByLabelText('Favourite Alpha in the menu'))
     await waitFor(() => expect(selected('Favourite Alpha')).toBe(false))
-    expect(writes()).toEqual(['DELETE /UserFavoriteItems/s1'])
+    await waitFor(() => expect(writes()).toEqual(['DELETE /UserFavoriteItems/s1']))
     jellyfin.refuse = true
     let answer = () => {}
     jellyfin.gate = new Promise((resolve) => (answer = resolve))
@@ -132,7 +132,7 @@ describe('favourites', () => {
     await act(async () => answer())
     await waitFor(() => expect(notify).toHaveBeenCalledWith('Favourites did not change', 'Jellyfin answered 500.'))
     await waitFor(() => expect(selected('Favourite Alpha')).toBe(false))
-    expect(selected('Favourite Alpha in the menu')).toBe(false)
+    await waitFor(() => expect(selected('Favourite Alpha in the menu')).toBe(false))
   })
 
   it('asks nothing unprompted about an unencrypted Jellyfin, and asks once the heart is pressed', async () => {
@@ -147,7 +147,7 @@ describe('favourites', () => {
     await fireEvent.press(screen.getByLabelText('Favourite Alpha'))
     await waitFor(() => expect(writes()).toEqual(['DELETE /UserFavoriteItems/s1']))
     expect(maySendSecret).toHaveBeenCalledWith('http://203.0.113.5:8096', 'Jellyfin sign-in')
-    expect(selected('Favourite Alpha')).toBe(false)
+    await waitFor(() => expect(selected('Favourite Alpha')).toBe(false))
   })
 
   it('turns a heart without a known state twice for two quick presses, reading it once', async () => {
@@ -165,8 +165,8 @@ describe('favourites', () => {
     expect(reads()).toHaveLength(1)
     // Off, then on again, in that order.
     expect(writes()).toEqual(['DELETE /UserFavoriteItems/s1', 'POST /UserFavoriteItems/s1'])
-    expect(jellyfin.held.has('s1')).toBe(true)
-    expect(selected('Favourite Alpha in the menu')).toBe(true)
+    await waitFor(() => expect(jellyfin.held.has('s1')).toBe(true))
+    await waitFor(() => expect(selected('Favourite Alpha in the menu')).toBe(true))
   })
 
   it('leaves the password step to a press', async () => {
@@ -183,7 +183,7 @@ describe('favourites', () => {
   it.each(['ios', 'android'] as const)('closes a song’s menu before its heart asks for the password on %s, since iOS shows no sheet over a sheet', async (os) => {
     Platform.OS = os
     mockSession.client = { get: jest.fn(async () => Promise.reject(new ApiError('invalid', 'Quick Connect is off', 409, { passwordRequired: true }))) }
-    await render(tree(<SongMenu song={song} actions={{ pending: undefined, run: jest.fn(), problem: null }} />))
+    await render(tree(<SongMenu song={song} actions={{ pending: undefined, run: jest.fn(), problem: null, signal: () => undefined }} />))
     await fireEvent.press(screen.getByLabelText('More for Alpha'))
     await fireEvent.press(await screen.findByLabelText('Favourite Alpha'))
     await waitFor(() => expect(screen.queryByText('Play next')).toBeNull())
@@ -200,14 +200,14 @@ describe('favourites', () => {
     const [[entry]] = mockEngine.load.mock.calls[0] as unknown as [[{ id: string }]]
     await waitFor(() => expect(mockEngine.setFavourites).toHaveBeenCalledWith({ [entry.id]: true }))
     await rerender(tree(<Page />))
-    expect(selected('Favourite Alpha')).toBe(true)
+    await waitFor(() => expect(selected('Favourite Alpha')).toBe(true))
     // The queue asked once, with its own sign-in; the page asked nothing.
     expect(reads()).toHaveLength(1)
     expect(mockSession.client?.get).toHaveBeenCalledTimes(1)
     await act(async () => mockSubscribers.forEach((events) => events.onFavourite?.(entry.id, false)))
     await waitFor(() => expect(writes()).toEqual(['DELETE /UserFavoriteItems/s1']))
-    expect(selected('Favourite Alpha in the menu')).toBe(false)
-    expect(String((fetcher.mock.calls.at(-1)?.[1]?.headers as Record<string, string>).Authorization)).toContain('Token="jf-token"')
+    await waitFor(() => expect(selected('Favourite Alpha in the menu')).toBe(false))
+    expect(writesTo()).toEqual(['DELETE jf.example jf-token'])
     mockSession.client = null
     await rerender(tree(<Page show={false} />))
     await waitFor(() => expect(mockEngine.clear).toHaveBeenCalled())
