@@ -147,6 +147,16 @@ own `playSessionId`, unique across launches, and an original file names none: Je
 play session it knows with that session's stream, whatever item it asks for. The lock screen's artwork is
 `/Items/{item}/Images/Primary`, which needs no token.
 
+## The music engine
+
+Music plays through `react-native-nitro-player` (AVQueuePlayer on iOS, Media3 on Android) behind
+`src/player/music-engine.ts`; `src/player/nitro-music.ts` is the only file that imports it. It needs
+`react-native-nitro-modules` 0.36 or later, the first that installs on React Native 0.88.
+
+`patches/react-native-nitro-player+1.11.1.patch` is applied by `patch-package` on every install and fails the
+install if the library version changes. Apple's FLAC decoder pads a file's last block with up to 93 ms of
+silence, a gap between tracks; the patch ends each FLAC item at the file's precise length.
+
 ## Acceptance
 
 The engine is accepted on real hardware, one Android phone and one iPhone,
