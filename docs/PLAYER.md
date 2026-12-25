@@ -240,7 +240,10 @@ Favourites belong to the account they were pressed for (`src/player/account.ts`)
 let go when the operation ends. It checks the account's `signal` after each await and hands it to fetch, and its pending
 writes are kept in that account's books, not the cache's. Once the person signs out or switches, nothing begun for the last
 account writes again, changes a heart or reports a failure. Clearing the queue is not signing out: a heart pressed just
-before Clear saves with the sign-in it captured.
+before Clear saves with the sign-in it captured. The password step a press leads to carries the same account: its retry
+runs for that account only, and a password submitted for it that answers after it ended turns no heart. When an account
+that read or wrote ends, every heart, the Favourites list and each page's question start over, so another Jellyfin user
+linked to the same Constellarr connection begins with nothing of the last one's.
 
 The lock screen has the same heart: `setFavourites` on the seam says which queued tracks are favourites, and
 `onFavourite` reports a press there with the state asked for, which saves with the queue's sign-in and, if Jellyfin

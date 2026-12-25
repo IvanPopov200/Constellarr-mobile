@@ -43,6 +43,7 @@ export function useMusicActions() {
       <View style={styles.sheet}>
         <JellyfinPassword
           note={failure.error.message}
+          signal={() => page.current?.signal}
           onConnected={() => {
             dismiss()
             failure.retry()

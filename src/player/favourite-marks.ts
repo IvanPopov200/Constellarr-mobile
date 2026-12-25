@@ -27,11 +27,15 @@ type Books = {
 }
 
 const all = new WeakMap<Owner, Books>()
-const booksOf = (owner: Owner) => {
+// The first time an account reads or writes, its end is watched: then every heart and list starts over, and the screens
+// showing them ask again for whoever comes next, the same Constellarr connection with another Jellyfin user included.
+const booksOf = (queries: QueryClient, owner: Owner) => {
   const found = all.get(owner)
   if (found) return found
   const fresh: Books = { wanted: new Map(), confirmed: new Map(), pending: new Map(), settled: new Map(), reads: 0, turns: new Map() }
   all.set(owner, fresh)
+  const forget = () => void Promise.all([queries.resetQueries({ queryKey: marksKey }), queries.resetQueries({ queryKey: ['playback', 'favourites'] })])
+  owner.signal.addEventListener('abort', forget, { once: true })
   return fresh
 }
 
@@ -42,7 +46,7 @@ const mark = (queries: QueryClient, owner: Owner, change: Marks) => {
 // Call before asking Jellyfin about items; the function it returns takes the answer. An item with a write under way, or one
 // settled since the question went out, keeps the person's choice.
 export function reading(queries: QueryClient, owner: Owner) {
-  const books = booksOf(owner)
+  const books = booksOf(queries, owner)
   const at = ++books.reads
   return (items: Pick<AudioItem, 'Id' | 'UserData'>[]) => {
     const change: Marks = {}
@@ -61,7 +65,7 @@ export function reading(queries: QueryClient, owner: Owner) {
 export function setFavourite(queries: QueryClient, itemId: string, on: boolean, write: (on: boolean) => Promise<boolean>, owner: Owner) {
   const { signal } = owner
   if (signal.aborted) return Promise.resolve()
-  const books = booksOf(owner)
+  const books = booksOf(queries, owner)
   if (!books.pending.has(itemId)) books.confirmed.set(itemId, queries.getQueryData<Marks>(marksKey)?.[itemId])
   books.wanted.set(itemId, on)
   mark(queries, owner, { [itemId]: on })
@@ -96,7 +100,7 @@ export function setFavourite(queries: QueryClient, itemId: string, on: boolean, 
 // state is not known yet is read once, by the first press, and two quick presses change it twice. Resolves when the press's
 // write settles.
 export function toggleFavourite(queries: QueryClient, itemId: string, read: () => Promise<boolean>, write: (on: boolean) => Promise<boolean>, owner: Owner) {
-  const books = booksOf(owner)
+  const books = booksOf(queries, owner)
   let saved: Promise<void> = Promise.resolve()
   const turn = (books.turns.get(itemId) ?? Promise.resolve())
     .catch(() => undefined)

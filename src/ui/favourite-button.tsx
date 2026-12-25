@@ -3,29 +3,38 @@ import { Modal, Pressable, StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
 import { needs } from '@/api/jellyfin'
-import { useFavourite, useToggleFavourite } from '@/player'
+import type { Account } from '@/player/account'
+import { useAccount, useFavourite, useToggleFavourite } from '@/player'
 import { colors } from '@/theme/tokens'
 import { notify } from '@/ui/confirm'
 import { Icon } from '@/ui/icon'
 import { JellyfinPassword } from '@/ui/jellyfin-password'
 
 // Turns a song's or album's favourite on or off. A refusal is told in an alert, after the heart has gone back; the Jellyfin
-// password step opens as a sheet, problem, and tries the press again once Constellarr has it. A heart inside another sheet
-// passes beforeAsking, which closes that sheet and then asks, since iOS shows no sheet over a sheet.
+// password step opens as a sheet, problem, and tries the press again once Constellarr has it, for the account the press was
+// made for and only while that account lasts. A heart inside another sheet passes beforeAsking, which closes that sheet and
+// then asks, since iOS shows no sheet over a sheet.
 export function useFavouriteToggle() {
   const toggleFavourite = useToggleFavourite()
-  const [password, setPassword] = useState<{ note: string; retry: () => void }>()
-  const toggle = (itemId: string, beforeAsking = (ask: () => void) => ask()): void =>
-    void toggleFavourite(itemId).catch((error: unknown) => {
-      if (needs(error, 'passwordRequired')) beforeAsking(() => setPassword({ note: error.message, retry: () => toggle(itemId) }))
+  const current = useAccount()
+  const [password, setPassword] = useState<{ note: string; account: Account; retry: () => void }>()
+  const press = (itemId: string, account: Account, beforeAsking: (ask: () => void) => void): void =>
+    void toggleFavourite(itemId, account).catch((error: unknown) => {
+      if (account.signal.aborted) return
+      if (needs(error, 'passwordRequired')) beforeAsking(() => setPassword({ note: error.message, account, retry: () => press(itemId, account, (ask) => ask()) }))
       else notify('Favourites did not change', error instanceof ApiError ? error.message : 'Jellyfin did not save the change. Try again.')
     })
+  const toggle = (itemId: string, beforeAsking = (ask: () => void) => ask()) => {
+    const account = current()
+    if (account) press(itemId, account, beforeAsking)
+  }
   const close = () => setPassword(undefined)
   const problem = password && (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
       <View style={styles.sheet}>
         <JellyfinPassword
           note={password.note}
+          signal={() => password.account.signal}
           onConnected={() => {
             close()
             password.retry()

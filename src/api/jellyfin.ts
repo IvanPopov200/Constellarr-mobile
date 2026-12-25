@@ -72,8 +72,8 @@ export const unencryptedRefused = (what = 'Playback did not start') =>
   new ApiError('invalid', `${what}, because Jellyfin\'s address in Constellarr is unencrypted http:// across the internet. Ask an administrator to give Jellyfin an https:// address in Constellarr.`, 0)
 
 // Quick Connect is off: the person's Jellyfin password goes to Constellarr once, which signs in and keeps only the Jellyfin token.
-export async function connectPlayback(client: ApiClient, password: string) {
-  await client.post('/playback/session', { password }).catch((error: unknown) => {
+export async function connectPlayback(client: ApiClient, password: string, signal?: AbortSignal) {
+  await client.post('/playback/session', { password }, { signal }).catch((error: unknown) => {
     if (error instanceof ApiError && error.status === 400) throw new ApiError('invalid', 'Jellyfin did not accept that password.', 400)
     if (error instanceof ApiError && error.kind === 'rateLimited') throw new ApiError('rateLimited', 'Too many wrong passwords. Wait a few minutes, then try again.', 429)
     return setupFailed('session')(error)

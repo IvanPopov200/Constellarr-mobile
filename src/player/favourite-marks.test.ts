@@ -194,4 +194,18 @@ describe('favourite marks', () => {
     account.abort()
     await expect(saveFromLockScreen(queries, { signal: account.signal }, session, 's1', false)).resolves.toBeUndefined()
   })
+
+  it('starts every heart and list over when an account that read or wrote ends', async () => {
+    const { queries, marks, flush } = setup()
+    const account = new AbortController()
+    queries.setQueryData(favouritesKey, [{ Id: 's1' }])
+    queries.setQueryData(['playback', 'favourites', 'items', 's1'], true)
+    reading(queries, { signal: account.signal })([{ Id: 's1', UserData: { IsFavorite: true } }])
+    expect(marks()).toEqual({ s1: true })
+    account.abort()
+    await flush()
+    expect(queries.getQueryData(marksKey)).toBeUndefined()
+    expect(queries.getQueryData(favouritesKey)).toBeUndefined()
+    expect(queries.getQueryData(['playback', 'favourites', 'items', 's1'])).toBeUndefined()
+  })
 })

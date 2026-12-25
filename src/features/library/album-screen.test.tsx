@@ -29,7 +29,7 @@ const mockMusic = {
   playNext: jest.fn(),
   addToQueue: jest.fn(),
 }
-jest.mock('@/player', () => ({ useMusic: () => mockMusic, useFavourite: () => undefined, useFavouriteMarks: () => undefined, useToggleFavourite: () => jest.fn() }))
+jest.mock('@/player', () => ({ useMusic: () => mockMusic, useFavourite: () => undefined, useFavouriteMarks: () => undefined, useToggleFavourite: () => jest.fn(), useAccount: () => () => null }))
 jest.mock('@/features/library/queries', () => ({ ...jest.requireActual('@/features/library/queries'), usePlaybackSupported: () => 'supported' }))
 jest.mock('@/api/music', () => ({
   ...jest.requireActual('@/api/music'),
