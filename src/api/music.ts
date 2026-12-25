@@ -137,17 +137,17 @@ export type AlbumPlayback = { albumId: string; itemId: string; tracks: PlaybackT
 
 const playbackLists = (playback: AlbumPlayback): AlbumPlayback => ({ ...playback, tracks: playback.tracks ?? [] })
 
-// A server without the route also answers 404, and the two cannot be told apart.
-const tooOld = ', or this Constellarr server is too old to play music.'
+// Jellyfin takes about a minute to add a new album; a server without the route also answers 404, which cannot be told apart.
+const tooOld = ' A new album takes about a minute; if this stays, Constellarr may need updating to play music.'
 
 export const albumPlayback = (client: ApiClient, id: string, signal?: AbortSignal) =>
-  client.get<AlbumPlayback>(albumPath(id, '/playback'), { signal }).then(playbackLists, setupFailed('item', `Jellyfin has not picked this album up yet${tooOld}`))
+  client.get<AlbumPlayback>(albumPath(id, '/playback'), { signal }).then(playbackLists, setupFailed('item', `Jellyfin is still adding this album.${tooOld}`))
 
 export const artistPlayback = (client: ApiClient, id: string, signal?: AbortSignal) =>
   client
     .get<{ albums: AlbumPlayback[] | null }>(artistPath(id, '/playback'), { signal })
-    .then(({ albums }) => (albums ?? []).map(playbackLists), setupFailed('item', `Jellyfin has not picked up this artist's albums yet${tooOld}`))
+    .then(({ albums }) => (albums ?? []).map(playbackLists), setupFailed('item', `Jellyfin is still adding this artist’s albums.${tooOld}`))
 
 // Every playable album, for playing favourites and the whole library.
 export const musicPlayback = async (client: ApiClient, signal?: AbortSignal) =>
-  (await client.get<{ albums: { albumId: string; artistId: string; itemId: string }[] | null }>('/music/playback', { signal }).catch(setupFailed('item', `Jellyfin has not picked up any albums yet${tooOld}`))).albums ?? []
+  (await client.get<{ albums: { albumId: string; artistId: string; itemId: string }[] | null }>('/music/playback', { signal }).catch(setupFailed('item', `Jellyfin is still adding the music library.${tooOld}`))).albums ?? []
