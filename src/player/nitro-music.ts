@@ -1,0 +1,175 @@
+import { PlayerQueue, TrackPlayer, type RepeatMode as NitroRepeat, type TrackItem } from 'react-native-nitro-player'
+
+import type { MusicEngine, MusicEvents, MusicState, MusicTrack, RepeatMode } from '@/player/music-engine'
+import { redact } from '@/player/redact'
+
+// key is the library's id for the entry: the queue id, until a failed track returns under a fresh one.
+type Entry = MusicTrack & { key: string }
+
+const repeats: Record<RepeatMode, NitroRepeat> = { off: 'off', all: 'Playlist', one: 'track' }
+
+const listeners = new Set<MusicEvents>()
+const each = (send: (events: MusicEvents) => void) => listeners.forEach(send)
+
+let playlist: string | null = null
+let queue: Entry[] = []
+let current: string | null = null
+let failed: string | null = null
+let state: MusicState = 'idle'
+let wanted = false
+let over = false
+let position = 0
+let generation = 0
+
+const item = ({ key, title, artist, album, duration, source, artworkURL }: Entry): TrackItem => ({
+  id: key,
+  title,
+  artist,
+  album,
+  duration,
+  url: source,
+  artwork: artworkURL ?? null,
+})
+
+const entry = (key: string) => queue.find((e) => e.key === key)
+
+const setState = (next: MusicState) => {
+  if (next !== state) each((events) => events.onState?.((state = next)))
+}
+
+// The library saves its playlists and restores them at launch; a queue never outlives the app.
+const purge = () => Promise.all(PlayerQueue.getAllPlaylists().map(({ id }) => PlayerQueue.deletePlaylist(id)))
+const ready = purge().catch(() => undefined)
+
+// Its listeners cannot be removed, so each is registered once here and fanned out to subscribers.
+TrackPlayer.onChangeTrack((track) => {
+  const id = entry(track.id)?.id
+  if (id === undefined) return
+  over = false
+  if (id === current) return
+  current = id
+  failed = null
+  position = 0
+  each((events) => events.onTrack?.(id))
+})
+
+TrackPlayer.onPlaybackStateChange((next, reason) => {
+  if (reason === 'error') return fail()
+  // The library reports the end of the queue as paused on iOS and stopped on Android, both with reason end; iOS then reports paused and buffering without one.
+  if (reason === 'end') over = true
+  else if (over && next !== 'playing') return
+  else if (next === 'playing') over = false
+  wanted = next === 'playing' || next === 'buffering'
+  setState(next === 'playing' || next === 'buffering' ? next : over ? 'ended' : queue.length ? 'paused' : 'idle')
+})
+
+TrackPlayer.onPlaybackProgressChange((seconds, duration) => {
+  position = seconds
+  const known = Number.isFinite(duration) && duration > 0 ? duration : (queue.find((e) => e.id === current)?.duration ?? 0)
+  each((events) => events.onProgress?.(seconds, known))
+})
+
+// The library tells only that playback failed, never why, so the message is ours.
+const fail = () => {
+  setState('paused')
+  const id = current
+  if (id === null || failed === id) return
+  failed = id
+  each((events) => events.onError?.(id, 'This song could not be played.'))
+}
+
+const guarded =
+  <A extends unknown[]>(run: (...args: A) => Promise<void>) =>
+  (...args: A) =>
+    run(...args).catch((error: unknown) => {
+      throw new Error(redact(error instanceof Error ? error.message : String(error)))
+    })
+
+const live = () => {
+  if (playlist === null) throw new Error('Nothing is queued.')
+  return playlist
+}
+
+const load: MusicEngine['load'] = guarded(async (tracks, { index = 0, position: start = 0, paused = false } = {}) => {
+  if (tracks.length === 0) return clear()
+  await ready
+  // Paused first, so neither the old queue nor the new one's first second plays during the switch.
+  await TrackPlayer.pause()
+  const old = playlist
+  playlist = await PlayerQueue.createPlaylist('Queue')
+  queue = tracks.map((track) => ({ ...track, key: track.id }))
+  current = failed = null
+  over = false
+  await PlayerQueue.addTracksToPlaylist(playlist, queue.map(item))
+  await PlayerQueue.loadPlaylist(playlist, index)
+  if (start > 0) await TrackPlayer.seek(start)
+  if (!paused) await TrackPlayer.play()
+  if (old !== null) await PlayerQueue.deletePlaylist(old)
+})
+
+const clear: MusicEngine['clear'] = guarded(async () => {
+  await TrackPlayer.pause()
+  queue = []
+  current = failed = playlist = null
+  over = false
+  // An empty playlist is the only way to make the library drop its items and leave the lock screen.
+  await PlayerQueue.loadPlaylist(await PlayerQueue.createPlaylist('Queue'))
+  await purge()
+  setState('idle')
+  each((events) => events.onTrack?.(null))
+})
+
+export const musicEngine: MusicEngine = {
+  load,
+  clear,
+  insert: guarded(async (tracks, index) => {
+    if (playlist === null) return load(tracks, { paused: true })
+    const added = tracks.map((track) => ({ ...track, key: track.id }))
+    queue.splice(index, 0, ...added)
+    await PlayerQueue.addTracksToPlaylist(playlist, added.map(item), index)
+  }),
+  remove: guarded(async (ids) => {
+    const gone = queue.filter((e) => ids.includes(e.id))
+    queue = queue.filter((e) => !ids.includes(e.id))
+    if (queue.length === 0) return clear()
+    await PlayerQueue.removeTracksFromPlaylist(live(), gone.map((e) => e.key))
+  }),
+  arrange: guarded(async (ids) => {
+    for (const [index, id] of ids.entries()) {
+      const from = queue.findIndex((e) => e.id === id)
+      if (from === -1 || from === index) continue
+      const [moved] = queue.splice(from, 1)
+      queue.splice(index, 0, moved)
+      await PlayerQueue.reorderTrackInPlaylist(live(), moved.key, index)
+    }
+  }),
+  replaceSources: guarded(async (sources) => {
+    const changed = queue.filter((e) => sources[e.id] !== undefined && sources[e.id] !== e.source)
+    changed.forEach((e) => (e.source = sources[e.id]))
+    const retry = changed.find((e) => e.id === failed)
+    await TrackPlayer.updateTracks(changed.filter((e) => e !== retry).map(item))
+    if (retry === undefined) return
+    // The library keeps the playing track's address, so the failed one comes back under a fresh id right after itself and takes its place.
+    const [old, resume, play] = [retry.key, position, wanted]
+    retry.key = `${retry.id}~${++generation}`
+    failed = null
+    await PlayerQueue.addTracksToPlaylist(live(), [item(retry)], queue.indexOf(retry) + 1)
+    await PlayerQueue.removeTracksFromPlaylist(live(), [old])
+    if (resume > 0) await TrackPlayer.seek(resume)
+    if (play) await TrackPlayer.play()
+  }),
+  play: guarded(() => TrackPlayer.play()),
+  pause: guarded(() => TrackPlayer.pause()),
+  seek: guarded((seconds) => TrackPlayer.seek(Math.max(0, seconds))),
+  next: guarded(() => TrackPlayer.skipToNext()),
+  previous: guarded(() => TrackPlayer.skipToPrevious()),
+  skipTo: guarded(async (id) => {
+    const index = queue.findIndex((e) => e.id === id)
+    if (index !== -1) await TrackPlayer.skipToIndex(index)
+  }),
+  setRepeat: guarded((mode) => TrackPlayer.setRepeatMode(repeats[mode])),
+  subscribe: (events) => {
+    listeners.add(events)
+    return () => void listeners.delete(events)
+  },
+}

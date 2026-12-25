@@ -2,6 +2,7 @@ import LibVlcPlayer, { LibVlcPlayerView, type LibVlcPlayerViewRef, type MediaTra
 import { useEffect, useImperativeHandle, useRef } from 'react'
 
 import type { EngineProps, PlayerTrack } from '@/player/engine'
+import { redact } from '@/player/redact'
 
 // The default cache is tuned for local files and stutters over a network.
 const options = ['--network-caching=1500']
@@ -12,9 +13,6 @@ const track = ({ id, name, language, selected }: { id: number; name: string; lan
   language,
   selected,
 })
-
-// libVLC names the address it failed to open, and stream addresses carry the access token.
-export const redact = (message: string) => message.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi, 'the stream')
 
 // libVLC lists a selected-when-off "Disable" entry as track -1; the screen offers its own Off.
 const real = ({ id }: { id: number }) => id !== -1

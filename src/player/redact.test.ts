@@ -1,6 +1,4 @@
-import { redact } from '@/player/vlc-engine'
-
-jest.mock('expo-libvlc-player', () => ({ LibVlcPlayerView: () => null }))
+import { redact } from '@/player/redact'
 
 describe('redact', () => {
   it('keeps the access token out of libVLC messages', () => {

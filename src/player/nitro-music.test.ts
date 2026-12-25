@@ -1,0 +1,173 @@
+import { PlayerQueue as Queue, TrackPlayer as Player, type TrackItem } from 'react-native-nitro-player'
+
+import type { MusicTrack } from '@/player/music-engine'
+import { musicEngine } from '@/player/nitro-music'
+
+jest.mock('react-native-nitro-player', () => jest.requireActual('react-native-nitro-player/mock'))
+
+const queue = jest.mocked(Queue)
+const player = jest.mocked(Player)
+// Registered once when the adapter loads, so they are read before any test clears the mocks.
+const changeTrack = player.onChangeTrack.mock.calls[0][0]
+const changeState = player.onPlaybackStateChange.mock.calls[0][0]
+const progress = player.onPlaybackProgressChange.mock.calls[0][0]
+
+const song = (id: string): MusicTrack => ({ id, title: `Song ${id}`, artist: 'Artist', album: 'Album', duration: 20, source: `https://jf.example/Audio/${id}?ApiKey=secret` })
+const native = (id: string) => ({ id }) as TrackItem
+const events = { onTrack: jest.fn(), onState: jest.fn(), onProgress: jest.fn(), onError: jest.fn() }
+let unsubscribe = () => {}
+let playlists = 0
+
+beforeEach(async () => {
+  await musicEngine.clear()
+  jest.clearAllMocks()
+  queue.createPlaylist.mockImplementation(async () => `list${++playlists}`)
+  unsubscribe = musicEngine.subscribe(events)
+})
+
+afterEach(() => unsubscribe())
+
+const loaded = async (...ids: string[]) => {
+  await musicEngine.load(ids.map(song))
+  changeTrack(native(ids[0]))
+  jest.clearAllMocks()
+}
+
+describe('load', () => {
+  it('starts the new queue paused at the position, then drops the old one', async () => {
+    await loaded('a')
+    await musicEngine.load([song('b'), song('c')], { index: 1, position: 12, paused: true })
+    expect(queue.addTracksToPlaylist).toHaveBeenCalledWith(`list${playlists}`, [expect.objectContaining({ id: 'b', url: song('b').source, artwork: null }), expect.objectContaining({ id: 'c' })])
+    expect(queue.loadPlaylist).toHaveBeenCalledWith(`list${playlists}`, 1)
+    expect(player.seek).toHaveBeenCalledWith(12)
+    expect(player.play).not.toHaveBeenCalled()
+    expect(queue.deletePlaylist).toHaveBeenCalledWith(`list${playlists - 1}`)
+  })
+
+  it('reports the first track of a new queue even when an id repeats', async () => {
+    await loaded('a')
+    await musicEngine.load([song('a')])
+    changeTrack(native('a'))
+    expect(events.onTrack).toHaveBeenCalledWith('a')
+  })
+})
+
+describe('events', () => {
+  it('reports a track change once, and ignores tracks of other queues', async () => {
+    await loaded('a', 'b')
+    changeTrack(native('b'))
+    changeTrack(native('b'))
+    changeTrack(native('gone'))
+    expect(events.onTrack.mock.calls).toEqual([['b']])
+  })
+
+  it('tells the end of the queue apart from a pause on both platforms', async () => {
+    await loaded('a')
+    changeState('playing')
+    changeState('paused', 'user_action')
+    changeState('paused', 'end')
+    changeState('playing')
+    changeState('stopped', 'end')
+    expect(events.onState.mock.calls.flat()).toEqual(['playing', 'paused', 'ended', 'playing', 'ended'])
+  })
+
+  it('stays ended through the states iOS reports after the end', async () => {
+    await loaded('a', 'b')
+    changeState('playing')
+    changeState('paused', 'end')
+    changeState('paused')
+    changeState('buffering')
+    changeState('paused')
+    expect(events.onState).toHaveBeenLastCalledWith('ended')
+    changeTrack(native('a'))
+    changeState('buffering')
+    expect(events.onState).toHaveBeenLastCalledWith('buffering')
+  })
+
+  it('falls back to the known duration while the library has none', async () => {
+    await loaded('a')
+    progress(3, 0)
+    progress(4, 19.5)
+    expect(events.onProgress.mock.calls).toEqual([[3, 20], [4, 19.5]])
+  })
+
+  it('reports a failure once per track, without an address', async () => {
+    await loaded('a', 'b')
+    changeState('stopped', 'error')
+    changeState('stopped', 'error')
+    changeTrack(native('b'))
+    changeState('stopped', 'error')
+    expect(events.onError.mock.calls).toEqual([['a', 'This song could not be played.'], ['b', 'This song could not be played.']])
+    expect(events.onState).toHaveBeenLastCalledWith('paused')
+  })
+})
+
+describe('queue edits', () => {
+  it('moves only the tracks that are out of place', async () => {
+    await loaded('a', 'b', 'c', 'd')
+    await musicEngine.arrange(['a', 'c', 'd', 'b'])
+    expect(queue.reorderTrackInPlaylist.mock.calls).toEqual([[`list${playlists}`, 'c', 1], [`list${playlists}`, 'd', 2]])
+  })
+
+  it('removes by the library id and empties through clear', async () => {
+    await loaded('a', 'b')
+    await musicEngine.remove(['b'])
+    expect(queue.removeTracksFromPlaylist).toHaveBeenCalledWith(`list${playlists}`, ['b'])
+    await musicEngine.remove(['a'])
+    expect(events.onState).toHaveBeenLastCalledWith('idle')
+    expect(events.onTrack).toHaveBeenLastCalledWith(null)
+  })
+
+  it('inserts at the index', async () => {
+    await loaded('a', 'b')
+    await musicEngine.insert([song('a2')], 1)
+    expect(queue.addTracksToPlaylist).toHaveBeenCalledWith(`list${playlists}`, [expect.objectContaining({ id: 'a2' })], 1)
+  })
+})
+
+describe('replaceSources', () => {
+  it('updates the queued tracks whose address changed', async () => {
+    await loaded('a', 'b')
+    await musicEngine.replaceSources({ a: song('a').source, b: 'https://jf.example/new' })
+    expect(player.updateTracks).toHaveBeenCalledWith([expect.objectContaining({ id: 'b', url: 'https://jf.example/new' })])
+  })
+
+  it('brings a failed current track back under a fresh id and resumes where it failed', async () => {
+    await loaded('a', 'b')
+    changeState('playing')
+    progress(7, 20)
+    changeState('stopped', 'error')
+    await musicEngine.replaceSources({ a: 'https://jf.example/fresh' })
+    expect(player.updateTracks).toHaveBeenCalledWith([])
+    const [, [fresh], at] = queue.addTracksToPlaylist.mock.calls[0]
+    expect(fresh).toEqual(expect.objectContaining({ url: 'https://jf.example/fresh' }))
+    expect(fresh.id).not.toBe('a')
+    expect(at).toBe(1)
+    expect(queue.removeTracksFromPlaylist).toHaveBeenCalledWith(`list${playlists}`, ['a'])
+    expect(player.seek).toHaveBeenCalledWith(7)
+    expect(player.play).toHaveBeenCalled()
+    // The fresh id still reads as the same place in the queue.
+    changeTrack(native(fresh.id))
+    expect(events.onTrack).not.toHaveBeenCalled()
+  })
+})
+
+describe('commands', () => {
+  it('translates repeat modes', async () => {
+    await musicEngine.setRepeat('all')
+    await musicEngine.setRepeat('one')
+    await musicEngine.setRepeat('off')
+    expect(player.setRepeatMode.mock.calls.flat()).toEqual(['Playlist', 'track', 'off'])
+  })
+
+  it('skips to a queue id by its index', async () => {
+    await loaded('a', 'b', 'c')
+    await musicEngine.skipTo('c')
+    expect(player.skipToIndex).toHaveBeenCalledWith(2)
+  })
+
+  it('keeps addresses out of rejected commands', async () => {
+    player.play.mockRejectedValueOnce(new Error('Could not open https://jf.example/Audio/a?ApiKey=secret'))
+    await expect(musicEngine.play()).rejects.toThrow('Could not open the stream')
+  })
+})

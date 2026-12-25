@@ -69,6 +69,17 @@
       "expo-status-bar",
       "expo-image",
       "expo-font",
+      [
+        "react-native-nitro-player",
+        {
+          "android": {
+            "castEnabled": false
+          },
+          "ios": {
+            "castEnabled": false
+          }
+        }
+      ],
       "./plugins/android-release-signing"
     ],
     "experiments": {
