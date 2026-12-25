@@ -17,6 +17,9 @@ const buttons = player.configure.mock.calls[0][0]
 
 const song = (id: string): MusicTrack => ({ id, title: `Song ${id}`, artist: 'Artist', album: 'Album', duration: 20, source: `https://jf.example/Audio/${id}?ApiKey=secret` })
 const native = (id: string) => ({ id }) as TrackItem
+const until = async (ready: () => boolean) => {
+  for (let i = 0; i < 50 && !ready(); i++) await new Promise<void>((resolve) => setImmediate(() => resolve()))
+}
 const events = { onTrack: jest.fn(), onState: jest.fn(), onProgress: jest.fn(), onError: jest.fn(), onFavourite: jest.fn() }
 let unsubscribe = () => {}
 let playlists = 0
@@ -52,6 +55,37 @@ describe('load', () => {
     await musicEngine.load([song('a')])
     changeTrack(native('a'))
     expect(events.onTrack).toHaveBeenCalledWith('a')
+  })
+})
+
+describe('order', () => {
+  it('drops a load that a clear overtook, and the playlist it made', async () => {
+    let release: (id: string) => void = () => {}
+    queue.createPlaylist.mockImplementationOnce(() => new Promise<string>((resolve) => (release = resolve)))
+    const loading = musicEngine.load([song('a')])
+    await until(() => queue.createPlaylist.mock.calls.length > 0)
+    const clearing = musicEngine.clear()
+    release('late')
+    await Promise.all([loading, clearing])
+    expect(player.play).not.toHaveBeenCalled()
+    expect(queue.deletePlaylist).toHaveBeenCalledWith('late')
+    expect(queue.loadPlaylist).not.toHaveBeenCalledWith('late', 0)
+  })
+
+  it('does not bring back a failed song removed while its new address was on the way', async () => {
+    await loaded('a', 'b')
+    changeTrack(native('a'), 'error')
+    let release = () => {}
+    player.updateTracks.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)))
+    const renewing = musicEngine.replaceSources({ a: 'https://jf.example/fresh' })
+    const removing = musicEngine.remove(['a'])
+    await until(() => player.updateTracks.mock.calls.length > 0)
+    release()
+    await Promise.all([renewing, removing])
+    const fresh = queue.addTracksToPlaylist.mock.calls[0]?.[1][0].id
+    expect(queue.removeTracksFromPlaylist).toHaveBeenLastCalledWith(`list${playlists}`, [fresh])
+    await musicEngine.skipTo('b')
+    expect(player.skipToIndex).toHaveBeenLastCalledWith(0)
   })
 })
 
@@ -181,7 +215,27 @@ describe('queue edits', () => {
   it('moves only the tracks that are out of place', async () => {
     await loaded('a', 'b', 'c', 'd')
     await musicEngine.arrange(['a', 'c', 'd', 'b'])
-    expect(queue.reorderTrackInPlaylist.mock.calls).toEqual([[`list${playlists}`, 'c', 1], [`list${playlists}`, 'd', 2]])
+    expect(queue.reorderTrackInPlaylist.mock.calls).toEqual([[`list${playlists}`, 'b', 3]])
+  })
+
+  it('moves a song dragged from the start of 900 to the end with one call', async () => {
+    const ids = Array.from({ length: 900 }, (_, i) => `s${i}`)
+    await loaded(...ids)
+    await musicEngine.arrange([...ids.slice(1), ids[0]])
+    expect(queue.reorderTrackInPlaylist.mock.calls).toEqual([[`list${playlists}`, 's0', 899]])
+  })
+
+  it('applies only the newest of two orders that overlap', async () => {
+    await loaded('a', 'b', 'c', 'd')
+    let release = () => {}
+    queue.reorderTrackInPlaylist.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)))
+    const first = musicEngine.arrange(['a', 'd', 'c', 'b'])
+    const second = musicEngine.arrange(['a', 'b', 'c', 'd'])
+    await until(() => queue.reorderTrackInPlaylist.mock.calls.length > 0)
+    release()
+    await Promise.all([first, second])
+    await musicEngine.skipTo('b')
+    expect(player.skipToIndex).toHaveBeenLastCalledWith(1)
   })
 
   it('removes by the library id and empties through clear', async () => {

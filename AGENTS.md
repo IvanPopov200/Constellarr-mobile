@@ -29,7 +29,7 @@ here: see Server changes below.
 ## Version 0.1
 
 Home, Library with playback, Downloads, Calendar, Requests, and Explore.
-Music playback, offline downloads, widgets, and push notifications come later.
+Offline downloads, widgets, and push notifications come later.
 
 ## Decisions
 
@@ -41,9 +41,11 @@ the acceptance list in `docs/PLAYER.md`.
 - Development builds only. The app has native code, so Expo Go cannot run it.
   `android/` and `ios/` are generated and untracked; native settings live in
   `app.json` and config plugins.
-- Player: `expo-libvlc-player` (libVLC 4 on both platforms) behind the
-  `PlaybackEngine` seam in `src/player`. See `docs/PLAYER.md` for why, what the
-  seam promises, and what would make us replace the engine.
+- Player: two engines in `src/player`. Films and episodes use `expo-libvlc-player`
+  (libVLC 4 on both platforms) behind the `PlaybackEngine` seam; music uses
+  `react-native-nitro-player` (AVQueuePlayer, Media3) behind the `MusicEngine`
+  seam, patched with `patch-package`. See `docs/PLAYER.md` for why, what each
+  seam promises, and what would make us replace an engine.
 - Server state: TanStack Query, keyed by server area. The server's change event
   stream (`GET /api/v1/events`) marks affected queries stale; live screens poll
   only while that stream is down, and nothing polls in the background. Local
@@ -72,7 +74,7 @@ Add packages with `npx expo install <package>` so versions match the SDK.
 src/app/            routes only; each file re-exports a screen from src/features
 src/features/<area> screens, components, hooks, and queries of one product area
 src/api/            typed client for the Constellarr API, one file per server area
-src/player/         the PlaybackEngine seam and its libVLC adapter
+src/player/         the video and music seams and their engine adapters
 src/session/        server address, device token, and the signed-in user
 src/ui/             design-system primitives shared by every feature
 src/theme/          tokens mirrored from the web app

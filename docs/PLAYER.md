@@ -245,17 +245,84 @@ again.
 
 ## The music engine
 
-Music plays through `react-native-nitro-player` (AVQueuePlayer on iOS, Media3 on Android) behind
-`src/player/music-engine.ts`; `src/player/nitro-music.ts` is the only file that imports it. It needs
-`react-native-nitro-modules` 0.36 or later, the first that installs on React Native 0.88.
+Music has its own engine because libVLC plays one file at a time: an album needs a queue the system plays from end to
+end, gapless, with the screen locked and the app in the background, and lock-screen controls that change track. Music
+plays through `react-native-nitro-player` (AVQueuePlayer on iOS, Media3 ExoPlayer on Android) behind
+`src/player/music-engine.ts`, an app-wide object rather than a component, since music outlives every screen.
+`src/player/nitro-music.ts` is the only file that imports it. It needs `react-native-nitro-modules` 0.36 or later, the
+first that installs on React Native 0.88. Cast is off on both platforms; the iOS pod still links the Cast SDK.
+
+The adapter owes these translations:
+
+- One queue is one library playlist. Each queue entry has its own id, so the same song can be queued twice; a new queue
+  is a new playlist, and the old one is deleted once the new one plays.
+- The library saves its playlists and restores them at launch. The adapter deletes them at launch and on `clear`;
+  the saved addresses carry the Jellyfin token, which the owner accepted.
+- Its listeners cannot be removed, so each is registered once and fanned out to subscribers.
+- Repeat is `off`, `Playlist` and `track` there; the end of the queue is `paused` with reason `end` on iOS and
+  `stopped` with reason `end` on Android, and iOS reports `paused` and `buffering` after it, so `ended` holds until a
+  track change or playback.
+- An `arrange` is one reorder call per song out of place; 900 songs shuffled while playing took 205 ms on iOS and
+  308 ms on Android without disturbing playback.
+- The library keeps the address of the track it is on, so a failed track that playback stayed on comes back under a
+  fresh id right after itself.
+- It never says why playback failed, so the message is the adapter's own and names no address. After a failure the
+  engine goes on by itself: Android's library does, and stops after three in a row; the patch below makes iOS do the
+  same. A song whose clock stands still for 20 seconds while it should play also counts as failed: iOS opens some
+  files it cannot decode and then waits forever, and a server that stops answering leaves either platform buffering.
+  A phone that loses signal has usually buffered well ahead, so 20 seconds covers a reconnect after that, and
+  Jellyfin's first converted segment arrives in seconds.
+- Android adds 15-second skips to its notification unless told not to; songs change with next and previous.
+
+Jellyfin serves an original file without checking the token, so an expired sign-in only ever breaks conversions; the
+queue renews the sign-in when a song fails and replaces the addresses only when the token changed.
 
 `patches/react-native-nitro-player+1.11.1.patch` is applied by `patch-package` on every install and fails the
 install if the library version changes. Apple's FLAC decoder pads a file's last block with up to 93 ms of
-silence, a gap between tracks; the patch ends each FLAC item at the file's precise length. AVQueuePlayer also drops
-a failed item without a word and could be left playing nothing, so the patch has every item report its own failure
-and goes on to the next track that has not failed. Android's library already moves on after a failure and stops after
-three in a row, so on both platforms the engine moves on by itself and the queue only renews the sign-in and tells
-the person.
+silence, a gap between tracks; the patch ends each FLAC item at the file's precise length, and leaves HLS
+conversions alone. AVQueuePlayer also drops a failed item without a word and could be left playing nothing, so the
+patch has every item report its own failure and goes on to the next track that has not failed. The library's own log
+lines printed stream addresses, token included, in debug builds; the patch takes the addresses out. Both libraries
+follow a redirect from Jellyfin's address, as libVLC does, with the same consequence for the token described above.
+
+### What plays as the original file
+
+Measured on the iOS 26.5 simulator and an Android 16 emulator, not yet on phones. The queue converts what fails
+anyway, once, and remembers the format for the rest of the run.
+
+| | iOS | Android |
+| --- | --- | --- |
+| FLAC 16-bit 44.1 kHz and 24-bit 96 kHz | yes | yes |
+| ALAC, AAC, MP3, WAV | yes | yes |
+| AIFF | yes | no |
+| Opus (Ogg) | yes | yes |
+| Vorbis (Ogg) | no, opened and never played | yes |
+| WavPack, WMA | no | no |
+
+### Gapless, measured
+
+The rig's continuous album is five files cut from one chord, 100.0 seconds in all; the time is from the first
+`playing` to `ended`, which includes the first track's start.
+
+| | iOS simulator | Android emulator |
+| --- | --- | --- |
+| FLAC, before the patch | 100.43 s, 20.05–20.07 s between tracks | 100.10 s, 20.00–20.02 s |
+| FLAC, with the patch | 100.12 s, 19.99–20.01 s | |
+| MP3 320 | 100.14 s, 19.99–20.01 s | 100.11 s, 20.00–20.01 s |
+
+### Music acceptance
+
+On one Android phone and one iPhone, in a release build, from a real Jellyfin server. Checked on the simulator and
+emulator so far: gapless albums, queue edits during a song (none restarts it; removing the playing song moves on; a
+song queued twice plays twice), background playback for minutes with track changes and progress, the Android
+notification's controls, Now Playing contents on iOS, the film handover, failures and recovery. Still for real phones:
+
+- The lock screen on iOS: title, artist and artwork shown, and play, pause, next, previous and scrubbing working there
+  and from a headset (the simulator draws no lock-screen player).
+- A phone call pauses and resumes; unplugging headphones pauses.
+- An hour locked, and a switch from Wi-Fi to mobile data, do not stop the music.
+- After a film closes, resumed music owns the lock screen again on iOS.
+- The format table above, and an audible check that FLAC and MP3 albums are gapless.
 
 ## Acceptance
 
