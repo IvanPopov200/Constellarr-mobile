@@ -1,12 +1,15 @@
 import { useState, type ReactNode } from 'react'
 import { Modal, Platform, Pressable, StyleSheet, View } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { initialWindowMetrics } from 'react-native-safe-area-context'
 
 import { colors, radius, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
 import { Text } from '@/ui/text'
+
+// The sheet covers the tab bar, which a screen's own insets include and the window's do not.
+const bottom = initialWindowMetrics?.insets.bottom ?? 0
 
 export type MenuItem = { label: string; onPress: () => void; destructive?: boolean }
 
@@ -15,7 +18,6 @@ export type MenuItem = { label: string; onPress: () => void; destructive?: boole
 // sheet of its own, which iOS will not show over this one.
 export function Menu({ title, items, action }: { title: string; items: MenuItem[]; action?: (close: (then?: () => void) => void) => ReactNode }) {
   const [open, setOpen] = useState(false)
-  const { bottom } = useSafeAreaInsets()
   const [after, setAfter] = useState<{ then: () => void }>()
   const dismissed = () => {
     setAfter(undefined)

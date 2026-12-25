@@ -18,6 +18,7 @@ import { Callout } from '@/ui/callout'
 import { EmptyState } from '@/ui/empty-state'
 import { describeError } from '@/ui/errors'
 import { formatDuration } from '@/ui/format'
+import { Icon } from '@/ui/icon'
 import { ListItem, ListRow } from '@/ui/list'
 import { Poster, posterGrid } from '@/ui/poster'
 import { ErrorState } from '@/ui/query-view'
@@ -110,7 +111,7 @@ export function MusicFavourites({ artists, header, refreshControl }: { artists: 
       contentInsetAdjustmentBehavior="automatic"
       refreshControl={refreshControl}
       data={rows}
-      extraData={actions.pending}
+      extraData={[actions.pending, music.current?.itemId]}
       keyExtractor={(row) => (row.kind === 'song' ? row.song.key : row.kind === 'albums' ? row.albums[0].id : row.kind)}
       ListHeaderComponent={
         <View style={styles.header}>
@@ -147,11 +148,14 @@ export function MusicFavourites({ artists, header, refreshControl }: { artists: 
                 </View>
               }
               trailing={
-                song.duration > 0 ? (
-                  <Text variant="label" tone="mutedForeground" style={styles.figures}>
-                    {formatDuration(song.duration)}
-                  </Text>
-                ) : undefined
+                <View style={styles.trailing}>
+                  {music.current?.itemId === song.itemId && <Icon ios="speaker.wave.2.fill" android="volume_up" size={14} />}
+                  {song.duration > 0 && (
+                    <Text variant="label" tone="mutedForeground" style={styles.figures}>
+                      {formatDuration(song.duration)}
+                    </Text>
+                  )}
+                </View>
               }
               menu={<SongMenu song={song} actions={actions} more={[{ label: 'Go to album', onPress: () => router.push(routes.album(song.albumId)) }]} />}
             />
@@ -171,5 +175,6 @@ const styles = StyleSheet.create({
   block: { gap: space.md },
   grid: { flexDirection: 'row', marginBottom: space.xl },
   albumsHeading: { marginTop: space.xl, marginBottom: space.md },
+  trailing: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   figures: { fontVariant: ['tabular-nums'] },
 })
