@@ -1,3 +1,5 @@
+import { waitFor } from '@testing-library/react-native'
+
 import type { AuthUser } from '@/api/auth'
 import { createClient } from '@/api/client'
 import { createCredentials, UndoFailed, type Credentials } from '@/session/credentials'
@@ -164,6 +166,8 @@ it('never lets a sign-out that finishes late erase a newer sign-in', async () =>
   answers[0].resolve(answer(401))
   await flush()
   await credentials.replace(next, account)
+  // Revoking waits a moment for the last playback report.
+  await waitFor(() => expect(answers).toHaveLength(2))
   answers[1].resolve(new Response(null, { status: 204 }))
   await expect(leaving).resolves.toEqual({ token: 'revoked', forgotten: true })
   await flush()

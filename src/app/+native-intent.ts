@@ -22,5 +22,7 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
     const params = [...new URLSearchParams(query)].map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(encodeURIComponent(value))}`)
     return `/connect${params.length ? `?${params.join('&')}` : ''}`
   }
+  // Now Playing belongs to the queue on this phone, so a link to it opens Home instead.
+  if (first === 'now-playing') return '/'
   return owners[first] ? `/${owners[first]}/${rest}` : path
 }

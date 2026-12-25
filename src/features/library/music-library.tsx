@@ -6,6 +6,7 @@ import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View, useW
 import { artists, type Album, type Artist } from '@/api/music'
 import { AlbumDiscover } from '@/features/library/album-discover'
 import { AlbumTile } from '@/features/library/album-tile'
+import { MusicFavourites } from '@/features/library/music-favourites'
 import { albumCount, artistStatus, downloadedAlbumIds, musicCount, musicItems, unmonitoredAlbums, type MusicView } from '@/features/library/music'
 import { libraryPoll } from '@/features/library/queries'
 import { usePollInterval } from '@/session/live'
@@ -27,7 +28,7 @@ import { SkeletonPosters } from '@/ui/skeleton'
 import { StatusLabel, statuses } from '@/ui/status'
 import { Text } from '@/ui/text'
 
-type MusicTab = MusicView | 'discover'
+type MusicTab = MusicView | 'favourites' | 'discover'
 
 const isArtist = (item: Album | Artist): item is Artist => !('artistId' in item)
 
@@ -75,13 +76,35 @@ export function MusicLibrary({ header }: { header?: ReactElement }) {
     { value: 'albums', label: 'Albums', count: library.length > 0 ? count('albums') : undefined },
     { value: 'artists', label: 'Artists', count: library.length > 0 ? count('artists') : undefined },
     { value: 'wanted', label: 'Wanted', count: library.length > 0 ? count('wanted') : undefined },
+    { value: 'favourites', label: 'Favourites' },
     { value: 'discover', label: 'Discover' },
   ]
 
   const refresh = async () => {
     setRefreshing(true)
-    await Promise.all([query.refetch(), queries.invalidateQueries({ queryKey: ['recommendations', 'music'] })])
+    await Promise.all([
+      query.refetch(),
+      queries.invalidateQueries({ queryKey: view === 'favourites' ? ['playback', 'favourites'] : ['recommendations', 'music'] }),
+      view === 'favourites' && queries.invalidateQueries({ queryKey: ['music', 'playback'] }),
+    ])
     setRefreshing(false)
+  }
+
+  const refreshControl = <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} />
+
+  if (view === 'favourites') {
+    return (
+      <MusicFavourites
+        artists={query}
+        refreshControl={refreshControl}
+        header={
+          <>
+            {header}
+            <ChipRow options={tabs} value={view} onChange={setView} />
+          </>
+        }
+      />
+    )
   }
 
   if (view === 'discover') {
@@ -93,7 +116,7 @@ export function MusicLibrary({ header }: { header?: ReactElement }) {
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} />}>
+        refreshControl={refreshControl}>
         {header}
         <ChipRow options={tabs} value={view} onChange={setView} />
         <Recommendations

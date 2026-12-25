@@ -1,5 +1,6 @@
 import { ApiError, createClient } from '@/api/client'
-import { connectPlayback, loadPlayback, needs, reportPlayback, type Playback } from '@/api/playback'
+import { connectPlayback, needs } from '@/api/jellyfin'
+import { enqueueReport, loadPlayback, reportDeadline, reportPlayback, type Playback } from '@/api/playback'
 
 const session = { serverURL: 'https://jf.example/', userId: 'u1', accessToken: 'jf_secret' }
 const item = { Name: 'Pilot', SeriesName: 'The Show', ParentIndexNumber: 1, IndexNumber: 2, RunTimeTicks: 36_000_000_000, UserData: { PlaybackPositionTicks: 6_000_000_000 } }
@@ -246,5 +247,56 @@ describe('reportPlayback', () => {
     const { fetcher, calls } = server({ '/Sessions/Playing/Stopped': {} })
     await reportPlayback(playback, 'stopped', { position: 5000, paused: false, failed: true }, undefined, fetcher)
     expect(JSON.parse(calls[0].init.body as string)).toMatchObject({ PositionTicks: 50_000_000_000, Failed: true })
+  })
+})
+
+describe('enqueueReport', () => {
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
+
+  it('abandons a hung report at its deadline, so the stop and the next start still go, in order', async () => {
+    const order: string[] = []
+    const signals: AbortSignal[] = []
+    // A request that ignores the abort entirely still cannot hold the queue.
+    enqueueReport((signal) => {
+      order.push('progress')
+      signals.push(signal)
+      return new Promise(() => {})
+    })
+    enqueueReport(async () => void order.push('stopped'))
+    const last = enqueueReport(async () => void order.push('start'))
+    await jest.advanceTimersByTimeAsync(reportDeadline - 1)
+    expect(order).toEqual(['progress'])
+    expect(signals[0].aborted).toBe(false)
+    await jest.advanceTimersByTimeAsync(1)
+    await last
+    expect(signals[0].aborted).toBe(true)
+    expect(order).toEqual(['progress', 'stopped', 'start'])
+  })
+
+  it('sends one report at a time, in order, and keeps going after a failure', async () => {
+    jest.useRealTimers()
+    const order: string[] = []
+    const release: (() => void)[] = []
+    const report = (name: string, fail = false) => () =>
+      new Promise<void>((resolve, reject) => {
+        order.push(name)
+        release.push(() => (fail ? reject(new Error(name)) : resolve()))
+      })
+    enqueueReport(report('progress', true))
+    enqueueReport(report('stopped'))
+    const last = enqueueReport(report('start'))
+    await Promise.resolve()
+    expect(order).toEqual(['progress'])
+    release[0]()
+    await settle()
+    expect(order).toEqual(['progress', 'stopped'])
+    release[1]()
+    await settle()
+    release[2]()
+    await last
+    expect(order).toEqual(['progress', 'stopped', 'start'])
   })
 })

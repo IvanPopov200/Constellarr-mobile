@@ -12,7 +12,7 @@ than building a local version.
 | --- | --- |
 | A scrolling page, with pull to refresh | `Screen` (`ui/screen`), `onRefresh={query.refetch}` |
 | Loading, empty, offline, forbidden, failed | `QueryView` (`ui/query-view`); `ErrorState` for a failure outside a query |
-| Grouped rows with hairlines | `List`, `ListRow` (`ui/list`): one-line truncation, `wrap` for failures, `href` or `onPress` plus `chevron` |
+| Grouped rows with hairlines | `List`, `ListRow` (`ui/list`): one-line truncation, `wrap` for failures, `href` or `onPress` plus `chevron`; `menu` for a control of its own beside the row's button, so screen readers reach both; `ListItem` for rows of a `FlatList` |
 | A heading over a list or rail | `SectionHeader` (`ui/section-header`) |
 | Artwork | `Poster` (`ui/poster`) with its rendered `width`; `posterGrid(width)` for grid columns |
 | People and artists without artwork | `Avatar` (`ui/avatar`): initials in a circle |
@@ -24,10 +24,14 @@ than building a local version.
 | A screen's search | the native header: `headerSearchBarOptions` in `<Stack.Screen options>` |
 | A search field inside content | `SearchInput` (`ui/search-input`) |
 | A note that must not be missed | `Callout` (`ui/callout`) |
+| Secondary actions on a row, such as a track's Play next | `Menu` (`ui/menu`): an ellipsis that opens a sheet of rows; `action` sits beside its title |
+| Position in a film or song | `SeekBar` (`ui/seek-bar`): seeks where the finger lifts and shows the target until the engine catches up; `remaining` for time left |
+| A song's or album's heart | `FavouriteButton` (`ui/favourite-button`), on album pages, Now Playing and in a song's `Menu` as its `action`; `FavouriteMark` beside a favourite row |
+| The Jellyfin password when Quick Connect is off | `JellyfinPassword` (`ui/jellyfin-password`), for the film player and music alike; its `signal` is the life of what asked, the account a heart was pressed for or the page or player that asked, and once it has aborted nothing is sent and nothing calls back |
 | Delete, start a download, anything consequential | `confirm()` (`ui/confirm`): says what will happen, keeps a failure on screen |
 | A notice the person must read, such as a sign-out that did not go as promised | `notify()` (`ui/confirm`): the native alert, or the browser's in the web build |
 | Icons | `Icon` (`ui/icon`): name the SF Symbol and the Material Symbol |
-| Sizes, speeds, durations, dates | `ui/format`: `formatBytes`, `formatSpeed`, `formatDuration`, `formatDate`, `formatTime`, `formatRelative` |
+| Sizes, speeds, durations, dates | `ui/format`: `formatBytes`, `formatSpeed`, `formatDuration`, `formatDate`, `formatTime`, `formatRelative`, `formatClock` for a player's 4:05 |
 | Buttons, text, fields, empty states | `Button`, `Text`, `TextField`, `EmptyState` |
 | Personalized picks (Explore and Music) | `Recommendations` (`ui/recommendations`), reading `recommendations.ts` |
 
@@ -43,6 +47,10 @@ Queries go through TanStack Query with the client from `useApi()`.
 `['downloads', 'queue']`, `['calendar', from, to]`. A key with another first
 element does not type-check. Calendar, Explore, and Home keys start with
 `calendar`, `explore`, and `home` even though they read several areas.
+Jellyfin's own data, read with the playback sign-in, starts with `playback`, which no change event refetches:
+`['playback', 'favourite-marks']` is the one entry every heart reads, Jellyfin item id to favourite;
+`['playback', 'favourites', 'list']` is the Favourites view and `['playback', 'favourites', 'items', ids]` a page's
+question about its songs, both of which only feed the marks. `['music', 'playback']` maps Jellyfin albums to Constellarr's.
 
 **Live updates.** `LiveProvider` (`src/session/live.tsx`) holds one
 `GET /api/v1/events` stream open while the app is signed in and in front. Each
@@ -77,6 +85,39 @@ every 20 s), is dropped and retried, so polling takes over.
   whether the last check failed; it is asked again when the app returns to the
   front and each time the event stream opens.
 
+## Music
+
+One queue plays music for the whole app: `MusicProvider` (`src/player/music.tsx`) sits in the root layout, above the
+routes, so music outlives every screen. `useMusic()` gives what is queued (`queue`, `index`, `current`, `state`,
+`shuffle`, `repeat`, `notice`) and the controls; `useMusicProgress()` gives position and duration on their own, so
+nothing else renders with the clock. A screen hands over `Song`s, which carry the Constellarr album and artist ids
+for links and the Jellyfin item and file format for the stream; `albumSongs` in `features/library/music.ts` builds
+them from an album and its `albumPlayback`. The logic lives apart from React in `src/player/music-queue.ts`, tested
+against a fake engine; `src/player/music-engine.ts` is the seam to the engine.
+
+- It holds the Jellyfin sign-in only while something is queued, so the "Not encrypted" question comes once per
+  queue and again only if Jellyfin's address changes.
+- Shuffle keeps the current song and shuffles what follows it; turning it off restores the order around it. Play next
+  and Add to queue land where asked in both orders.
+- A failing song first gets a fresh sign-in and the engine resumes it where it was; one that still fails is skipped
+  with a `notice`, and three failures in a row stop playback.
+- Signing out, or switching server or account, clears the queue and the engine. Opening the film player pauses music.
+- The mini player (`features/music/mini-player.tsx`) shows on every tab while something is queued. On iOS 26 and later it is
+  the tab bar's `NativeTabs.BottomAccessory`, which iOS mounts once per placement, so it holds no state of its own; elsewhere
+  `MusicBar` sits under each tab's stack in the shared tab layout, so the stack and every list in it end above the bar, and it
+  hides while the keyboard is up. `MusicBar` also shows the queue's `notice` on every platform until dismissed, and the screen
+  in front announces it to screen readers.
+- Now Playing and its queue are one sheet over the tabs (`/now-playing`, `features/music`). Its album and artist links close
+  the sheet and push the page onto the tab underneath. The sheet closes itself when the queue empties.
+- Favourites are the person's own on Jellyfin, so other Jellyfin apps and Constellarr's recommendations see them. Every heart
+  reads one TanStack Query entry of marks by Jellyfin item (`src/player/favourite-marks.ts`), so a song shows the same heart on
+  its album page, in its menu, in Favourites, on Now Playing and on the lock screen. Jellyfin's answers feed it from the queue
+  (`reading`), a page (`useFavouriteMarks`) and the Favourites view; a press changes it at once and saves with one write per
+  item at a time, the latest choice winning, and puts it back with a message when Jellyfin refuses. The album page marks the
+  playing song by its Jellyfin item, so a song started from Favourites, which names no Constellarr track, is marked there too.
+  Library › Music › Favourites shows only favourites Constellarr manages, linked through `GET /music/playback`, and says
+  how many it leaves out.
+
 ## Signing in and out
 
 - Before a password, pairing code, or token, including the player's Jellyfin
@@ -102,7 +143,8 @@ every 20 s), is dropped and retried, so polling takes over.
   connect with instead only when the same API path moved to another base; a proxy
   that adds a slash, or a login page, gets no suggestion.
 - Signing out drops the connection, its queries, and the event stream at once,
-  then revokes the token in the background. Only tokens this app minted, by
+  then revokes the token in the background, after giving the last playback report up
+  to two seconds, since revoking also ends the Jellyfin sign-in it uses. Only tokens this app minted, by
   signing in or pairing, are revoked; a pasted token may be shared with scripts
   and is only forgotten. The saved connection records which it is (`minted`).
   A keystore that refuses to delete the connection is asked again; if it still
@@ -142,6 +184,8 @@ each cold link and push must land in.
 | `/requests` | `routes.requests` | Requests and Explore |
 | `/requests/[id]` | `routes.request(id)` | Requests and Explore |
 | `/player` | full-screen player, outside the tabs | Player |
+| `/now-playing` | `routes.nowPlaying` — music's sheet over the tabs; a link from outside opens Home instead | Music |
+| `/now-playing/queue` | `routes.queue` — the queue, pushed inside that sheet | Music |
 | `/connect` | sign-in while signed out; `constellarr://connect?server=…&code=…` from the web app's Connect a phone can only pair, with the server it names shown in full | Onboarding |
 
 Explore is a top-level tab; Calendar and Requests sit under More (with Calendar also
@@ -149,7 +193,7 @@ linked from Home's Coming up rail). Requesting happens on Explore and title page
 Requests is the administrator's view (backlog #25, #26). A link from outside the app
 has no current tab, so `src/app/+native-intent.ts` sends a shared URL to the tab that
 owns it: movies, TV, and music to Library, Explore to Explore, Calendar and Requests
-to More, transfers to Downloads.
+to More, transfers to Downloads, and Now Playing, which shows this phone's queue, to Home.
 A link that already names a group (`/(calendar)/movies/7`) is left alone. It first
 unwraps a development launcher's link (`?url=` or `__expo_url=`), and turns a
 Connect link into an internal `/connect` path whose query stays encoded, so an
@@ -170,7 +214,8 @@ A feature adds its detail routes inside its folder in the shared group
 | Calendar | `src/features/calendar` | `calendar.ts` |
 | Requests and Explore | `src/features/explore` | `requests.ts`, `discovery.ts` |
 | Home | `src/features/home` | `operations.ts` (firing alerts and server version), `home.ts` (Jellyfin rows, Constellarr-backlog#24) |
-| Player | `src/player`, `src/features/player` | `playback.ts` |
+| Player | `src/player`, `src/features/player` | `playback.ts`, `jellyfin.ts` (the Jellyfin sign-in and music streams) |
+| Music | `src/features/music` (mini player, Now Playing, queue) | none: it reads the queue in `src/player` |
 
 Shared and changed only with care: `src/ui`, `src/theme`, `src/session`,
 `src/api/client.ts`, `events.ts`, `query-keys.ts`, and `recommendations.ts`.

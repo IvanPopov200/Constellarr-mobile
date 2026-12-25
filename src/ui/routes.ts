@@ -28,6 +28,9 @@ export const routes = {
   requests: '/requests' as Href,
   request: (id: string): Href => ({ pathname: '/requests/[id]', params: { id } }),
   downloadsPolicy: '/downloads/policy' as Href,
+  // Music's sheet over the tabs; nothing from outside the app opens it.
+  nowPlaying: '/now-playing' as Href,
+  queue: '/now-playing/queue' as Href,
 }
 
 // Opens the linked title's release picker directly, narrowing TV to the linked season (and single episode when unambiguous).

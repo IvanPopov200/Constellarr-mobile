@@ -1,4 +1,5 @@
 import type { ApiClient } from '@/api/client'
+import { setupFailed } from '@/api/jellyfin'
 import { withFailures } from '@/api/movies'
 
 // Mirrors backend/internal/music/types.go and frontend/src/lib/music-api.ts.
@@ -129,3 +130,27 @@ export const grabRelease = (client: ApiClient, albumId: string, releaseId: strin
 
 // The imported cover, else the Cover Art Archive image; an album without either has no artwork to ask for.
 export const coverPath = (album: Pick<Album, 'id' | 'musicBrainzId' | 'coverPath'>) => (album.musicBrainzId || album.coverPath ? `/api/v1${albumPath(album.id, '/cover')}` : null)
+
+// The Jellyfin item behind each file Jellyfin has; path matches the album's files and trackId its tracks, when it has a tracklist.
+export type PlaybackTrack = { trackId?: string; path: string; disc: number; number: number; itemId: string }
+export type AlbumPlayback = { albumId: string; itemId: string; tracks: PlaybackTrack[] }
+
+const playbackLists = (playback: AlbumPlayback): AlbumPlayback => ({ ...playback, tracks: playback.tracks ?? [] })
+
+// Jellyfin takes about a minute to add a new album; Play is off on a server without these routes (musicSupported).
+const soon = ' Press Play again in a minute.'
+
+export const albumPlayback = (client: ApiClient, id: string, signal?: AbortSignal) =>
+  client.get<AlbumPlayback>(albumPath(id, '/playback'), { signal }).then(playbackLists, setupFailed('item', `Jellyfin is still adding this album.${soon}`))
+
+export const artistPlayback = (client: ApiClient, id: string, signal?: AbortSignal) =>
+  client
+    .get<{ albums: AlbumPlayback[] | null }>(artistPath(id, '/playback'), { signal })
+    .then(({ albums }) => (albums ?? []).map(playbackLists), setupFailed('item', `Jellyfin is still adding this artist’s albums.${soon}`))
+
+// A Constellarr album and the Jellyfin album that holds it.
+export type HeldAlbum = { albumId: string; artistId: string; itemId: string }
+
+// Every playable album, for playing favourites and the whole library.
+export const musicPlayback = async (client: ApiClient, signal?: AbortSignal) =>
+  (await client.get<{ albums: HeldAlbum[] | null }>('/music/playback', { signal }).catch(setupFailed('item', `Jellyfin is still adding the music library.${soon}`))).albums ?? []

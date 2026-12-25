@@ -1,0 +1,496 @@
+diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerListener.kt b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerListener.kt
+index 9099e01..235a928 100644
+--- a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerListener.kt
++++ b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerListener.kt
+@@ -173,7 +173,8 @@ internal class TrackPlayerEventListener(
+         playWhenReady: Boolean,
+         reason: Int,
+     ) {
+-        val r = if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) Reason.USER_ACTION else null
++        // Named only when the system paused, for unplugged headphones or another app's sound; a request may be the app's own.
++        val r = if (!playWhenReady && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) Reason.USER_ACTION else null
+         core.updateJsKeepAlive()
+         core.emitStateChange(r)
+     }
+diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerPlayback.kt b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerPlayback.kt
+index a93c37a..256d4e1 100644
+--- a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerPlayback.kt
++++ b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerPlayback.kt
+@@ -31,6 +31,8 @@ internal fun TrackPlayerCore.playOnQueue() {
+     if (exo.playbackState == Player.STATE_IDLE && exo.mediaItemCount > 0) {
+         exo.prepare()
+     }
++    // After the end ExoPlayer ignores play; playing again starts the track it ended on from the beginning.
++    if (exo.playbackState == Player.STATE_ENDED) exo.seekToDefaultPosition(exo.currentMediaItemIndex)
+     exo.play()
+ }
+ 
+@@ -321,6 +323,12 @@ internal fun TrackPlayerCore.emitStateChange(reason: Reason? = null) {
+     mediaSessionManager?.onPlaybackStateChanged(state == TrackPlayerState.PLAYING)
+ }
+ 
++/**
++ * A pause the app did not ask for, told with reason user_action also when nothing was playing: the person wants silence,
++ * which no play asked for before it may break.
++ */
++internal fun TrackPlayerCore.notifyPausedOutside() = emitStateChange(Reason.USER_ACTION)
++
+ /**
+  * Re-emits the state when the player's getters no longer match what JS was last told. media3's
+  * RemoteCastPlayer reports IDLE while its timeline is empty, and sends no state event when the timeline
+diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt
+index ea646a3..98ecabe 100644
+--- a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt
++++ b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/core/TrackPlayerRecovery.kt
+@@ -16,7 +16,8 @@ import com.margelo.nitro.nitroplayer.TrackPlayerState
+ internal const val MAX_CONSECUTIVE_SOURCE_ERRORS = 3
+ 
+ internal fun TrackPlayerCore.handlePlayerError(error: PlaybackException) {
+-    NitroPlayerLogger.log("TrackPlayer") { "Player error: ${error.errorCodeName} - ${error.message}" }
++    // The message can name the stream's address, which carries the token.
++    NitroPlayerLogger.log("TrackPlayer") { "Player error: ${error.errorCodeName} (${error.errorCode})" }
+     // Still waiting for its URL: updateTracks re-prepares it, skipping would cascade through the window
+     if (getCurrentTrack()?.url?.isEmpty() == true) {
+         checkUpcomingTracksForUrls(lookaheadCount, force = true)
+diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/media/PlaybackService.kt b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/media/PlaybackService.kt
+index 382280c..4bf9cf0 100644
+--- a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/media/PlaybackService.kt
++++ b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/media/PlaybackService.kt
+@@ -19,6 +19,7 @@ import androidx.media3.session.MediaSession
+ import androidx.media3.session.MediaSessionService
+ import com.margelo.nitro.nitroplayer.core.NitroPlayerLogger
+ import com.margelo.nitro.nitroplayer.core.checkUpcomingTracksForUrls
++import com.margelo.nitro.nitroplayer.core.notifyPausedOutside
+ import com.margelo.nitro.nitroplayer.core.TrackPlayerCore
+ import com.margelo.nitro.nitroplayer.core.playFromMediaId
+ import com.margelo.nitro.nitroplayer.core.playOnQueue
+@@ -167,6 +168,24 @@ class NitroPlayerPlaybackService : MediaSessionService() {
+                     trackPlayerCore?.let { core -> core.enqueue { core.playOnQueue() } } ?: super.play()
+                 }
+ 
++                // The notification, the headset, a watch: only the app itself pauses the player beneath
++                override fun pause() {
++                    super.pause()
++                    trackPlayerCore?.notifyPausedOutside()
++                }
++
++                // A stopped player would otherwise play again by itself once its queue is rebuilt
++                override fun stop() {
++                    super.pause()
++                    super.stop()
++                    trackPlayerCore?.notifyPausedOutside()
++                }
++
++                override fun setPlayWhenReady(playWhenReady: Boolean) {
++                    super.setPlayWhenReady(playWhenReady)
++                    if (!playWhenReady) trackPlayerCore?.notifyPausedOutside()
++                }
++
+                 // Transcoded streams lack a length header, so ExoPlayer reads them as live: no bar or position in the car
+                 override fun isCurrentMediaItemLive(): Boolean = super.isCurrentMediaItemLive() && knownDurationMs() == null
+ 
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
+index 6f03f10..1bb9f59 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
+@@ -110,6 +110,8 @@ class TrackPlayerCore: NSObject {
+   internal var lastKnownPosition: Double = 0
+   // Per-track retry budget for recreating AVPlayerItems that hit status == .failed.
+   internal var failedItemRetryCounts: [String: Int] = [:]
++  // Tracks whose item failed, left out of the player until their URL changes or a playlist loads.
++  internal var failedTrackIds = Set<String>()
+   // Players replaced after failing since playback last actually ran (see replaceFailedPlayer).
+   internal var failedPlayerReplacements = 0
+   // A seek waiting for its item to reach .readyToPlay (see seekInternal).
+@@ -397,7 +399,35 @@ extension Array {
+ 
+ // Associated object for AVPlayerItem trackId
+ private var trackIdKey: UInt8 = 0
++private var failureWatchKey: UInt8 = 0
++private var lengthCheckKey: UInt8 = 0
++
++/// An error as its domain and code: a Foundation error's text and details can carry the address, token included.
++extension Error {
++  var logCode: String {
++    let error = self as NSError
++    return "\(error.domain) \(error.code)"
++  }
++}
++
++/// Stops the item's length check when the item goes away.
++final class LengthCheck {
++  private let task: Task<Void, Never>
++  init(_ task: Task<Void, Never>) { self.task = task }
++  deinit { task.cancel() }
++}
++
+ extension AVPlayerItem {
++  var lengthCheck: LengthCheck? {
++    get { objc_getAssociatedObject(self, &lengthCheckKey) as? LengthCheck }
++    set { objc_setAssociatedObject(self, &lengthCheckKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
++  }
++
++  var failureWatch: NSKeyValueObservation? {
++    get { objc_getAssociatedObject(self, &failureWatchKey) as? NSKeyValueObservation }
++    set { objc_setAssociatedObject(self, &failureWatchKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
++  }
++
+   var trackId: String? {
+     get { objc_getAssociatedObject(self, &trackIdKey) as? String }
+     set { objc_setAssociatedObject(self, &trackIdKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift
+index 142fe1a..90421c2 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift
+@@ -161,7 +161,7 @@ extension TrackPlayerCore {
+         NitroPlayerLogger.log("TrackPlayerCore", "👀 Player status changed to: \(player.status.rawValue)")
+         if player.status == .readyToPlay { self.emitStateChange() }
+         else if player.status == .failed {
+-          NitroPlayerLogger.log("TrackPlayerCore", "❌ Player failed — \(player.error.map { "\($0)" } ?? "no error")")
++          NitroPlayerLogger.log("TrackPlayerCore", "❌ Player failed — \(player.error?.logCode ?? "no error")")
+           if !self.scheduleFailedPlayerReplacement() {
+             self.notifyPlaybackStateChange(.stopped, .error)
+           }
+@@ -244,7 +244,7 @@ extension TrackPlayerCore {
+     guard let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+     else { return }
+     playerQueue.async { [weak self] in
+-      NitroPlayerLogger.log("TrackPlayerCore", "❌ Playback failed - \(error)")
++      NitroPlayerLogger.log("TrackPlayerCore", "❌ Playback failed - \(error.logCode)")
+       self?.notifyPlaybackStateChange(.stopped, .error)
+     }
+   }
+@@ -253,10 +253,10 @@ extension TrackPlayerCore {
+     guard let item = notification.object as? AVPlayerItem, item.trackId != nil,
+       let errorLog = item.errorLog() else { return }
+     for event in errorLog.events ?? [] {
+-      NitroPlayerLogger.log("TrackPlayerCore", "❌ Error log - \(event.errorComment ?? "Unknown error") - Code: \(event.errorStatusCode)")
++      NitroPlayerLogger.log("TrackPlayerCore", "❌ Error log - \(event.errorDomain) \(event.errorStatusCode)")
+     }
+     if let error = item.error {
+-      NitroPlayerLogger.log("TrackPlayerCore", "❌ Item error - \(error.localizedDescription)")
++      NitroPlayerLogger.log("TrackPlayerCore", "❌ Item error - \(error.logCode)")
+     }
+   }
+ 
+@@ -329,7 +329,7 @@ extension TrackPlayerCore {
+   /// for gapless inter-track transitions and drops the recovery flag. Must be called on
+   /// `playerQueue`.
+   func clearStallRecovery() {
+-    if player?.automaticallyWaitsToMinimizeStalling == true {
++    if player?.automaticallyWaitsToMinimizeStalling == true, !holdsConversion() {
+       player?.automaticallyWaitsToMinimizeStalling = false
+     }
+     isRecoveringFromStall = false
+@@ -491,7 +491,7 @@ extension TrackPlayerCore {
+     NitroPlayerLogger.log("TrackPlayerCore", "📱 Item status: \(currentItem.status.rawValue)")
+ 
+     if let error = currentItem.error {
+-      NitroPlayerLogger.log("TrackPlayerCore", "❌ Current item has error - \(error.localizedDescription)")
++      NitroPlayerLogger.log("TrackPlayerCore", "❌ Current item has error - \(error.logCode)")
+     }
+ 
+     // Setup KVO observers for current item
+@@ -632,7 +632,7 @@ extension TrackPlayerCore {
+           self?.refreshMediaSession()
+         } else if item.status == .failed {
+           NitroPlayerLogger.log("TrackPlayerCore",
+-            "❌ Item failed — \(item.error?.localizedDescription ?? "unknown error")")
++            "❌ Item failed — \(item.error?.logCode ?? "unknown error")")
+           self?.recoverFailedItem(item)
+         }
+       }
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift
+index 4d1b2f4..9fc13e6 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerNotify.swift
+@@ -21,9 +21,19 @@ extension TrackPlayerCore {
+     refreshMediaSession()
+   }
+ 
++  /// A pause the app did not ask for, told with reason user_action also when nothing was playing: the person or the system
++  /// wants silence, which no play asked for before it may break.
++  func notifyPausedOutside() {
++    notifyPlaybackStateChange(.paused, .userAction)
++  }
++
+   /// Must run on playerQueue — values are captured here and handed to main pre-computed
+   func refreshMediaSession(track providedTrack: TrackItem? = nil) {
+-    guard let track = providedTrack ?? getCurrentTrack() else { return }
++    // With nothing queued, the lock screen lets go of the last song.
++    guard let track = providedTrack ?? getCurrentTrack() else {
++      DispatchQueue.main.async { [weak self] in self?.mediaSessionManager?.clearTrack() }
++      return
++    }
+     let state = getStateInternal()
+     let metrics = actualQueueMetrics()
+     let playbackSpeed = currentPlaybackSpeed
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift
+index d45e7b0..a796ec8 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerPlayback.swift
+@@ -39,7 +39,13 @@ extension TrackPlayerCore {
+     }
+     pauseInternal()
+   }
+-  func pause() async { await withPlayerQueueNoThrow { self.pauseOnQueue() } }
++  /// The lock screen's and the headset's pause; the app's own comes through pauseOnQueue.
++  func pause() async {
++    await withPlayerQueueNoThrow {
++      self.pauseOnQueue()
++      self.notifyPausedOutside()
++    }
++  }
+ 
+   func seekOnQueue(position: Double) {
+     if isCasting {
+@@ -210,12 +216,16 @@ extension TrackPlayerCore {
+     // interruption flag so a missed AVAudioSession `.ended` can't permanently
+     // wedge recovery off.
+     self.isInterrupted = false
++    // After the end the player holds no item, so playing again starts the track it ended on from the beginning.
++    if self.player?.currentItem == nil, currentTemporaryType == .none, currentTrackIndex >= 0, currentTrackIndex < currentTracks.count {
++      _ = rebuildQueueFromPlaylistIndex(index: currentTrackIndex)
++    }
+     if let player = self.player {
+       NitroPlayerLogger.log("TrackPlayerCore", "▶️ Player status: \(player.status.rawValue)")
+       if let currentItem = player.currentItem {
+         NitroPlayerLogger.log("TrackPlayerCore", "▶️ Current item status: \(currentItem.status.rawValue)")
+         if let error = currentItem.error {
+-          NitroPlayerLogger.log("TrackPlayerCore", "❌ Current item error: \(error.localizedDescription)")
++          NitroPlayerLogger.log("TrackPlayerCore", "❌ Current item error: \(error.logCode)")
+         }
+       }
+       player.rate = Float(currentPlaybackSpeed)
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueue.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueue.swift
+index b0121f4..b5a2c0a 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueue.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueue.swift
+@@ -205,6 +205,8 @@ extension TrackPlayerCore {
+ 
+     // Case 2: Target is current - seek to beginning
+     if index == currentPos {
++      // After the end the player holds no item, and seeking one that is not there does nothing.
++      if player?.currentItem == nil { return rebuildQueueFromPlaylistIndex(index: index) }
+       player?.seek(to: .zero)
+       return true
+     }
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
+index a2d1e0e..5817d60 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
+@@ -373,6 +373,7 @@ extension TrackPlayerCore {
+       if let repeated = repeated { newQueueTracks = [repeated] }
+     }
+ 
++    newQueueTracks.removeAll { failedTrackIds.contains($0.id) }
+     // Window the materialized queue — currentItemDidChange tops it up on every transition.
+     if newQueueTracks.count > Constants.queueWindowSize {
+       newQueueTracks.removeSubrange(Constants.queueWindowSize...)
+@@ -479,7 +480,7 @@ extension TrackPlayerCore {
+     let pendingUpNext =
+       currentTemporaryType == .upNext ? max(0, upNextQueue.count - 1) : upNextQueue.count
+     if pendingUpNext > 0 { return true }
+-    return currentTrackIndex + 1 < currentTracks.count
++    return currentTracks.dropFirst(currentTrackIndex + 1).contains { !failedTrackIds.contains($0.id) }
+   }
+ 
+   /// Extracts custom HTTP headers (e.g. `Authorization`) from `extraPayload.headers`.
+@@ -503,8 +504,8 @@ extension TrackPlayerCore {
+   }
+ 
+   /// Builds AVURLAsset options, attaching custom HTTP headers for remote (non-local) tracks.
+-  private func assetOptions(for track: TrackItem, isLocal: Bool) -> [String: Any] {
+-    var options: [String: Any] = [:]
++  private func assetOptions(for track: TrackItem, isLocal: Bool, precise: Bool = false) -> [String: Any] {
++    var options: [String: Any] = precise ? [AVURLAssetPreferPreciseDurationAndTimingKey: true] : [:]
+     if !isLocal, let headers = httpHeaders(for: track) {
+       // AVURLAssetHTTPHeaderFieldsKey is the de-facto mechanism for per-asset request
+       // headers (also used by react-native-track-player). Applies to non-DRM HTTP(S).
+@@ -516,8 +517,8 @@ extension TrackPlayerCore {
+   /// Builds the AVURLAsset for a track URL. Cleartext-`http` remote URLs are routed through
+   /// `redirectResolver` so AVFoundation follows http→https redirects it would otherwise drop
+   /// (issue #111). HTTPS and local URLs load natively, unchanged.
+-  func makeAsset(for track: TrackItem, url: URL, isLocal: Bool) -> AVURLAsset {
+-    let options = assetOptions(for: track, isLocal: isLocal)
++  func makeAsset(for track: TrackItem, url: URL, isLocal: Bool, precise: Bool = false) -> AVURLAsset {
++    let options = assetOptions(for: track, isLocal: isLocal, precise: precise)
+     guard !isLocal, let wrappedURL = TrackPlayerRedirectResolver.wrap(url) else {
+       return AVURLAsset(url: url, options: options)
+     }
+@@ -544,16 +545,16 @@ extension TrackPlayerCore {
+         NitroPlayerLogger.log("TrackPlayerCore", "   ✅ File verified to exist")
+       } else {
+         NitroPlayerLogger.log("TrackPlayerCore", "   ❌ Downloaded file does NOT exist at path!")
+-        NitroPlayerLogger.log("TrackPlayerCore", "   Falling back to remote URL: \(track.url)")
++        NitroPlayerLogger.log("TrackPlayerCore", "   Falling back to the remote URL")
+         guard let remoteUrl = URL(string: track.url) else {
+-          NitroPlayerLogger.log("TrackPlayerCore", "❌ Invalid remote URL: \(track.url)")
++          NitroPlayerLogger.log("TrackPlayerCore", "❌ Invalid remote URL for \(track.id)")
+           return nil
+         }
+         url = remoteUrl
+       }
+     } else {
+       guard let remoteUrl = URL(string: effectiveUrlString) else {
+-        NitroPlayerLogger.log("TrackPlayerCore", "❌ Invalid URL for track: \(track.title) - \(effectiveUrlString)")
++        NitroPlayerLogger.log("TrackPlayerCore", "❌ Invalid URL for track: \(track.title)")
+         return nil
+       }
+       url = remoteUrl
+@@ -593,10 +594,52 @@ extension TrackPlayerCore {
+     // is unchanged from before (it was already the non-preload path) and is strictly
+     // less in-flight work than the previous 4-key preload on every queued item.
+     EqualizerCore.shared.applyAudioMix(to: item)
++    // An HLS item that a player not waiting for stalls reaches unbuffered stops it for good.
++    if url.pathExtension == "m3u8" { player?.automaticallyWaitsToMinimizeStalling = true }
++    // The app names a track's format when it knows it; only FLAC, or a file of unknown format, needs its length checked.
++    let format = track.extraPayload?.toDictionary()["format"] as? String
++    if url.pathExtension != "m3u8", format == nil || format == "flac" {
++      item.lengthCheck = LengthCheck(endFlacAtExactLength(item, asset: makeAsset(for: track, url: url, isLocal: isLocal, precise: true)))
++    }
++    item.failureWatch = item.observe(\.status) { [weak self] item, _ in
++      guard item.status == .failed else { return }
++      self?.playerQueue.async { self?.itemFailed(item, track: track) }
++    }
+ 
+     return item
+   }
+ 
++  /// Apple's FLAC decoder pads the last block with silence, a gap between tracks; the precise duration is the file's real length.
++  /// A second asset on an HLS address would open its own session on the server, so conversions are left alone.
++  private func endFlacAtExactLength(_ item: AVPlayerItem, asset: AVURLAsset) -> Task<Void, Never> {
++    Task { [weak item] in
++      guard let format = try? await asset.loadTracks(withMediaType: .audio).first?.load(.formatDescriptions).first,
++        CMFormatDescriptionGetMediaSubType(format) == kAudioFormatFLAC,
++        let duration = try? await asset.load(.duration), duration.isNumeric, duration > .zero
++      else { return }
++      await MainActor.run { item?.forwardPlaybackEndTime = duration }
++    }
++  }
++
++  func holdsConversion() -> Bool {
++    player?.items().contains { ($0.asset as? AVURLAsset)?.url.pathExtension == "m3u8" } == true
++  }
++
++  /// AVQueuePlayer drops a failed item without a word and can be left playing nothing, so each item reports its own
++  /// failure, as a track change with reason error, and playback goes on to the next track that has not failed.
++  func itemFailed(_ item: AVPlayerItem, track: TrackItem) {
++    // A late report for an address the track no longer has changes nothing.
++    guard let player, currentTracks.contains(where: { $0.id == track.id && $0.url == track.url }) else { return }
++    failedTrackIds.insert(track.id)
++    onChangeTrackListeners.forEach { $0(track, .error) }
++    if player.currentItem === item {
++      if hasUpcomingTrack() { skipToNextInternal() } else { pauseInternal() }
++    } else if player.items().contains(item) {
++      player.remove(item)
++      rebuildAVQueueFromCurrentPosition()
++    }
++  }
++
+   /// Preloads assets for upcoming tracks to enable gapless playback
+   func preloadUpcomingTracks(from startIndex: Int) {
+     // Snapshot every piece of playerQueue-owned state HERE (we are on playerQueue).
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerRecovery.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerRecovery.swift
+index 3bc5794..123435c 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerRecovery.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerRecovery.swift
+@@ -297,7 +297,10 @@ extension TrackPlayerCore {
+       NitroPlayerLogger.log("TrackPlayerCore", "🔇 Audio session interruption began")
+       // The system has paused playback. Flag the interruption so network/stall
+       // recovery does not fight it by resuming mid-interruption.
+-      playerQueue.async { [weak self] in self?.isInterrupted = true }
++      playerQueue.async { [weak self] in
++        self?.isInterrupted = true
++        self?.notifyPausedOutside()
++      }
+     case .ended:
+       let options: AVAudioSession.InterruptionOptions =
+         (info[AVAudioSessionInterruptionOptionKey] as? UInt).map { .init(rawValue: $0) } ?? []
+@@ -334,7 +337,10 @@ extension TrackPlayerCore {
+ 
+     NitroPlayerLogger.log("TrackPlayerCore", "🎧 Audio route changed — reason: \(reason.rawValue)")
+     if reason == .oldDeviceUnavailable {
+-      playerQueue.async { [weak self] in self?.pauseInternal() }
++      playerQueue.async { [weak self] in
++        self?.pauseInternal()
++        self?.notifyPausedOutside()
++      }
+     }
+   }
+ }
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift
+index 1a2692c..bf5ba0d 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerRedirectResolver.swift
+@@ -118,7 +118,7 @@ final class TrackPlayerRedirectResolver: NSObject, AVAssetResourceLoaderDelegate
+         guard !loadingRequest.isCancelled, !loadingRequest.isFinished else { return }
+ 
+         if let error {
+-          NitroPlayerLogger.log("TrackPlayerCore", "❌ Redirect resolution failed for \(realURL): \(error.localizedDescription)")
++          NitroPlayerLogger.log("TrackPlayerCore", "❌ Redirect resolution failed: \(error.logCode)")
+           loadingRequest.finishLoading(with: error)
+           return
+         }
+@@ -126,7 +126,7 @@ final class TrackPlayerRedirectResolver: NSObject, AVAssetResourceLoaderDelegate
+         // `response.url` is the final URL after URLSession followed all redirects.
+         let finalURL = response?.url ?? realURL
+         if finalURL != realURL {
+-          NitroPlayerLogger.log("TrackPlayerCore", "↪️ Resolved redirect \(realURL) → \(finalURL)")
++          NitroPlayerLogger.log("TrackPlayerCore", "↪️ Resolved a redirect")
+         }
+         var redirect = URLRequest(url: finalURL)
+         self.headers(for: wrappedURL)?.forEach { redirect.setValue($1, forHTTPHeaderField: $0) }
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift
+index 4e2e4fe..a24746a 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift
+@@ -16,6 +16,7 @@ extension TrackPlayerCore {
+     self.playNextStack.removeAll()
+     self.upNextQueue.removeAll()
+     self.currentTemporaryType = .none
++    self.failedTrackIds.removeAll()
+ 
+     NitroPlayerLogger.log("TrackPlayerCore", "\n" + String(repeating: "🎼", count: Constants.playlistSeparatorLength))
+     NitroPlayerLogger.log("TrackPlayerCore", "📂 LOAD PLAYLIST REQUEST")
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerUrlLoader.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerUrlLoader.swift
+index 354a730..de8da2d 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerUrlLoader.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerUrlLoader.swift
+@@ -87,6 +87,7 @@ extension TrackPlayerCore {
+ 
+     // Invalidate preloaded assets for tracks with updated data
+     let updatedTrackIds = Set(safeTracks.map { $0.id })
++    failedTrackIds.subtract(updatedTrackIds)
+     for trackId in updatedTrackIds {
+       if self.preloadedAssets[trackId] != nil {
+         NitroPlayerLogger.log("TrackPlayerCore", "🗑️ Invalidating preloaded asset for track: \(trackId)")
+diff --git a/node_modules/react-native-nitro-player/ios/download/DownloadFileManager.swift b/node_modules/react-native-nitro-player/ios/download/DownloadFileManager.swift
+index fafea25..53975cb 100644
+--- a/node_modules/react-native-nitro-player/ios/download/DownloadFileManager.swift
++++ b/node_modules/react-native-nitro-player/ios/download/DownloadFileManager.swift
+@@ -59,7 +59,7 @@ final class DownloadFileManager {
+   ) -> String? {
+     NitroPlayerLogger.log("DownloadFileManager", "saveDownloadedFile called for trackId=\(trackId)")
+     NitroPlayerLogger.log("DownloadFileManager", "   From: \(temporaryLocation.path)")
+-    NitroPlayerLogger.log("DownloadFileManager", "   Original URL: \(originalURL ?? "nil")")
++    NitroPlayerLogger.log("DownloadFileManager", "   Original URL: \(originalURL == nil ? "none" : "given")")
+     NitroPlayerLogger.log("DownloadFileManager", "   Suggested Filename: \(suggestedFilename ?? "nil")")
+ 
+     let destinationDirectory =
+diff --git a/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift b/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
+index b5334d6..08914ce 100644
+--- a/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
++++ b/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
+@@ -112,6 +112,11 @@ class MediaSessionManager {
+   //
+   // Receives pre-computed values captured on playerQueue — no player access here.
+ 
++  func clearTrack() {
++    cachedTrack = nil
++    refreshInternal()
++  }
++
+   func updateFromPlayerQueue(
+     track: TrackItem, state: PlayerState, queueCount: Int, positionInQueue: Int,
+     playbackSpeed: Double, repeatMode: RepeatMode

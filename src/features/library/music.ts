@@ -1,4 +1,6 @@
-import type { Album, Artist, MonitorOption, MusicRelease } from '@/api/music'
+import { audioFormat, type FavouriteItem } from '@/api/jellyfin'
+import { coverPath, type Album, type AlbumPlayback, type Artist, type HeldAlbum, type MonitorOption, type MusicRelease } from '@/api/music'
+import type { Song } from '@/player'
 import { formatBytes, parseInstant } from '@/ui/format'
 import { statuses, type Status } from '@/ui/status'
 import { failureText } from '@/ui/transfer-failure'
@@ -55,6 +57,21 @@ export const isWanted = (album: Album) => album.monitored && ['wanted', 'cutoff-
 
 
 export type MusicView = 'albums' | 'artists' | 'wanted'
+
+// The person's Jellyfin favourites that Constellarr manages, linked to its albums for pages and covers, and how many are left
+// out because they exist only in Jellyfin. A song's key is its Jellyfin item, since favourites name no Constellarr track.
+export function favouriteMusic(items: FavouriteItem[], held: HeldAlbum[], artists: Artist[]) {
+  const albums = new Map(artists.flatMap((artist) => artist.albums ?? []).map((album) => [album.id, album]))
+  const holding = new Map(held.flatMap(({ itemId, albumId }) => (albums.has(albumId) ? [[itemId, albums.get(albumId)!] as const] : [])))
+  const songs = items.flatMap((item): Song[] => {
+    const album = item.Type === 'Audio' && item.AlbumId ? holding.get(item.AlbumId) : undefined
+    if (!album || !item.AlbumId) return []
+    const artist = item.Artists?.join(', ') || item.AlbumArtist || album.artistName
+    return [{ key: item.Id, title: item.Name ?? '', artist, album: album.title, duration: (item.RunTimeTicks ?? 0) / 1e7, cover: coverPath(album), itemId: item.Id, albumItemId: item.AlbumId, ...audioFormat(item.MediaSources?.[0]), albumId: album.id, artistId: album.artistId }]
+  })
+  const favouriteAlbums = items.flatMap((item) => (item.Type === 'MusicAlbum' && holding.has(item.Id) ? [holding.get(item.Id)!] : []))
+  return { songs, albums: favouriteAlbums, outside: items.length - songs.length - favouriteAlbums.length }
+}
 
 const matches = (needle: string, ...texts: string[]) => texts.some((text) => text.toLocaleLowerCase().includes(needle))
 
@@ -122,10 +139,10 @@ export const typeLabel = (type: string) => typeLabels[type.toLowerCase()] ?? (ty
 
 export type TrackRow = { key: string; disc: number; number: number; title: string; artist: string; duration: number; hasFile: boolean }
 
-// The tracklist with whether each track has a file; an album without a tracklist lists its files instead.
+// The tracklist with whether each track has a file, which the server decides, often from the album's files rather than the track's own; an album without a tracklist lists its files instead.
 export function trackRows(album: Album): TrackRow[] {
   if (album.tracks?.length) {
-    return album.tracks.map((track) => ({ key: track.id, disc: track.disc || 1, number: track.number, title: track.title, artist: track.artist, duration: track.durationMs / 1000, hasFile: !track.missing && Boolean(track.file) }))
+    return album.tracks.map((track) => ({ key: track.id, disc: track.disc || 1, number: track.number, title: track.title, artist: track.artist, duration: track.durationMs / 1000, hasFile: !track.missing }))
   }
   return (album.files ?? []).map((file) => ({
     key: file.path,
@@ -136,6 +153,22 @@ export function trackRows(album: Album): TrackRow[] {
     duration: 0,
     hasFile: !file.missing,
   }))
+}
+
+// The album's songs Jellyfin can stream, disc by disc as the page lists them, and how many files on disk Jellyfin lacks so far.
+export function albumSongs(album: Album, playback: AlbumPlayback) {
+  const onDisk = trackRows(album)
+    .filter((row) => row.hasFile)
+    .sort((a, b) => a.disc - b.disc)
+  const songs = onDisk.flatMap((row): Song[] => {
+    // A row's key is its track id, or its file's path when there is no tracklist.
+    const item = playback.tracks.find((track) => track.trackId === row.key || track.path === row.key)
+    if (!item) return []
+    const file = album.files?.find((candidate) => candidate.path === item.path) ?? album.tracks?.find((track) => track.id === row.key)?.file
+    const format = file?.format ?? ''
+    return [{ key: row.key, title: row.title, artist: row.artist || album.artistName, album: album.title, duration: row.duration, cover: coverPath(album), itemId: item.itemId, albumItemId: playback.itemId, format, lossless: file?.lossless ?? false, albumId: album.id, artistId: album.artistId }]
+  })
+  return { songs, missing: onDisk.length - songs.length }
 }
 
 const monitorWords: Record<MonitorOption, string> = { all: 'every album', future: 'new releases', missing: 'missing albums', none: 'nothing' }

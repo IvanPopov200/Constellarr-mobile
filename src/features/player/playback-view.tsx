@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { AppState, ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
-import { reportPlayback, type Playback } from '@/api/playback'
+import { enqueueReport, reportPlayback, type Playback } from '@/api/playback'
 import { Notice } from '@/features/player/notice'
-import { createReporter, enqueueReport } from '@/features/player/reporter'
-import { SeekBar } from '@/features/player/seek-bar'
+import { createReporter } from '@/features/player/reporter'
 import { Engine, type EngineHandle, type PlayerTracks } from '@/player'
 import { colors, radius, space } from '@/theme/tokens'
+import { SeekBar } from '@/ui/seek-bar'
 import { Text } from '@/ui/text'
 
 // Offered when the original cannot play, in bits per second.

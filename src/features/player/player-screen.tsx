@@ -1,23 +1,36 @@
 import { useQuery } from '@tanstack/react-query'
 import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
-import { loadPlayback, needs } from '@/api/playback'
-import { JellyfinPassword } from '@/features/player/jellyfin-password'
+import { needs } from '@/api/jellyfin'
+import { loadPlayback } from '@/api/playback'
+import { JellyfinPassword } from '@/ui/jellyfin-password'
 import { Notice } from '@/features/player/notice'
 import { converted, PlaybackView } from '@/features/player/playback-view'
-import { formatTime, resumePoint } from '@/features/player/time'
+import { resumePoint } from '@/features/player/time'
+import { useMusic } from '@/player'
 import { targetFromParams } from '@/player/route'
 import { maySendSecret } from '@/session/consent'
 import { useApi } from '@/session/session'
 import { colors } from '@/theme/tokens'
+import { formatClock } from '@/ui/format'
 
 export function PlayerScreen() {
   const target = targetFromParams(useLocalSearchParams())
   const client = useApi()
+  const { pause } = useMusic()
+  // A film and music never play over each other.
+  useEffect(() => void pause(), [pause])
+  // Aborts when the player closes, so a password step still out then reloads nothing.
+  const open = useRef<AbortController>(null)
+  useEffect(() => {
+    const life = new AbortController()
+    open.current = life
+    return () => life.abort()
+  }, [])
   const [quality, setQuality] = useState<number>()
   // Undefined until the person has chosen between resuming and starting over, when there is a choice.
   const [start, setStart] = useState<number>()
@@ -39,7 +52,7 @@ export function PlayerScreen() {
   let content
   if (!target) content = <Notice title="There is nothing to play" note="The link that opened the player did not name a movie or an episode." actions={[closeAction]} />
   else if (playback.isFetching) content = <Notice busy title="Getting the stream ready" actions={[closeAction]} />
-  else if (needs(playback.error, 'passwordRequired')) content = <JellyfinPassword note={playback.error.message} onConnected={() => void playback.refetch()} onClose={close} />
+  else if (needs(playback.error, 'passwordRequired')) content = <JellyfinPassword note={playback.error.message} signal={() => open.current?.signal} onConnected={() => void playback.refetch()} onClose={close} />
   else if (playback.isError)
     content = (
       <Notice
@@ -56,8 +69,8 @@ export function PlayerScreen() {
     content = (
       <Notice
         title={data.title}
-        note={`You stopped at ${formatTime(resume)}.`}
-        actions={[{ label: `Resume from ${formatTime(resume)}`, onPress: () => setStart(resume) }, { label: 'Start over', onPress: () => setStart(0) }, closeAction]}
+        note={`You stopped at ${formatClock(resume)}.`}
+        actions={[{ label: `Resume from ${formatClock(resume)}`, onPress: () => setStart(resume) }, { label: 'Start over', onPress: () => setStart(0) }, closeAction]}
       />
     )
   else
