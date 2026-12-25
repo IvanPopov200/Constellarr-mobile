@@ -137,17 +137,17 @@ export type AlbumPlayback = { albumId: string; itemId: string; tracks: PlaybackT
 
 const playbackLists = (playback: AlbumPlayback): AlbumPlayback => ({ ...playback, tracks: playback.tracks ?? [] })
 
-// Jellyfin takes about a minute to add a new album; a server without the route also answers 404, which cannot be told apart.
-const tooOld = ' A new album takes about a minute; if this stays, Constellarr may need updating to play music.'
+// Jellyfin takes about a minute to add a new album; Play is off on a server without these routes (musicSupported).
+const soon = ' Press Play again in a minute.'
 
 export const albumPlayback = (client: ApiClient, id: string, signal?: AbortSignal) =>
-  client.get<AlbumPlayback>(albumPath(id, '/playback'), { signal }).then(playbackLists, setupFailed('item', `Jellyfin is still adding this album.${tooOld}`))
+  client.get<AlbumPlayback>(albumPath(id, '/playback'), { signal }).then(playbackLists, setupFailed('item', `Jellyfin is still adding this album.${soon}`))
 
 export const artistPlayback = (client: ApiClient, id: string, signal?: AbortSignal) =>
   client
     .get<{ albums: AlbumPlayback[] | null }>(artistPath(id, '/playback'), { signal })
-    .then(({ albums }) => (albums ?? []).map(playbackLists), setupFailed('item', `Jellyfin is still adding this artist’s albums.${tooOld}`))
+    .then(({ albums }) => (albums ?? []).map(playbackLists), setupFailed('item', `Jellyfin is still adding this artist’s albums.${soon}`))
 
 // Every playable album, for playing favourites and the whole library.
 export const musicPlayback = async (client: ApiClient, signal?: AbortSignal) =>
-  (await client.get<{ albums: { albumId: string; artistId: string; itemId: string }[] | null }>('/music/playback', { signal }).catch(setupFailed('item', `Jellyfin is still adding the music library.${tooOld}`))).albums ?? []
+  (await client.get<{ albums: { albumId: string; artistId: string; itemId: string }[] | null }>('/music/playback', { signal }).catch(setupFailed('item', `Jellyfin is still adding the music library.${soon}`))).albums ?? []

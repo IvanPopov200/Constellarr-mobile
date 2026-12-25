@@ -103,7 +103,7 @@ function AlbumView({ album, openReleases }: { album: Album; openReleases: boolea
   const onDisk = rows.some((row) => row.hasFile)
   // Never fresh: right after an import Jellyfin is still adding the album, so each press asks again.
   const playbackQuery = { queryKey: ['music', 'album', album.id, 'playback'] as const, queryFn: ({ signal }: { signal?: AbortSignal }) => albumPlayback(client, album.id, signal), staleTime: 0 }
-  const playback = useQuery({ ...playbackQuery, enabled: usePlaybackSupported() === 'supported' && onDisk })
+  const playback = useQuery({ ...playbackQuery, enabled: usePlaybackSupported('music') === 'supported' && onDisk })
   const { songs, missing } = playback.data ? albumSongs(album, playback.data) : { songs: [], missing: 0 }
   const none = 'Jellyfin is still adding this album. Press Play again in a minute.'
   const playNote = playback.error
