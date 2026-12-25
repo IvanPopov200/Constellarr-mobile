@@ -221,7 +221,7 @@ describe('favourites', () => {
     await loaded('a', 'b')
     await musicEngine.setFavourites({ a: true, gone: true })
     expect(player.setNotificationButtonState.mock.calls).toEqual([[{ buttonId: 'favourite', trackIds: ['a'], isActive: true }]])
-    changeState('paused', 'error')
+    changeTrack(native('a'), 'error')
     await musicEngine.replaceSources({ a: 'https://jf.example/fresh' })
     const fresh = queue.addTracksToPlaylist.mock.calls[0][1][0].id
     expect(player.setNotificationButtonState).toHaveBeenLastCalledWith({ buttonId: 'favourite', trackIds: [fresh], isActive: true })
