@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native'
 
 import { ApiError, type ApiClient } from '@/api/client'
-import { connectPlayback } from '@/api/playback'
+import { connectPlayback } from '@/api/jellyfin'
 import { maySendSecret } from '@/session/consent'
 import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'

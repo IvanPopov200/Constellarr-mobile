@@ -1,4 +1,5 @@
 import type { ApiClient } from '@/api/client'
+import { setupFailed } from '@/api/jellyfin'
 import { withFailures } from '@/api/movies'
 
 // Mirrors backend/internal/music/types.go and frontend/src/lib/music-api.ts.
@@ -129,3 +130,24 @@ export const grabRelease = (client: ApiClient, albumId: string, releaseId: strin
 
 // The imported cover, else the Cover Art Archive image; an album without either has no artwork to ask for.
 export const coverPath = (album: Pick<Album, 'id' | 'musicBrainzId' | 'coverPath'>) => (album.musicBrainzId || album.coverPath ? `/api/v1${albumPath(album.id, '/cover')}` : null)
+
+// The Jellyfin item behind each file Jellyfin has; path matches the album's files and trackId its tracks, when it has a tracklist.
+export type PlaybackTrack = { trackId?: string; path: string; disc: number; number: number; itemId: string }
+export type AlbumPlayback = { albumId: string; itemId: string; tracks: PlaybackTrack[] }
+
+const playbackLists = (playback: AlbumPlayback): AlbumPlayback => ({ ...playback, tracks: playback.tracks ?? [] })
+
+// A server without the route also answers 404, and the two cannot be told apart.
+const tooOld = ', or this Constellarr server is too old to play music.'
+
+export const albumPlayback = (client: ApiClient, id: string, signal?: AbortSignal) =>
+  client.get<AlbumPlayback>(albumPath(id, '/playback'), { signal }).then(playbackLists, setupFailed('item', `Jellyfin has not picked this album up yet${tooOld}`))
+
+export const artistPlayback = (client: ApiClient, id: string, signal?: AbortSignal) =>
+  client
+    .get<{ albums: AlbumPlayback[] | null }>(artistPath(id, '/playback'), { signal })
+    .then(({ albums }) => (albums ?? []).map(playbackLists), setupFailed('item', `Jellyfin has not picked up this artist's albums yet${tooOld}`))
+
+// Every playable album, for playing favourites and the whole library.
+export const musicPlayback = async (client: ApiClient, signal?: AbortSignal) =>
+  (await client.get<{ albums: { albumId: string; artistId: string; itemId: string }[] | null }>('/music/playback', { signal }).catch(setupFailed('item', `Jellyfin has not picked up any albums yet${tooOld}`))).albums ?? []
