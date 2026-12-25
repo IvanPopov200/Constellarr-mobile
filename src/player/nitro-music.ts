@@ -206,15 +206,18 @@ const lose = async () => {
   over = false
   setState('idle')
   each((events) => events.onTrack?.(null))
-  await inTime(
-    TrackPlayer.pause()
-      .catch(() => undefined)
-      .then(empty),
-  ).catch(() => undefined)
-  leaving.clear()
-  if (current === null) return
-  current = null
-  each((events) => events.onTrack?.(null))
+  const emptied = TrackPlayer.pause()
+    .catch(() => undefined)
+    .then(empty)
+    .catch(() => undefined)
+  // The rest waits no longer than any call, but the lost songs stay known until the library has really let them go.
+  void emptied.then(() => {
+    gone.forEach((e) => leaving.delete(e.key))
+    if (!gone.some((e) => e.id === current)) return
+    current = null
+    each((events) => events.onTrack?.(null))
+  })
+  await inTime(emptied).catch(() => undefined)
 }
 const redacted = (error: unknown) => {
   throw error instanceof QueueLostError ? error : new Error(redact(error instanceof Error ? error.message : String(error)))

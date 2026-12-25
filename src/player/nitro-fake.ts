@@ -123,19 +123,31 @@ export function fakeNitro({ platform = 'ios', refuse = () => false, changeTrack 
     native.ended = true
     changeState(platform === 'ios' ? 'paused' : 'stopped', 'end')
   }
-  // The track playback is on fails: the library moves on to the next one by itself, and Android stops after three in a row.
+  // The track playback is on fails: the library moves on to the next one by itself. Android's player stops at the error and
+  // plays again only once it moves on, which it does not after three in a row; on iOS the queue ends when the last one fails.
   const fail = () => {
     const failed = track()
     if (!failed) return
+    const wanted = native.playing
+    const last = native.index >= order().length - 1
     if (platform === 'ios') changeTrack(failed, 'error')
     else {
+      native.playing = false
       changeState('stopped', 'error')
-      if (++native.failures >= 3) return void (native.playing = false)
+      if (++native.failures >= 3) return
     }
-    if (native.index >= order().length - 1) return
+    if (last && platform === 'ios') {
+      native.playing = false
+      native.ended = true
+      return changeState('paused', 'end')
+    }
+    if (last) return
     native.index++
     changeTrack(track()!)
-    if (platform === 'android' && native.playing) changeState('playing')
+    if (platform === 'android' && wanted) {
+      native.playing = true
+      changeState('playing')
+    }
   }
   return { native, order, on, track, end, fail }
 }
