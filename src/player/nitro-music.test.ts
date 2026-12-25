@@ -54,6 +54,15 @@ describe('load', () => {
     expect(old).not.toBe(loadedList())
   })
 
+  it('loads even when tidying up the old playlists fails, and tries again at the next load', async () => {
+    await loaded('a')
+    queue.deletePlaylist.mockRejectedValueOnce(new Error('Playlist not found'))
+    await musicEngine.load([song('b')])
+    expect(fake.order()).toEqual(['b'])
+    await musicEngine.load([song('c')])
+    expect([...fake.native.playlists.keys()]).toEqual([loadedList()])
+  })
+
   it('reports the pause a load ends in, even when the queue before it was paused too', async () => {
     await loaded('a')
     changeState('playing')
@@ -414,6 +423,16 @@ describe('replaceSources', () => {
     expect(player.updateTracks).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'b', url: 'https://jf.example/b-new' })])
     changeTrack(native('b'))
     await until(() => player.updateTracks.mock.calls.length > 1)
+    expect(player.updateTracks).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'a', url: 'https://jf.example/a-new' })])
+  })
+
+  it('keeps the old address of a song whose new one the library refused, quietly, and offers it again', async () => {
+    await loaded('a', 'b')
+    await musicEngine.replaceSources({ a: 'https://jf.example/a-new' })
+    player.updateTracks.mockRejectedValueOnce(new Error('refused'))
+    changeTrack(native('b'))
+    await until(() => player.updateTracks.mock.calls.length > 1)
+    await musicEngine.replaceSources({ a: 'https://jf.example/a-new' })
     expect(player.updateTracks).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'a', url: 'https://jf.example/a-new' })])
   })
 

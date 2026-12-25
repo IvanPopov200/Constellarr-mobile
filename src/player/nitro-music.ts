@@ -123,7 +123,7 @@ TrackPlayer.onChangeTrack((track, reason) => {
   if (id === current) return
   const previous = current
   current = id
-  if (previous !== null && later.has(previous)) void applyLater(previous)
+  if (previous !== null && later.has(previous)) applyLater(previous).catch(() => undefined)
   setLevel(entry(track.id)?.volume)
   failed = null
   clock = -1
@@ -231,9 +231,12 @@ const live = () => {
   return playlist
 }
 
-// Playlists on disk carry the token, so whichever load or clear finishes last leaves none but its own.
-const purgeOthers = (keep: string | null) =>
-  Promise.all(PlayerQueue.getAllPlaylists().filter(({ id }) => id !== keep).map(({ id }) => PlayerQueue.deletePlaylist(id)))
+// Playlists on disk carry the token, so whichever load or clear finishes last leaves none but its own. Tidying up never fails
+// the call it follows: what it could not delete, the next one tries again.
+const purgeOthers = async (keep: string | null) => {
+  const others = await Promise.resolve().then(() => PlayerQueue.getAllPlaylists().filter(({ id }) => id !== keep)).catch(() => [])
+  await Promise.allSettled(others.map(({ id }) => PlayerQueue.deletePlaylist(id)))
+}
 
 const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0, paused = false }: Parameters<MusicEngine['load']>[1] = {}, quiet = pauses) => {
   if (tracks.length === 0) return emptyQueue()
@@ -293,10 +296,10 @@ const later = new Map<string, string>()
 const applyLater = serial(async (id: string) => {
   const e = queue.find((x) => x.id === id)
   const source = later.get(id)
-  later.delete(id)
-  if (!e || source === undefined || id === current) return
+  if (!e || source === undefined || id === current) return void later.delete(id)
+  await TrackPlayer.updateTracks([item({ ...e, source })])
   e.source = source
-  await TrackPlayer.updateTracks([item(e)])
+  later.delete(id)
 })
 
 // The positions of the longest run of songs already in their new order; every other song moves once.
@@ -384,16 +387,17 @@ export const musicEngine: MusicEngine = {
     changed.forEach((e) => reported.delete(e.id))
     const playing = changed.find((e) => e.id === current && e.id !== failed)
     if (playing) later.set(playing.id, sources[playing.id])
-    const now = changed.filter((e) => e !== playing)
+    const stuck = changed.find((e) => e !== playing && e.id === failed)
+    // Each address is recorded once the library has it.
+    const now = changed.filter((e) => e !== playing && e !== stuck)
+    await TrackPlayer.updateTracks(now.map((e) => item({ ...e, source: sources[e.id] })))
     now.forEach((e) => (e.source = sources[e.id]))
-    const stuck = now.find((e) => e.id === failed)
-    await TrackPlayer.updateTracks(now.filter((e) => e !== stuck).map(item))
     if (stuck === undefined || !queue.includes(stuck)) return
     // The library keeps the address of the track it is on, so the failed one comes back under a fresh id right after itself and takes its place.
-    const old = stuck.key
-    stuck.key = `${stuck.id}~${++generation}`
+    const [old, fresh] = [stuck.key, { ...stuck, key: `${stuck.id}~${++generation}`, source: sources[stuck.id] }]
+    await PlayerQueue.addTracksToPlaylist(live(), [item(fresh)], queue.indexOf(stuck) + 1)
+    Object.assign(stuck, { key: fresh.key, source: fresh.source })
     failed = null
-    await PlayerQueue.addTracksToPlaylist(live(), [item(stuck)], queue.indexOf(stuck) + 1)
     showFavourite(stuck)
     await PlayerQueue.removeTracksFromPlaylist(live(), [old])
   }),
