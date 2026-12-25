@@ -19,7 +19,8 @@ let current: string | null = null
 let failed: string | null = null
 let failures = 0
 let reported = new Set<string>()
-let state: MusicState = 'idle'
+// Null while a load has yet to tell where it ended, so that is reported even when it is what was reported before.
+let state: MusicState | null = 'idle'
 let over = false
 let generation = 0
 // The player's volume, 0 to 1, and the one it is set or fading to.
@@ -244,6 +245,7 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
   if (stale(mine, was)) return void PlayerQueue.deletePlaylist(made).catch(() => undefined)
   playlist = made
   queue = tracks.map((track) => ({ ...track, key: track.id }))
+  state = null
   current = failed = null
   failures = 0
   reported = new Set()
@@ -260,6 +262,7 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
   if (start > 0) await TrackPlayer.seek(start)
   if (stale(mine, was)) return
   if (!paused && quiet === pauses) await TrackPlayer.play()
+  else setState('paused')
   await purgeOthers(made)
 }
 

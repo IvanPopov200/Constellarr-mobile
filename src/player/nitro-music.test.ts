@@ -54,6 +54,18 @@ describe('load', () => {
     expect(old).not.toBe(loadedList())
   })
 
+  it('reports the pause a load ends in, even when the queue before it was paused too', async () => {
+    await loaded('a')
+    changeState('playing')
+    changeState('paused')
+    const loading = musicEngine.load([song('b')])
+    await musicEngine.pause()
+    await loading
+    expect(events.onState).toHaveBeenLastCalledWith('paused')
+    expect(events.onState).toHaveBeenCalledTimes(3)
+    expect(fake.native.playing).toBe(false)
+  })
+
   it('tells the library the format, and starts a new queue with every heart off', async () => {
     await musicEngine.load([{ ...song('a'), format: 'FLAC' }, song('b')])
     const [[, [first, second]]] = queue.addTracksToPlaylist.mock.calls
