@@ -65,8 +65,8 @@ const songs = (...keys: string[]) => keys.map((key) => song(key))
 const conversions = (...keys: string[]) => keys.map((key) => song(key, 'wavpack'))
 
 let tokens = 0
-// library is what Jellyfin knows about songs and albums, answered after late milliseconds.
-function setup({ random = (): number => 0.5, library = [] as AudioItem[], late = 0, heard = jest.fn((_items: AudioItem[]) => undefined), favourite = jest.fn() } = {}) {
+// library is what Jellyfin knows about songs and albums, answered after late milliseconds, which may depend on what is asked.
+function setup({ random = (): number => 0.5, library = [] as AudioItem[], late = 0 as number | ((ids: string[]) => number), gate = (_ids: string[]): Response | Promise<Response | void> | void => undefined, heard = jest.fn((_items: AudioItem[]) => undefined), favourite = jest.fn() } = {}) {
   const fake = fakeEngine()
   const signIn = jest.fn(async () => ({ serverURL: 'http://jf.example', userId: 'u1', accessToken: `token-${++tokens}` }))
   const mayReach = jest.fn(async () => true)
@@ -74,7 +74,11 @@ function setup({ random = (): number => 0.5, library = [] as AudioItem[], late =
   const fetcher = jest.fn(async (url: string, _init?: RequestInit) => {
     const ids = new URL(url).pathname === '/Items' ? new URL(url).searchParams.get('ids')?.split(',') : undefined
     if (!ids) return new Response(null, { status: 204 })
-    await new Promise((resolve) => setTimeout(resolve, late))
+    await new Promise((resolve) => setTimeout(resolve, typeof late === 'number' ? late : late(ids)))
+    // gate may hold an answer back or give one of its own; an aborted request fails as fetch does.
+    const own = await gate(ids)
+    if (_init?.signal?.aborted) throw new Error('aborted')
+    if (own) return own
     return new Response(JSON.stringify({ Items: library.filter((item) => ids.includes(item.Id)) }))
   })
   const queue = createMusicQueue({ engine: fake.engine, random, fetcher: fetcher as unknown as typeof fetch, reading: () => heard, favourite })
@@ -82,7 +86,10 @@ function setup({ random = (): number => 0.5, library = [] as AudioItem[], late =
   queue.connect(account)
   queue.start()
   const keys = () => queue.getSnapshot().queue.map((entry) => entry.key)
-  const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+  // A few turns of the event loop, enough for a sign-in and a Jellyfin answer.
+  const flush = async () => {
+    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0))
+  }
   return { ...fake, queue, account, signIn, mayReach, fetcher, keys, flush, heard, favourite, music: queue.actions }
 }
 
@@ -438,7 +445,9 @@ describe('music queue', () => {
     emit().onState('paused')
     emit().onError(first.id, 'Unauthorized')
     await flush()
+    // The renewal plays the song again from where it was, which carries on the same listen.
     emit().onState('playing')
+    emit().onProgress(31, 200)
     await music.clear()
     emit().onState('idle')
     emit().onTrack(null)
@@ -446,11 +455,11 @@ describe('music queue', () => {
     const reports = fetcher.mock.calls.filter(([url]) => url.includes('/Sessions/')).map(([url, init]) => [url.split('/Sessions/Playing')[1] || 'start', /Token="([^"]+)"/.exec(String((init?.headers as Record<string, string>).Authorization))?.[1], JSON.parse(String(init?.body)).ItemId])
     const [signedIn, renewed] = [reports[0][1], reports.at(-1)?.[1]]
     expect(renewed).not.toBe(signedIn)
+    // The failed stop was queued before the renewal and sent after it, so with the new sign-in.
     expect(reports).toEqual([
       ['start', signedIn, 'jf-1'],
-      // Queued before the renewal, sent after it, so with the new sign-in.
       ['/Progress', renewed, 'jf-1'],
-      ['/Progress', renewed, 'jf-1'],
+      ['/Stopped', renewed, 'jf-1'],
       ['/Stopped', renewed, 'jf-1'],
     ])
   })
@@ -518,8 +527,8 @@ describe('music queue', () => {
     })
 
     it('starts without loudness that comes late, then hands it over, the playing song included', async () => {
-      // Songs, then their album: two answers of 250 ms each.
-      const { queue, music, engine } = setup({ library, late: 250 })
+      // The songs answer at once, as the start needs; their album takes half a second.
+      const { queue, music, engine } = setup({ library, late: (ids) => (ids.includes('al') ? 500 : 0) })
       const started = Date.now()
       await music.play(songs('1', '2'))
       expect(Date.now() - started).toBeLessThan(450)
@@ -547,6 +556,155 @@ describe('music queue', () => {
       await flush()
       expect(engine.load.mock.calls[0][0].map((track) => track.volume)).toEqual([undefined, undefined])
       expect(engine.setVolumes).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('races', () => {
+    const later = <T = void>() => {
+      let resolve!: (value: T) => void
+      return { promise: new Promise<T>((done) => (resolve = done)), resolve }
+    }
+    const token = (url: string, init?: RequestInit) => /Token="([^"]+)"/.exec(String((init?.headers as Record<string, string> | undefined)?.Authorization))?.[1] ?? new URL(url).searchParams.get('ApiKey')
+
+    it('drops loudness asked for under a sign-in that has since gone, and asks nothing more with it', async () => {
+      const held = later()
+      const heard = jest.fn()
+      const many = Array.from({ length: 101 }, (_, i) => song(String(i)))
+      const { queue, music, account, fetcher, flush } = setup({ heard, library: many.map((s) => ({ Id: s.itemId, NormalizationGain: -6 })), gate: (ids) => (ids.includes('jf-0') ? held.promise : undefined) })
+      const pending = music.play(many)
+      await flush()
+      await music.clear()
+      queue.connect(null)
+      account.end()
+      held.resolve()
+      await pending
+      await flush()
+      expect(heard).not.toHaveBeenCalled()
+      expect(fetcher.mock.calls.filter(([url]) => new URL(url).pathname === '/Items')).toHaveLength(1)
+    })
+
+    it('lets the last press win over a play still looking up its songs', async () => {
+      const lookup = later<Song[]>()
+      const { queue, music, engine, flush } = setup()
+      const album = music.play(() => lookup.promise)
+      await music.play(songs('1', '2'), { index: 1 })
+      lookup.resolve(songs('3', '4', '5'))
+      await album
+      await flush()
+      expect(engine.load).toHaveBeenCalledTimes(1)
+      expect(queue.getSnapshot().current?.key).toBe('2')
+    })
+
+    it('starts nothing when the page that pressed Play has gone, the account changed, or a film paused music meanwhile', async () => {
+      const { queue, music, engine, signIn, mayReach, flush } = setup()
+      const left = new AbortController()
+      const lookup = later<Song[]>()
+      const fromPage = music.play(() => lookup.promise, { signal: left.signal })
+      left.abort()
+      lookup.resolve(songs('1'))
+      await fromPage
+      const other = later<Song[]>()
+      const beforeSwitch = music.play(() => other.promise)
+      queue.connect(createAccount(signIn, mayReach))
+      other.resolve(songs('2'))
+      await beforeSwitch
+      const answer = later<{ serverURL: string; userId: string; accessToken: string }>()
+      signIn.mockImplementationOnce(() => answer.promise)
+      const signingIn = music.play(songs('3'))
+      await music.pause()
+      answer.resolve({ serverURL: 'http://jf.example', userId: 'u1', accessToken: 'late' })
+      await signingIn
+      await flush()
+      expect(engine.load).not.toHaveBeenCalled()
+    })
+
+    it('takes a renewed sign-in for another Jellyfin user as a change of account, and closes the playing song under the old one', async () => {
+      const { queue, music, emit, engine, signIn, fetcher, flush } = setup()
+      await music.play(conversions('1', '2'))
+      const [first] = queue.getSnapshot().queue
+      const before = engine.load.mock.calls[0][0][0].source
+      emit().onTrack(first.id)
+      emit().onState('playing')
+      emit().onProgress(3, 200)
+      signIn.mockResolvedValueOnce({ serverURL: 'http://jf.example', userId: 'someone else', accessToken: 'theirs' })
+      emit().onError(first.id, 'failed')
+      await flush()
+      expect(engine.replaceSources).not.toHaveBeenCalled()
+      expect(engine.clear).toHaveBeenCalled()
+      expect(queue.getSnapshot()).toMatchObject({ queue: [], notice: { message: expect.stringContaining('account changed') } })
+      emit().onTrack(null)
+      await flush()
+      const stops = fetcher.mock.calls.filter(([url]) => url.endsWith('/Sessions/Playing/Stopped'))
+      expect(stops.map(([url, init]) => token(url, init))).toEqual([new URL(before).searchParams.get('ApiKey')])
+    })
+
+    it('gives the queue new addresses when only the server address changed', async () => {
+      const { queue, music, emit, engine, signIn, flush } = setup()
+      await music.play(songs('1'))
+      const [first] = queue.getSnapshot().queue
+      const { accessToken } = (await signIn.mock.results[0].value) as { accessToken: string }
+      signIn.mockResolvedValueOnce({ serverURL: 'https://jf.example', userId: 'u1', accessToken })
+      emit().onError(first.id, 'failed')
+      await flush()
+      expect(engine.replaceSources.mock.calls[0]?.[0][first.id]).toMatch(/^https:\/\/jf\.example\//)
+    })
+
+    it('goes back to the failed song after a renewal even when the next one played meanwhile', async () => {
+      const answer = later<{ serverURL: string; userId: string; accessToken: string }>()
+      const { queue, music, emit, engine, signIn, flush } = setup()
+      await music.play(songs('1', '2'))
+      const [first, second] = queue.getSnapshot().queue
+      emit().onTrack(first.id)
+      emit().onProgress(40, 200)
+      signIn.mockImplementationOnce(() => answer.promise)
+      emit().onError(first.id, 'failed')
+      emit().onTrack(second.id)
+      emit().onProgress(1, 200)
+      answer.resolve({ serverURL: 'http://jf.example', userId: 'u1', accessToken: 'renewed' })
+      await flush()
+      expect(engine.skipTo).toHaveBeenCalledWith(first.id)
+      expect(engine.seek).toHaveBeenCalledWith(40)
+    })
+
+    it('asks for no sign-in for a queue cleared right after a failure', async () => {
+      const { queue, music, emit, signIn, mayReach, flush } = setup()
+      await music.play(songs('1'))
+      emit().onError(queue.getSnapshot().queue[0].id, 'failed')
+      await music.clear()
+      await flush()
+      expect(queue.signedIn()).toBeNull()
+      expect(mayReach).toHaveBeenCalledTimes(1)
+      expect(signIn.mock.calls.length).toBeLessThanOrEqual(2)
+    })
+
+    it('puts a song back to full volume when shuffling takes its album gain away and it has none of its own', async () => {
+      const library = [{ Id: 'al', NormalizationGain: -9 }, { Id: 'jf-1', AlbumId: 'al', NormalizationGain: -6 }, { Id: 'jf-2', AlbumId: 'al' }, { Id: 'jf-3', AlbumId: 'al', NormalizationGain: -8 }]
+      const { queue, music, engine } = setup({ library })
+      await music.play(songs('1', '2', '3'))
+      await music.setShuffle(true)
+      const second = queue.getSnapshot().queue.find((entry) => entry.key === '2')!
+      expect(engine.setVolumes.mock.calls.at(-1)?.[0][second.id]).toBe(1)
+    })
+
+    it('forgets what Jellyfin said about songs no longer queued', async () => {
+      const { music, fetcher, flush } = setup({ library: [{ Id: 'jf-1', NormalizationGain: -6 }, { Id: 'jf-2', NormalizationGain: -6 }] })
+      const asked = () => fetcher.mock.calls.map(([url]) => new URL(url)).filter((url) => url.pathname === '/Items').map((url) => url.searchParams.get('ids'))
+      await music.play(songs('1'))
+      await music.play(songs('2'))
+      await music.play(songs('1'))
+      await music.play(songs('1'))
+      await flush()
+      // Songs still queued are not asked about again.
+      expect(asked()).toEqual(['jf-1', 'jf-2', 'jf-1'])
+    })
+
+    it.each([
+      ['a redirect', new Response(null, { status: 302, headers: { Location: 'https://login.example/' } }), 'redirected'],
+      ['a refused sign-in', new Response(null, { status: 401 }), 'unauthorized'],
+    ])('fails the start before any address reaches the engine when Jellyfin first answers with %s', async (_name, answer, kind) => {
+      const { music, engine } = setup({ gate: () => answer })
+      await expect(music.play(songs('1'))).rejects.toMatchObject({ kind })
+      expect(engine.load).not.toHaveBeenCalled()
     })
   })
 })

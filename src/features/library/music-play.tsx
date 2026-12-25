@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Modal, StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
@@ -15,8 +15,15 @@ import { Menu, type MenuItem } from '@/ui/menu'
 import { Text } from '@/ui/text'
 
 // One music action at a time on a page: which control is busy, and the failure with its way forward, the Jellyfin password
-// step included, which retries the action once Constellarr has the password.
+// step included, which retries the action once Constellarr has the password. signal aborts when the page goes, so a Play
+// still looking up its songs does not start afterwards.
 export function useMusicActions() {
+  const page = useRef<AbortController>(null)
+  useEffect(() => {
+    const open = new AbortController()
+    page.current = open
+    return () => open.abort()
+  }, [])
   const [pending, setPending] = useState<string>()
   const [failure, setFailure] = useState<{ error: unknown; retry: () => void }>()
   const run = async (key: string, work: () => Promise<unknown>) => {
@@ -49,18 +56,18 @@ export function useMusicActions() {
       {failure.error instanceof ApiError ? failure.error.message : 'Something went wrong while getting the music ready.'}
     </Callout>
   )
-  return { pending, run, problem }
+  return { pending, run, problem, signal: () => page.current?.signal }
 }
 
 export type MusicActions = ReturnType<typeof useMusicActions>
 
-// Play in order and Shuffle over songs loaded on press. A server that cannot stream, or an account that may not, gets them
-// disabled with the reason, as film pages do.
+// Play in order and Shuffle over songs loaded on press; the queue holds the start from the press, so a later press wins. A
+// server that cannot stream, or an account that may not, gets them disabled with the reason, as film pages do.
 // accessory sits at the end of the buttons' row, such as the album's heart.
 export function PlayControls({ title, actions, songs, note, accessory }: { title: string; actions: MusicActions; songs: () => Promise<Song[]>; note?: string; accessory?: ReactNode }) {
   const music = useMusic()
   const supported = usePlaybackSupported('music')
-  const start = (shuffle: boolean) => actions.run(shuffle ? 'shuffle' : 'play', async () => music.play(await songs(), { shuffle }))
+  const start = (shuffle: boolean) => actions.run(shuffle ? 'shuffle' : 'play', () => music.play(songs, { shuffle, signal: actions.signal() }))
   const unavailable = supported !== 'supported'
   return (
     <View style={styles.controls}>

@@ -137,6 +137,18 @@ server is too old to have the route, which the app cannot tell apart and says so
 Jellyfin is still adding the album, so the answer may be a 404 or a short list: it is never reused, each press asks
 again, and the page says Jellyfin is still adding the songs it lacks.
 
+The music belongs to one person on one server (`src/player/account.ts`): the provider makes an account per connection and
+ends it when the connection changes, and the queue keeps one hold on its Jellyfin sign-in while music is queued, with its
+own answer to the "Not encrypted" question, and takes a new hold when it is cleared. Work begun under a hold or an account
+that has since gone neither asks Jellyfin anything more nor keeps the answer. A press of Play reserves the start before the
+songs are looked up: a later press, clearing, signing out or switching, a film pausing music, or leaving the page cancels it
+quietly, so the last press always wins. A new sign-in's first request to Jellyfin (the loudness of the first songs) must
+answer before any stream address goes to the engine; a redirect, a refused sign-in or no answer fails the start, as for
+films, so a proxy's sign-in page never receives a stream address. A renewal that hands over a new token or a new address
+answers the same request before the queue gets new addresses; one that names another Jellyfin user is a change of account,
+which ends the music, and the playing song's report closes under the sign-in it began with. Until a renewal settles, the
+song that failed stays the one playback goes back to.
+
 The library already names each file's `format` and whether it is `lossless`, so the stream is chosen without asking:
 `playsOriginal` is one table of what each platform's engine opens, and those files play from
 `/Audio/{item}/stream?static=true`. Anything else Jellyfin converts as HLS from `/Audio/{item}/main.m3u8`, the one
@@ -162,14 +174,15 @@ continue with the screen locked. Jellyfin 10.11 counts a song differently from a
 
 So a song reports nothing until the person has listened to it for 30 seconds, or half of it when it is shorter than a
 minute, the rule scrobblers use, so play counts agree with theirs and a skip never counts. Listening is the engine's clock
-moving with the wall clock; a seek forward is not listening. Jellyfin then sees the start at that point, progress every ten
+moving with the wall clock, counted again from the first sample after each pause or resume; a seek, which the engine
+marks, is not listening. Jellyfin then sees the start at that point, progress every ten
 seconds and at once on pause and resume or soon after a seek lands, and the stop. A song left within six seconds of its end
 (the engine samples its clock every second, every five on songs over an hour) is reported at its full length. A song left
 before it counted sends nothing, except that a converted one sends a `Failed` stop naming its play session to end the
 conversion. The clock going back from the end to the start, as repeat one and replaying a finished song do, ends the play
-and begins a new one that counts again. A failure of a song further on in the queue leaves the playing
+and begins a new one that counts again; a seek back does not, and neither does a rewind in a song of unknown length. A failure of a song further on in the queue leaves the playing
 song's report alone. A song that fails before it counted never counts; one that fails after stops at the last position it
-really reached, marked `Failed`. Going back to a failed song, as the queue does after renewing the sign-in, carries on the
+really reached, marked `Failed`, once playback leaves it or stops on it. Going back to a failed song, as the queue does after renewing the sign-in, carries on the
 same listen: it counts once it reaches the threshold in total, and one that already counted reopens its session with
 progress alone, since every start counts. Each report signs in with the sign-in current when it is sent, so a
 renewal in the middle of a song applies to its later reports, and a song keeps the sign-in it began under after the queue is
@@ -180,12 +193,13 @@ Songs from different albums play at one loudness, always, with no setting. Jelly
 and returns `NormalizationGain`, the decibels that bring each to -18 LUFS; on the rig, Loud Room measures -7.4 LUFS with
 ffmpeg and Jellyfin gives -10.6. The queue asks `/Items?ids=` (`audioItems` in `src/api/jellyfin.ts`, whose `UserData` also
 carries favourites) for what is queued, 100 songs a request starting from the first song played, then their albums, and
-stores each batch with its albums at once. The first song waits up to 300 ms for its batch, which took under 75 ms on the
-rig, sign-in included; a later answer reaches the songs still to come, and the playing one fades to its level over 1.5
+stores each batch with its albums at once. The first song waits for its batch's songs when the sign-in is new, and up to
+300 ms for their albums, which took under 75 ms on the rig, sign-in included; a later answer reaches the songs still to come, and the playing one fades to its level over 1.5
 seconds, in even decibel steps, rather than jumping. `src/player/loudness.ts` picks the gain: the album's for a song beside
 its own album's songs in an unshuffled queue, so an album keeps its quiet and loud passages and its volume never changes
 inside it, and the song's own in a shuffled or mixed queue. The playing song keeps the level it started with when the queue
-is rearranged around it. A song without a measurement plays unchanged; the film player is not touched.
+is rearranged around it; any other song whose level is no longer known, such as one without a gain of its own after its
+album is shuffled, goes back to full volume. What was fetched or handed over for songs no longer queued is forgotten. A song without a measurement plays unchanged; the film player is not touched.
 
 The engine can only turn down, so the reference is 4 dB above Jellyfin's: songs aim at -14 LUFS, the level most streaming
 services normalize to. Most music mastered since the 1990s is louder than that and comes down by up to about 8 dB to meet

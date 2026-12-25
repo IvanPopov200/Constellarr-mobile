@@ -52,7 +52,7 @@ function Tracks({ album, songs, actions }: { album: Album; songs: Song[]; action
                 key={row.key}
                 title={row.title}
                 subtitle={row.artist && row.artist !== album.artistName ? row.artist : undefined}
-                onPress={song && (() => void actions.run(row.key, () => music.play(songs, { index })))}
+                onPress={song && (() => void actions.run(row.key, () => music.play(songs, { index, signal: actions.signal() })))}
                 leading={
                   <View style={styles.number}>
                     {actions.pending === row.key ? (

@@ -1,7 +1,7 @@
 import type { JellyfinSession } from '@/api/jellyfin'
-import { createAccount } from '@/player/account'
+import { createAccount, otherPerson } from '@/player/account'
 
-const session = (name: string, serverURL = 'https://jf.example'): JellyfinSession => ({ serverURL, userId: name, accessToken: `token-${name}` })
+const session = (name: string, serverURL = 'https://jf.example', userId = 'person'): JellyfinSession => ({ serverURL, userId, accessToken: `token-${name}` })
 const later = <T>() => {
   let resolve!: (value: T) => void
   return { promise: new Promise<T>((done) => (resolve = done)), resolve }
@@ -70,5 +70,14 @@ it('keeps the last sign-in readable after release, for a closing report', async 
   const hold = createAccount(async () => session('one'), yes).hold()
   await hold.signedIn()
   hold.release()
+  expect(hold.session).toEqual(session('one'))
+})
+
+it('keeps its sign-in when a renewal names another Jellyfin user', async () => {
+  const signIn = jest.fn().mockResolvedValueOnce(session('one')).mockResolvedValueOnce(session('two', 'https://jf.example', 'someone else'))
+  const hold = createAccount(signIn, yes).hold()
+  await hold.signedIn()
+  const renewed = hold.signedIn(true)
+  expect(otherPerson(await renewed.catch((error: unknown) => error))).toBe(true)
   expect(hold.session).toEqual(session('one'))
 })
