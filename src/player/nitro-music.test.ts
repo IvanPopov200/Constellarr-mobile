@@ -258,6 +258,18 @@ describe('late answers', () => {
       },
       () => musicEngine.load([song('b')]),
     ],
+    [
+      'the pause after a refused load',
+      () => {
+        let answer = () => {}
+        queue.loadPlaylist.mockImplementationOnce(() => {
+          player.pause.mockImplementationOnce(() => new Promise<void>((resolve) => (answer = resolve)))
+          return Promise.reject(new Error('refused'))
+        })
+        return () => answer()
+      },
+      () => musicEngine.load([song('b')]),
+    ],
   ])('leaves the queue loaded since alone when %s answers after its deadline', async (_name, hold, work) => {
     await loaded('a')
     const answer = hold()

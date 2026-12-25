@@ -209,9 +209,10 @@ const lose = async (mine = epoch) => {
   between = false
   if (mine === epoch) setState('idle')
   each((events) => events.onTrack?.(null))
+  const since = loads
   const emptied = TrackPlayer.pause()
     .catch(() => undefined)
-    .then(empty)
+    .then(() => empty(since))
     .catch(() => undefined)
   // The rest waits no longer than any call, but the lost songs stay known until the library has really let them go.
   void emptied.then(() => {
@@ -307,8 +308,7 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
 // An empty playlist is the only way to make the library drop its items and leave the lock screen. What is on disk goes
 // either way, unless this took so long that a queue has been loaded since.
 let loads = 0
-const empty = async () => {
-  const since = loads
+const empty = async (since = loads) => {
   try {
     const id = await PlayerQueue.createPlaylist('Queue')
     if (since === loads) await PlayerQueue.loadPlaylist(id)
