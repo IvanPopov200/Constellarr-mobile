@@ -5,7 +5,7 @@ const session = { serverURL: 'https://jf.example/', userId: 'u1', accessToken: '
 describe('audioSource', () => {
   it('streams the original file when the platform plays its format', () => {
     expect(audioSource(session, { itemId: 'it1', format: 'FLAC', lossless: true }, 'e1', 'ios')).toBe(
-      'https://jf.example/Audio/it1/stream?static=true&mediaSourceId=it1&playSessionId=e1&ApiKey=jf_secret',
+      'https://jf.example/Audio/it1/stream?static=true&mediaSourceId=it1&ApiKey=jf_secret',
     )
   })
 
@@ -26,7 +26,7 @@ describe('audioSource', () => {
   it('converts a lossless file to FLAC in fMP4 HLS and a lossy one to AAC in MPEG-TS HLS', () => {
     const lossless = new URL(audioSource(session, { itemId: 'it1', format: 'wavpack', lossless: true }, 'e1', 'ios'))
     expect(lossless.pathname).toBe('/Audio/it1/main.m3u8')
-    expect(Object.fromEntries(lossless.searchParams)).toEqual({ audioCodec: 'flac', segmentContainer: 'mp4', mediaSourceId: 'it1', playSessionId: 'e1', ApiKey: 'jf_secret' })
+    expect(Object.fromEntries(lossless.searchParams)).toEqual({ audioCodec: 'flac', segmentContainer: 'mp4', playSessionId: 'e1', mediaSourceId: 'it1', ApiKey: 'jf_secret' })
     const lossy = new URL(audioSource(session, { itemId: 'it1', format: 'vorbis', lossless: false }, 'e2', 'ios'))
     expect(lossy.pathname).toBe('/Audio/it1/main.m3u8')
     expect(Object.fromEntries(lossy.searchParams)).toMatchObject({ audioCodec: 'aac', audioBitRate: '256000', segmentContainer: 'ts', playSessionId: 'e2' })

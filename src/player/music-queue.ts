@@ -20,7 +20,7 @@ export type Song = {
   artistId: string
 }
 
-// id is unique per place in the queue, so the same song can be queued twice. converted: Jellyfin converts format for this phone.
+// id is unique per place in the queue, so the same song can be queued twice, and it names the song's Jellyfin conversion. converted: Jellyfin converts format for this phone.
 export type QueueEntry = Song & { id: string; converted: boolean }
 
 export type MusicSnapshot = {
@@ -69,6 +69,8 @@ export function createMusicQueue({ engine, mayReach, random = Math.random }: Dep
   let skipping = false
   // Bumped by play and clear, so work that waited for a sign-in does not land in a queue that has since been replaced.
   let generation = 0
+  // Entry ids name Jellyfin conversions, so they stay unique across launches.
+  const launch = `${Date.now().toString(36)}${Math.floor(random() * 1e6).toString(36)}`
   let entries = 0
   let notices = 0
 
@@ -111,7 +113,7 @@ export function createMusicQueue({ engine, mayReach, random = Math.random }: Dep
     const signedIn = await jellyfin()
     return list.map((entry) => track(entry, signedIn))
   }
-  const enter = (songs: Song[]) => songs.map((song): QueueEntry => ({ ...song, id: String(++entries), converted: !playsOriginal(song.format) }))
+  const enter = (songs: Song[]) => songs.map((song): QueueEntry => ({ ...song, id: `${launch}-${++entries}`, converted: !playsOriginal(song.format) }))
   const shuffled = <T>(list: T[]) => {
     const copy = [...list]
     for (let i = copy.length - 1; i > 0; i--) {

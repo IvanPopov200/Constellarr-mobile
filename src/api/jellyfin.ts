@@ -97,13 +97,15 @@ export type AudioFile = { itemId: string; format: string; lossless: boolean }
 // Carries the token: never log it, put it in an error, or pass it through a route. Anything the phone cannot open Jellyfin converts
 // as HLS, the one converted form with an exact length that seeks: AAC in MPEG-TS, whose timestamps survive Jellyfin restarting the
 // conversion at a seek, or lossless FLAC, which only fMP4 carries and whose timestamps restart at zero when Jellyfin restarts it.
+// playSessionId keeps conversions apart and must be unique: Jellyfin answers a request naming a known one with that session's
+// stream, whatever item it asks for, so the original file goes without one.
 export function audioSource(session: JellyfinSession, { itemId, format, lossless }: AudioFile, playSessionId: string, os = Platform.OS) {
   const { url } = jellyfin(session)
   const id = encodeURIComponent(itemId)
-  const common = { mediaSourceId: itemId, playSessionId, ApiKey: session.accessToken }
+  const common = { mediaSourceId: itemId, ApiKey: session.accessToken }
   if (playsOriginal(format, os)) return url(`/Audio/${id}/stream`, { static: 'true', ...common })
   const conversion: Record<string, string> = lossless ? { audioCodec: 'flac', segmentContainer: 'mp4' } : { audioCodec: 'aac', audioBitRate: '256000', segmentContainer: 'ts' }
-  return url(`/Audio/${id}/main.m3u8`, { ...conversion, ...common })
+  return url(`/Audio/${id}/main.m3u8`, { ...conversion, playSessionId, ...common })
 }
 
 // Opens without a token, which the lock screen needs.
