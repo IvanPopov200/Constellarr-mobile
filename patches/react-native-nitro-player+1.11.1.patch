@@ -1,8 +1,52 @@
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
+index 6f03f10..ad84ffd 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
+@@ -110,6 +110,8 @@ class TrackPlayerCore: NSObject {
+   internal var lastKnownPosition: Double = 0
+   // Per-track retry budget for recreating AVPlayerItems that hit status == .failed.
+   internal var failedItemRetryCounts: [String: Int] = [:]
++  // Tracks whose item failed, left out of the player until their URL changes or a playlist loads.
++  internal var failedTrackIds = Set<String>()
+   // Players replaced after failing since playback last actually ran (see replaceFailedPlayer).
+   internal var failedPlayerReplacements = 0
+   // A seek waiting for its item to reach .readyToPlay (see seekInternal).
+@@ -397,7 +399,13 @@ extension Array {
+ 
+ // Associated object for AVPlayerItem trackId
+ private var trackIdKey: UInt8 = 0
++private var failureWatchKey: UInt8 = 0
+ extension AVPlayerItem {
++  var failureWatch: NSKeyValueObservation? {
++    get { objc_getAssociatedObject(self, &failureWatchKey) as? NSKeyValueObservation }
++    set { objc_setAssociatedObject(self, &failureWatchKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
++  }
++
+   var trackId: String? {
+     get { objc_getAssociatedObject(self, &trackIdKey) as? String }
+     set { objc_setAssociatedObject(self, &trackIdKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
-index a2d1e0e..c8734e9 100644
+index a2d1e0e..a64bb97 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
 +++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
-@@ -503,8 +503,8 @@ extension TrackPlayerCore {
+@@ -373,6 +373,7 @@ extension TrackPlayerCore {
+       if let repeated = repeated { newQueueTracks = [repeated] }
+     }
+ 
++    newQueueTracks.removeAll { failedTrackIds.contains($0.id) }
+     // Window the materialized queue — currentItemDidChange tops it up on every transition.
+     if newQueueTracks.count > Constants.queueWindowSize {
+       newQueueTracks.removeSubrange(Constants.queueWindowSize...)
+@@ -479,7 +480,7 @@ extension TrackPlayerCore {
+     let pendingUpNext =
+       currentTemporaryType == .upNext ? max(0, upNextQueue.count - 1) : upNextQueue.count
+     if pendingUpNext > 0 { return true }
+-    return currentTrackIndex + 1 < currentTracks.count
++    return currentTracks.dropFirst(currentTrackIndex + 1).contains { !failedTrackIds.contains($0.id) }
+   }
+ 
+   /// Extracts custom HTTP headers (e.g. `Authorization`) from `extraPayload.headers`.
+@@ -503,8 +504,8 @@ extension TrackPlayerCore {
    }
  
    /// Builds AVURLAsset options, attaching custom HTTP headers for remote (non-local) tracks.
@@ -13,7 +57,7 @@ index a2d1e0e..c8734e9 100644
      if !isLocal, let headers = httpHeaders(for: track) {
        // AVURLAssetHTTPHeaderFieldsKey is the de-facto mechanism for per-asset request
        // headers (also used by react-native-track-player). Applies to non-DRM HTTP(S).
-@@ -516,8 +516,8 @@ extension TrackPlayerCore {
+@@ -516,8 +517,8 @@ extension TrackPlayerCore {
    /// Builds the AVURLAsset for a track URL. Cleartext-`http` remote URLs are routed through
    /// `redirectResolver` so AVFoundation follows http→https redirects it would otherwise drop
    /// (issue #111). HTTPS and local URLs load natively, unchanged.
@@ -24,11 +68,15 @@ index a2d1e0e..c8734e9 100644
      guard !isLocal, let wrappedURL = TrackPlayerRedirectResolver.wrap(url) else {
        return AVURLAsset(url: url, options: options)
      }
-@@ -593,10 +593,22 @@ extension TrackPlayerCore {
+@@ -593,10 +594,40 @@ extension TrackPlayerCore {
      // is unchanged from before (it was already the non-preload path) and is strictly
      // less in-flight work than the previous 4-key preload on every queued item.
      EqualizerCore.shared.applyAudioMix(to: item)
 +    endFlacAtExactLength(item, asset: makeAsset(for: track, url: url, isLocal: isLocal, precise: true))
++    item.failureWatch = item.observe(\.status) { [weak self] item, _ in
++      guard item.status == .failed else { return }
++      self?.playerQueue.async { self?.itemFailed(item, track: track) }
++    }
  
      return item
    }
@@ -44,6 +92,44 @@ index a2d1e0e..c8734e9 100644
 +    }
 +  }
 +
++  /// AVQueuePlayer drops a failed item without a word and can be left playing nothing, so each item reports its own
++  /// failure, as a track change with reason error, and playback goes on to the next track that has not failed.
++  func itemFailed(_ item: AVPlayerItem, track: TrackItem) {
++    guard let player else { return }
++    failedTrackIds.insert(track.id)
++    onChangeTrackListeners.forEach { $0(track, .error) }
++    if player.currentItem === item {
++      if hasUpcomingTrack() { skipToNextInternal() } else { pauseInternal() }
++    } else if player.items().contains(item) {
++      player.remove(item)
++      rebuildAVQueueFromCurrentPosition()
++    }
++  }
++
    /// Preloads assets for upcoming tracks to enable gapless playback
    func preloadUpcomingTracks(from startIndex: Int) {
      // Snapshot every piece of playerQueue-owned state HERE (we are on playerQueue).
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift
+index 4e2e4fe..a24746a 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerTempQueue.swift
+@@ -16,6 +16,7 @@ extension TrackPlayerCore {
+     self.playNextStack.removeAll()
+     self.upNextQueue.removeAll()
+     self.currentTemporaryType = .none
++    self.failedTrackIds.removeAll()
+ 
+     NitroPlayerLogger.log("TrackPlayerCore", "\n" + String(repeating: "🎼", count: Constants.playlistSeparatorLength))
+     NitroPlayerLogger.log("TrackPlayerCore", "📂 LOAD PLAYLIST REQUEST")
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerUrlLoader.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerUrlLoader.swift
+index 354a730..de8da2d 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerUrlLoader.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerUrlLoader.swift
+@@ -87,6 +87,7 @@ extension TrackPlayerCore {
+ 
+     // Invalidate preloaded assets for tracks with updated data
+     let updatedTrackIds = Set(safeTracks.map { $0.id })
++    failedTrackIds.subtract(updatedTrackIds)
+     for trackId in updatedTrackIds {
+       if self.preloadedAssets[trackId] != nil {
+         NitroPlayerLogger.log("TrackPlayerCore", "🗑️ Invalidating preloaded asset for track: \(trackId)")

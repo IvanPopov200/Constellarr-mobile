@@ -176,58 +176,149 @@ describe('music queue', () => {
     expect(queue.getSnapshot()).toMatchObject({ queue: [], index: -1, current: null, state: 'idle' })
   })
 
-  it('renews an expired sign-in once and lets the engine continue where it was', async () => {
+  it('renews an expired sign-in once for a burst of failures and goes back to where the first one was', async () => {
     const { queue, music, emit, engine, signIn, mayReach, flush } = setup()
-    await music.play(songs('1', '2'))
-    const [first, second] = queue.getSnapshot().queue
-    emit().onError?.(first.id, 'Unauthorized')
+    await music.play(songs('1', '2', '3'))
+    const [first, second, third] = queue.getSnapshot().queue
+    emit().onProgress?.(12, 200)
+    emit().onError?.(first.id, 'failed')
+    emit().onTrack?.(second.id)
+    emit().onError?.(second.id, 'failed')
+    emit().onError?.(third.id, 'failed')
     await flush()
     expect(signIn).toHaveBeenCalledTimes(2)
     expect(mayReach).toHaveBeenCalledTimes(1)
+    expect(engine.replaceSources).toHaveBeenCalledTimes(1)
     const sources = engine.replaceSources.mock.calls[0][0]
-    expect(Object.keys(sources)).toEqual([first.id, second.id])
-    expect(sources[first.id]).toContain('ApiKey=token-')
+    expect(Object.keys(sources)).toEqual([first.id, second.id, third.id])
     expect(sources[first.id]).not.toBe(engine.load.mock.calls[0][0][0].source)
+    expect(engine.skipTo).toHaveBeenCalledWith(first.id)
+    expect(engine.seek).toHaveBeenCalledWith(12)
+    expect(engine.play).toHaveBeenCalled()
     expect(engine.next).not.toHaveBeenCalled()
     expect(queue.getSnapshot().notice).toBeNull()
   })
 
-  it('skips a song that still fails with a notice, and stops after three in a row', async () => {
+  it('leaves a failed song ahead to play in its turn after a renewal', async () => {
     const { queue, music, emit, engine, flush } = setup()
-    await music.play(songs('1', '2', '3', '4', '5'))
-    const ids = queue.getSnapshot().queue.map((entry) => entry.id)
-    for (const id of ids.slice(0, 3)) {
-      emit().onError?.(id, 'failed')
-      await flush()
-      emit().onError?.(id, 'failed')
-      await flush()
-      if (id !== ids[2]) emit().onTrack?.(ids[ids.indexOf(id) + 1])
-    }
-    expect(engine.next).toHaveBeenCalledTimes(2)
-    expect(engine.pause).toHaveBeenCalledTimes(1)
-    expect(queue.getSnapshot().notice?.message).toBe('Music stopped, because 3 songs in a row could not play.')
+    await music.play(songs('1', '2'))
+    emit().onError?.(queue.getSnapshot().queue[1].id, 'failed')
+    await flush()
+    expect(engine.replaceSources).toHaveBeenCalled()
+    expect(engine.skipTo).not.toHaveBeenCalled()
   })
 
-  it('starts the count again once a song plays through', async () => {
-    const { queue, music, emit, engine, flush } = setup()
-    await music.play(songs('1', '2', '3', '4'))
-    const ids = queue.getSnapshot().queue.map((entry) => entry.id)
-    const fail = async (id: string) => {
-      emit().onError?.(id, 'failed')
-      await flush()
-      emit().onError?.(id, 'failed')
-      await flush()
+  describe('with a sign-in that still works', () => {
+    const steady = () => {
+      const all = setup()
+      all.signIn.mockImplementation(async () => ({ serverURL: 'http://jf.example', userId: 'u1', accessToken: 'steady' }))
+      return all
     }
-    await fail(ids[0])
-    expect(queue.getSnapshot().notice?.message).toBe('“Song 1” could not play, so it was skipped.')
-    emit().onTrack?.(ids[1])
-    await fail(ids[1])
-    // Song 3 plays to its end and the engine moves on by itself.
+
+    it('tells about a skipped song without retrying, and stops after three in a row', async () => {
+      const { queue, music, emit, engine, flush } = steady()
+      await music.play(songs('1', '2', '3', '4'))
+      const ids = queue.getSnapshot().queue.map((entry) => entry.id)
+      emit().onError?.(ids[0], 'failed')
+      await flush()
+      expect(queue.getSnapshot().notice?.message).toBe('“Song 1” could not play, so it was skipped.')
+      emit().onTrack?.(ids[1])
+      emit().onError?.(ids[1], 'failed')
+      emit().onTrack?.(ids[2])
+      emit().onError?.(ids[2], 'failed')
+      await flush()
+      expect(queue.getSnapshot().notice?.message).toBe('Music stopped, because 3 songs in a row could not play.')
+      expect(engine.replaceSources).not.toHaveBeenCalled()
+      expect(engine.next).not.toHaveBeenCalled()
+    })
+
+    it('starts the count again once music plays', async () => {
+      const { queue, music, emit, flush } = steady()
+      await music.play(songs('1', '2', '3', '4'))
+      const ids = queue.getSnapshot().queue.map((entry) => entry.id)
+      emit().onError?.(ids[0], 'failed')
+      emit().onTrack?.(ids[1])
+      emit().onError?.(ids[1], 'failed')
+      emit().onTrack?.(ids[2])
+      emit().onProgress?.(1, 200)
+      emit().onTrack?.(ids[3])
+      emit().onError?.(ids[3], 'failed')
+      await flush()
+      expect(queue.getSnapshot().notice?.message).toBe('“Song 4” could not play, so it was skipped.')
+    })
+
+    it('tells about a failed song ahead when playback passes it', async () => {
+      const { queue, music, emit, flush } = steady()
+      await music.play(songs('1', '2', '3'))
+      const ids = queue.getSnapshot().queue.map((entry) => entry.id)
+      emit().onError?.(ids[1], 'failed')
+      await flush()
+      expect(queue.getSnapshot().notice).toBeNull()
+      emit().onTrack?.(ids[2])
+      expect(queue.getSnapshot().notice?.message).toBe('“Song 2” could not play, so it was skipped.')
+    })
+
+    it('counts the failed songs ahead that the end of the queue passes', async () => {
+      const { queue, music, emit, flush } = steady()
+      await music.play(songs('1', '2', '3'))
+      const ids = queue.getSnapshot().queue.map((entry) => entry.id)
+      emit().onError?.(ids[1], 'failed')
+      emit().onError?.(ids[2], 'failed')
+      await flush()
+      emit().onState?.('ended')
+      expect(queue.getSnapshot().notice?.message).toBe('2 songs could not play, so they were skipped.')
+    })
+
+    it('tries again from the first failure when Play is pressed after a stop', async () => {
+      const { queue, music, emit, engine, flush } = steady()
+      await music.play(songs('1', '2'))
+      const ids = queue.getSnapshot().queue.map((entry) => entry.id)
+      emit().onProgress?.(30, 200)
+      emit().onError?.(ids[0], 'failed')
+      emit().onTrack?.(ids[1])
+      emit().onState?.('paused')
+      await flush()
+      await music.toggle()
+      expect(engine.skipTo).toHaveBeenCalledWith(ids[0])
+      expect(engine.seek).toHaveBeenCalledWith(30)
+      expect(engine.play).toHaveBeenCalled()
+    })
+  })
+
+  it('says once that music stopped while the network is gone, and lets the song playing finish when one ahead fails', async () => {
+    const { queue, music, emit, engine, signIn, flush } = setup()
+    await music.play(songs('1', '2', '3'))
+    const ids = queue.getSnapshot().queue.map((entry) => entry.id)
+    signIn.mockRejectedValue(new TypeError('Network request failed'))
+    emit().onError?.(ids[1], 'failed')
+    await flush()
+    expect(engine.pause).not.toHaveBeenCalled()
     emit().onTrack?.(ids[2])
-    emit().onTrack?.(ids[3])
-    await fail(ids[3])
-    expect(engine.pause).toHaveBeenCalledTimes(1)
-    expect(queue.getSnapshot().notice?.message).toBe('“Song 4” could not play, so it was skipped.')
+    emit().onError?.(ids[2], 'failed')
+    await flush()
+    emit().onError?.(ids[2], 'failed')
+    await flush()
+    expect(engine.pause).toHaveBeenCalled()
+    const notice = queue.getSnapshot().notice
+    expect(notice?.message).toBe('Music stopped, because the Jellyfin sign-in could not be renewed.')
+    // Play after the network returns starts again at the first song that failed.
+    signIn.mockResolvedValue({ serverURL: 'http://jf.example', userId: 'u1', accessToken: 'back' })
+    emit().onState?.('paused')
+    await music.toggle()
+    expect(engine.skipTo).toHaveBeenCalledWith(ids[1])
+  })
+
+  it('goes back to a failed song ahead when the queue ended before it', async () => {
+    const { queue, music, emit, engine, signIn, flush } = setup()
+    signIn.mockImplementation(async () => ({ serverURL: 'http://jf.example', userId: 'u1', accessToken: 'steady' }))
+    await music.play(songs('1', '2'))
+    const ids = queue.getSnapshot().queue.map((entry) => entry.id)
+    emit().onError?.(ids[1], 'failed')
+    await flush()
+    emit().onProgress?.(5, 200)
+    emit().onState?.('ended')
+    await music.toggle()
+    expect(engine.skipTo).toHaveBeenCalledWith(ids[1])
   })
 
   it('stops with the reason when the sign-in cannot be renewed', async () => {

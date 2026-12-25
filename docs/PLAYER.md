@@ -157,7 +157,11 @@ Music plays through `react-native-nitro-player` (AVQueuePlayer on iOS, Media3 on
 
 `patches/react-native-nitro-player+1.11.1.patch` is applied by `patch-package` on every install and fails the
 install if the library version changes. Apple's FLAC decoder pads a file's last block with up to 93 ms of
-silence, a gap between tracks; the patch ends each FLAC item at the file's precise length.
+silence, a gap between tracks; the patch ends each FLAC item at the file's precise length. AVQueuePlayer also drops
+a failed item without a word and could be left playing nothing, so the patch has every item report its own failure
+and goes on to the next track that has not failed. Android's library already moves on after a failure and stops after
+three in a row, so on both platforms the engine moves on by itself and the queue only renews the sign-in and tells
+the person.
 
 ## Acceptance
 

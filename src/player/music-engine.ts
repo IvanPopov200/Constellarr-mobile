@@ -26,7 +26,9 @@ export type MusicEvents = {
   onTrack?: (id: string | null) => void
   onState?: (state: MusicState) => void
   onProgress?: (position: number, duration: number) => void
-  // The message names no address, so it is safe to show and log. The engine stays on the track; the queue decides what is next.
+  // A song that could not play: the current one or one still ahead, once per song until its source is replaced, it is
+  // skipped to, or a queue loads. The engine goes on by itself to the next song that plays and stops as paused after three
+  // failures in a row of the song it was on; it never stays playing without progress. The message names no address.
   onError?: (id: string, message: string) => void
 }
 
@@ -38,7 +40,7 @@ export type MusicEngine = {
   remove: (ids: string[]) => Promise<void>
   // Every queued id in its new order, which serves dragging, shuffling, and going back to the original order.
   arrange: (ids: string[]) => Promise<void>
-  // New addresses for queued tracks, after a sign-in expired. A current track that failed starts again from its position.
+  // New addresses for queued tracks, after a sign-in expired. Playing a failed song again is skipTo's.
   replaceSources: (sources: Record<string, string>) => Promise<void>
   // Stops, empties the queue, leaves the lock screen, and removes what the engine keeps on disk.
   clear: () => Promise<void>
