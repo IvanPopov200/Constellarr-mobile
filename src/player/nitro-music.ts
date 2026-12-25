@@ -34,7 +34,9 @@ const item = ({ key, title, artist, album, duration, source, artworkURL }: Entry
 const entry = (key: string) => queue.find((e) => e.key === key)
 
 const setState = (next: MusicState) => {
-  if (next !== state) each((events) => events.onState?.((state = next)))
+  if (next === state) return
+  state = next
+  each((events) => events.onState?.(next))
 }
 
 // The library saves its playlists and restores them at launch; a queue never outlives the app.

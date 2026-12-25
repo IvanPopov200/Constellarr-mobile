@@ -1,0 +1,49 @@
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
+index a2d1e0e..c8734e9 100644
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerQueueBuild.swift
+@@ -503,8 +503,8 @@ extension TrackPlayerCore {
+   }
+ 
+   /// Builds AVURLAsset options, attaching custom HTTP headers for remote (non-local) tracks.
+-  private func assetOptions(for track: TrackItem, isLocal: Bool) -> [String: Any] {
+-    var options: [String: Any] = [:]
++  private func assetOptions(for track: TrackItem, isLocal: Bool, precise: Bool = false) -> [String: Any] {
++    var options: [String: Any] = precise ? [AVURLAssetPreferPreciseDurationAndTimingKey: true] : [:]
+     if !isLocal, let headers = httpHeaders(for: track) {
+       // AVURLAssetHTTPHeaderFieldsKey is the de-facto mechanism for per-asset request
+       // headers (also used by react-native-track-player). Applies to non-DRM HTTP(S).
+@@ -516,8 +516,8 @@ extension TrackPlayerCore {
+   /// Builds the AVURLAsset for a track URL. Cleartext-`http` remote URLs are routed through
+   /// `redirectResolver` so AVFoundation follows http→https redirects it would otherwise drop
+   /// (issue #111). HTTPS and local URLs load natively, unchanged.
+-  func makeAsset(for track: TrackItem, url: URL, isLocal: Bool) -> AVURLAsset {
+-    let options = assetOptions(for: track, isLocal: isLocal)
++  func makeAsset(for track: TrackItem, url: URL, isLocal: Bool, precise: Bool = false) -> AVURLAsset {
++    let options = assetOptions(for: track, isLocal: isLocal, precise: precise)
+     guard !isLocal, let wrappedURL = TrackPlayerRedirectResolver.wrap(url) else {
+       return AVURLAsset(url: url, options: options)
+     }
+@@ -593,10 +593,22 @@ extension TrackPlayerCore {
+     // is unchanged from before (it was already the non-preload path) and is strictly
+     // less in-flight work than the previous 4-key preload on every queued item.
+     EqualizerCore.shared.applyAudioMix(to: item)
++    endFlacAtExactLength(item, asset: makeAsset(for: track, url: url, isLocal: isLocal, precise: true))
+ 
+     return item
+   }
+ 
++  /// Apple's FLAC decoder pads the last block with silence, a gap between tracks; the precise duration is the file's real length.
++  private func endFlacAtExactLength(_ item: AVPlayerItem, asset: AVURLAsset) {
++    Task { [weak item] in
++      guard let format = try? await asset.loadTracks(withMediaType: .audio).first?.load(.formatDescriptions).first,
++        CMFormatDescriptionGetMediaSubType(format) == kAudioFormatFLAC,
++        let duration = try? await asset.load(.duration), duration.isNumeric, duration > .zero
++      else { return }
++      await MainActor.run { item?.forwardPlaybackEndTime = duration }
++    }
++  }
++
+   /// Preloads assets for upcoming tracks to enable gapless playback
+   func preloadUpcomingTracks(from startIndex: Int) {
+     // Snapshot every piece of playerQueue-owned state HERE (we are on playerQueue).
