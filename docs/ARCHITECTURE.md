@@ -12,7 +12,7 @@ than building a local version.
 | --- | --- |
 | A scrolling page, with pull to refresh | `Screen` (`ui/screen`), `onRefresh={query.refetch}` |
 | Loading, empty, offline, forbidden, failed | `QueryView` (`ui/query-view`); `ErrorState` for a failure outside a query |
-| Grouped rows with hairlines | `List`, `ListRow` (`ui/list`): one-line truncation, `wrap` for failures, `href` or `onPress` plus `chevron` |
+| Grouped rows with hairlines | `List`, `ListRow` (`ui/list`): one-line truncation, `wrap` for failures, `href` or `onPress` plus `chevron`; `menu` for a control of its own beside the row's button, so screen readers reach both; `ListItem` for rows of a `FlatList` |
 | A heading over a list or rail | `SectionHeader` (`ui/section-header`) |
 | Artwork | `Poster` (`ui/poster`) with its rendered `width`; `posterGrid(width)` for grid columns |
 | People and artists without artwork | `Avatar` (`ui/avatar`): initials in a circle |

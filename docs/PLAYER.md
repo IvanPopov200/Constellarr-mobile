@@ -230,9 +230,17 @@ the person did not press may ask them anything, so when that address would raise
 Constellarr needs the Jellyfin password, a page shows hearts without a state until a heart is pressed or music plays, and
 the Favourites view offers a button that asks. A press on a heart without a state reads it first, then turns it.
 
-Writes for one item go one at a time; when its turn comes a write sends the latest choice, or nothing if Jellyfin already
-holds it, so two quick presses that cancel out send nothing. Only the last press's failure puts the heart back and says
-so, and an answer to a read that went out before a write settled cannot undo it.
+Presses on one heart are decided in order, each from where the one before left it, so a heart without a state is read once
+and two quick presses turn it twice. Writes for one item go one at a time; when its turn comes a write sends the latest
+choice, or nothing if Jellyfin already holds it. Only the last press's failure puts the heart back and says so, and an
+answer to a read that went out before a write settled cannot undo it.
+
+Favourites belong to the account they were pressed for (`src/player/account.ts`). Every read and write captures
+`queue.account()` and its sign-in when it starts: the queue's while music is queued, otherwise a hold of the account's own,
+let go when the operation ends. It checks the account's `signal` after each await and hands it to fetch, and its pending
+writes are kept in that account's books, not the cache's. Once the person signs out or switches, nothing begun for the last
+account writes again, changes a heart or reports a failure. Clearing the queue is not signing out: a heart pressed just
+before Clear saves with the sign-in it captured.
 
 The lock screen has the same heart: `setFavourites` on the seam says which queued tracks are favourites, and
 `onFavourite` reports a press there with the state asked for, which saves with the queue's sign-in and, if Jellyfin
