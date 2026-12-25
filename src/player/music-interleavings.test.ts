@@ -78,8 +78,7 @@ async function scenario(seed: number, tracing: boolean) {
   jest.clearAllTimers()
   const fake = fakeNitro()
   const state = fake.native
-  const order = () => (state.loaded && state.playlists.has(state.loaded) ? state.playlists.get(state.loaded)!.map((t) => t.id) : [])
-  const on = () => order()[state.index] ?? null
+  const { order, on } = fake
   const trackOn = () => state.playlists.get(state.loaded ?? '')?.[state.index]
   // The addresses the native side played, which started their conversions.
   const played = new Set<string>()
@@ -111,22 +110,6 @@ async function scenario(seed: number, tracing: boolean) {
     const next = state.index + by
     if (next >= 0 && next < order().length) state.index = next
   }
-  // The library keeps playing the track it is on when its playlist changes around it, and goes on to the next one when that
-  // track is removed; the shared fake leaves the index where it was.
-  const following =
-    <A extends [string, ...unknown[]]>(mock: jest.Mock<Promise<void>, A>) => {
-      const real = mock.getMockImplementation()!
-      mock.mockImplementation(async (...args: A) => {
-        const [was, at] = [on(), state.index]
-        await real(...args)
-        if (args[0] !== state.loaded || was === null) return
-        const now = order().indexOf(was)
-        state.index = now !== -1 ? now : Math.min(at, order().length - 1)
-      })
-    }
-  following(lists.addTracksToPlaylist as unknown as jest.Mock<Promise<void>, [string]>)
-  following(lists.removeTracksFromPlaylist as unknown as jest.Mock<Promise<void>, [string]>)
-  following(lists.reorderTrackInPlaylist as unknown as jest.Mock<Promise<void>, [string]>)
   for (const [name, mock] of Object.entries({ ...lists, ...player })) if (typeof mock === 'function' && 'mockName' in mock) (mock as jest.Mock).mockName(name)
   for (const mock of [lists.createPlaylist, lists.deletePlaylist, lists.addTracksToPlaylist, lists.removeTracksFromPlaylist, lists.reorderTrackInPlaylist, lists.loadPlaylist, player.skipToIndex, player.play, player.pause, player.updateTracks] as jest.Mock[]) held(mock)
   held(player.skipToNext as unknown as jest.Mock, move(1))
