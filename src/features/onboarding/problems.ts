@@ -1,5 +1,5 @@
 import { ApiError } from '@/api/client'
-import { isJellyfinCleartext, jellyfinCleartextMessage } from '@/api/playback'
+import { isJellyfinCleartext, jellyfinCleartextMessage } from '@/api/jellyfin'
 
 export type Way = 'local' | 'jellyfin' | 'code' | 'token'
 

@@ -24,6 +24,8 @@ than building a local version.
 | A screen's search | the native header: `headerSearchBarOptions` in `<Stack.Screen options>` |
 | A search field inside content | `SearchInput` (`ui/search-input`) |
 | A note that must not be missed | `Callout` (`ui/callout`) |
+| Secondary actions on a row, such as a track's Play next | `Menu` (`ui/menu`): an ellipsis that opens a sheet of rows |
+| The Jellyfin password when Quick Connect is off | `JellyfinPassword` (`ui/jellyfin-password`), for the film player and music alike |
 | Delete, start a download, anything consequential | `confirm()` (`ui/confirm`): says what will happen, keeps a failure on screen |
 | A notice the person must read, such as a sign-out that did not go as promised | `notify()` (`ui/confirm`): the native alert, or the browser's in the web build |
 | Icons | `Icon` (`ui/icon`): name the SF Symbol and the Material Symbol |
@@ -76,6 +78,24 @@ every 20 s), is dropped and retried, so polling takes over.
 - While `/auth/me` has not answered, `user` is null and `unreachable` says
   whether the last check failed; it is asked again when the app returns to the
   front and each time the event stream opens.
+
+## Music
+
+One queue plays music for the whole app: `MusicProvider` (`src/player/music.tsx`) sits in the root layout, above the
+routes, so music outlives every screen. `useMusic()` gives what is queued (`queue`, `index`, `current`, `state`,
+`shuffle`, `repeat`, `notice`) and the controls; `useMusicProgress()` gives position and duration on their own, so
+nothing else renders with the clock. A screen hands over `Song`s, which carry the Constellarr album and artist ids
+for links and the Jellyfin item and file format for the stream; `albumSongs` in `features/library/music.ts` builds
+them from an album and its `albumPlayback`. The logic lives apart from React in `src/player/music-queue.ts`, tested
+against a fake engine; `src/player/music-engine.ts` is the seam to the engine.
+
+- It holds the Jellyfin sign-in only while something is queued, so the "Not encrypted" question comes once per
+  queue and again only if Jellyfin's address changes.
+- Shuffle keeps the current song and shuffles what follows it; turning it off restores the order around it. Play next
+  and Add to queue land where asked in both orders.
+- A failing song first gets a fresh sign-in and the engine resumes it where it was; one that still fails is skipped
+  with a `notice`, and three failures in a row stop playback.
+- Signing out, or switching server or account, clears the queue and the engine. Opening the film player pauses music.
 
 ## Signing in and out
 
@@ -170,7 +190,7 @@ A feature adds its detail routes inside its folder in the shared group
 | Calendar | `src/features/calendar` | `calendar.ts` |
 | Requests and Explore | `src/features/explore` | `requests.ts`, `discovery.ts` |
 | Home | `src/features/home` | `operations.ts` (firing alerts and server version), `home.ts` (Jellyfin rows, Constellarr-backlog#24) |
-| Player | `src/player`, `src/features/player` | `playback.ts` |
+| Player | `src/player`, `src/features/player` | `playback.ts`, `jellyfin.ts` (the Jellyfin sign-in and music streams) |
 
 Shared and changed only with care: `src/ui`, `src/theme`, `src/session`,
 `src/api/client.ts`, `events.ts`, `query-keys.ts`, and `recommendations.ts`.

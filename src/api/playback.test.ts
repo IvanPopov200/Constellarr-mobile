@@ -1,5 +1,6 @@
 import { ApiError, createClient } from '@/api/client'
-import { connectPlayback, loadPlayback, needs, reportPlayback, type Playback } from '@/api/playback'
+import { connectPlayback, needs } from '@/api/jellyfin'
+import { loadPlayback, reportPlayback, type Playback } from '@/api/playback'
 
 const session = { serverURL: 'https://jf.example/', userId: 'u1', accessToken: 'jf_secret' }
 const item = { Name: 'Pilot', SeriesName: 'The Show', ParentIndexNumber: 1, IndexNumber: 2, RunTimeTicks: 36_000_000_000, UserData: { PlaybackPositionTicks: 6_000_000_000 } }

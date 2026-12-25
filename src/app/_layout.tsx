@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar'
 import { useEffect } from 'react'
 
 import { ApiError } from '@/api/client'
+import { MusicProvider } from '@/player'
 import { LiveProvider } from '@/session/live'
 import { SessionProvider, useSession } from '@/session/session'
 import { colors } from '@/theme/tokens'
@@ -49,10 +50,12 @@ export default function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <SessionProvider>
         <LiveProvider>
-          <ThemeProvider value={theme}>
-            <StatusBar style="light" />
-            <Routes />
-          </ThemeProvider>
+          <MusicProvider>
+            <ThemeProvider value={theme}>
+              <StatusBar style="light" />
+              <Routes />
+            </ThemeProvider>
+          </MusicProvider>
         </LiveProvider>
       </SessionProvider>
     </QueryClientProvider>

@@ -1,15 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
-import { loadPlayback, needs } from '@/api/playback'
-import { JellyfinPassword } from '@/features/player/jellyfin-password'
+import { needs } from '@/api/jellyfin'
+import { loadPlayback } from '@/api/playback'
+import { JellyfinPassword } from '@/ui/jellyfin-password'
 import { Notice } from '@/features/player/notice'
 import { converted, PlaybackView } from '@/features/player/playback-view'
 import { formatTime, resumePoint } from '@/features/player/time'
+import { useMusic } from '@/player'
 import { targetFromParams } from '@/player/route'
 import { maySendSecret } from '@/session/consent'
 import { useApi } from '@/session/session'
@@ -18,6 +20,9 @@ import { colors } from '@/theme/tokens'
 export function PlayerScreen() {
   const target = targetFromParams(useLocalSearchParams())
   const client = useApi()
+  const { pause } = useMusic()
+  // A film and music never play over each other.
+  useEffect(() => void pause(), [pause])
   const [quality, setQuality] = useState<number>()
   // Undefined until the person has chosen between resuming and starting over, when there is a choice.
   const [start, setStart] = useState<number>()

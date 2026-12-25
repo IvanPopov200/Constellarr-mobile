@@ -1,14 +1,10 @@
-import Constants from 'expo-constants'
-
-import { ApiError, redirection, type ApiClient } from '@/api/client'
+import { ApiError, type ApiClient } from '@/api/client'
+import { jellyfin, jellyfinSession, setupFailed, unencryptedRefused, withKey, type JellyfinSession } from '@/api/jellyfin'
 
 // Constellarr resolves the title and hands over the account's Jellyfin sign-in; the phone then streams from Jellyfin directly.
 // Agreed in Constellarr-backlog#15.
 
 export type PlaybackTarget = { kind: 'movie'; id: string } | { kind: 'episode'; seriesId: string; episodeId: string }
-
-// Never stored: it lives in memory while the player is open.
-export type JellyfinSession = { serverURL: string; userId: string; accessToken: string }
 
 export type PlayMethod = 'DirectPlay' | 'Transcode'
 
@@ -64,76 +60,7 @@ const original = (userId: string, mediaSourceId: string) => ({
   DeviceProfile: { Name: 'Constellarr', MaxStaticBitrate: 1_000_000_000, MaxStreamingBitrate: 1_000_000_000, DirectPlayProfiles: [{ Type: 'Video' }], TranscodingProfiles: [], ContainerProfiles: [], CodecProfiles: [], SubtitleProfiles: [] },
 })
 
-function jellyfin({ serverURL, accessToken }: JellyfinSession, fetcher: typeof fetch) {
-  const base = serverURL.replace(/\/+$/, '')
-  // No DeviceId, so Jellyfin keeps the device the server registered this token under.
-  const authorization = `MediaBrowser Client="Constellarr", Device="Constellarr mobile", Version="${Constants.expoConfig?.version ?? '0'}", Token="${accessToken}"`
-  const headers = { Authorization: authorization, 'X-Emby-Authorization': authorization, Accept: 'application/json', 'Content-Type': 'application/json' }
-  const url = (path: string, query: Record<string, string> = {}) => `${base}${path}${Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''}`
-
-  async function request<T>(method: 'GET' | 'POST', path: string, query?: Record<string, string>, body?: unknown, signal?: AbortSignal): Promise<T> {
-    const address = url(path, query)
-    let response: Response
-    try {
-      // Android drops Authorization when a redirect leaves the origin but keeps X-Emby-Authorization, so none is followed.
-      response = await fetcher(address, { method, headers, signal, redirect: 'manual', body: body === undefined ? undefined : JSON.stringify(body) })
-    } catch {
-      throw new ApiError('network', 'Jellyfin could not be reached. Check that this phone can reach your Jellyfin server.')
-    }
-    if (redirection(address, response))
-      throw new ApiError('redirected', 'Jellyfin redirected the request, and the app does not send your Jellyfin sign-in on. Check the Jellyfin address set in Constellarr and any proxy or sign-in page in front of Jellyfin.', response.status)
-    // Constellarr checks and replaces the sign-in each time the player asks for it, so trying again is the fix.
-    if (response.status === 401) throw new ApiError('unauthorized', 'Jellyfin no longer accepts the sign-in Constellarr gave this phone. Try again to get a new one.', 401)
-    if (!response.ok) throw new ApiError(response.status === 404 ? 'notFound' : 'server', `Jellyfin answered ${response.status}.`, response.status)
-    const text = await response.text()
-    try {
-      return (text ? JSON.parse(text) : undefined) as T
-    } catch {
-      throw new ApiError('server', 'Jellyfin sent an answer the app could not read.')
-    }
-  }
-
-  return { base, url, request }
-}
-
 const itemPath = (target: PlaybackTarget) => (target.kind === 'movie' ? `/movies/${encodeURIComponent(target.id)}/playback` : `/tv/${encodeURIComponent(target.seriesId)}/episodes/${encodeURIComponent(target.episodeId)}/playback`)
-
-// The structured reasons a title cannot play yet, which the player answers with a step of its own instead of a retry.
-export const needs = (error: unknown, flag: 'passwordRequired' | 'conversionRequired'): error is ApiError =>
-  error instanceof ApiError && (error.body as Record<string, unknown> | undefined)?.[flag] === true
-
-export const jellyfinCleartextMessage = 'Your server reaches Jellyfin without encryption; ask the owner to use HTTPS.'
-
-export const isJellyfinCleartext = (error: ApiError) =>
-  error.status === 409 && (error.body as { code?: unknown } | undefined)?.code === 'jellyfin_cleartext'
-
-// Constellarr's own sentences are written for its web pages and may quote an address, so the player says only what it knows.
-const setupFailed = (step: 'session' | 'item') => (error: unknown): never => {
-  if (!(error instanceof ApiError) || error.kind === 'network' || error.kind === 'redirected') throw error
-  const { kind, status } = error
-  if (isJellyfinCleartext(error)) throw new ApiError('invalid', jellyfinCleartextMessage, 409)
-  if (step === 'session' && needs(error, 'passwordRequired'))
-    throw new ApiError('invalid', 'Quick Connect is off on your Jellyfin server, so Constellarr needs your Jellyfin password once to start playback for your account. Constellarr does not keep it.', 409, { passwordRequired: true })
-  if (step === 'session' && status === 409) throw new ApiError('invalid', 'Your account is not linked to a Jellyfin user, or Jellyfin is not connected. Ask an administrator to check the Jellyfin connection in Constellarr.', 409)
-  if (kind === 'notFound') throw new ApiError('notFound', step === 'item' ? 'Jellyfin does not have this title yet.' : 'This Constellarr server cannot hand playback to a phone yet. Update Constellarr.', 404)
-  if (kind === 'unauthorized') throw new ApiError(kind, 'Constellarr no longer accepts this phone. Connect again with a new device token.', status)
-  if (kind === 'forbidden') throw new ApiError(kind, 'Your account is not allowed to play from the library.', status)
-  if (step === 'session' && status === 502) throw new ApiError(kind, 'Constellarr could not reach Jellyfin. Try again later.', status)
-  throw new ApiError(kind, `Constellarr answered ${status} while getting the stream ready.`, status)
-}
-
-// Quick Connect is off: the person's Jellyfin password goes to Constellarr once, which signs in and keeps only the Jellyfin token.
-export async function connectPlayback(client: ApiClient, password: string) {
-  await client.post('/playback/session', { password }).catch((error: unknown) => {
-    if (error instanceof ApiError && error.status === 400) throw new ApiError('invalid', 'Jellyfin did not accept that password.', 400)
-    if (error instanceof ApiError && error.kind === 'rateLimited') throw new ApiError('rateLimited', 'Too many wrong passwords. Wait a few minutes, then try again.', 429)
-    return setupFailed('session')(error)
-  })
-}
-
-// Jellyfin 12 accepts the token in a media address only as ApiKey; the legacy api_key is refused.
-const withKey = (address: string, token: string) =>
-  /[?&]api_?key=/i.test(address) ? address.replace(/([?&])api_?key=/i, '$1ApiKey=') : `${address}${address.includes('?') ? '&' : '?'}${new URLSearchParams({ ApiKey: token })}`
 
 const episodeCode = (season?: number, episode?: number) => (season === undefined || episode === undefined ? '' : `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`)
 
@@ -144,11 +71,11 @@ export async function loadPlayback(client: ApiClient, target: PlaybackTarget, ma
   const open = () => {
     if (signal?.aborted) throw new Error('The player was closed.')
   }
-  const session = await client.get<JellyfinSession>('/playback/session', { signal }).catch(setupFailed('session'))
+  const session = await jellyfinSession(client, signal)
   const { itemId } = await client.get<{ itemId: string }>(itemPath(target), { signal }).catch(setupFailed('item'))
   open()
   if (!(await mayReach(session.serverURL)))
-    throw new ApiError('invalid', 'Playback did not start, because Jellyfin\'s address in Constellarr is unencrypted http:// across the internet. Ask an administrator to give Jellyfin an https:// address in Constellarr.', 0)
+    throw unencryptedRefused()
   open()
   const { base, url, request } = jellyfin(session, fetcher)
   const id = encodeURIComponent(itemId)
