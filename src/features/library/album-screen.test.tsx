@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import type { ReactNode } from 'react'
 import { Alert, type AlertButton } from 'react-native'
 
-import { album as loadAlbum, grabRelease, searchAlbum, type Album, type MusicRelease } from '@/api/music'
+import { albumPlayback, album as loadAlbum, grabRelease, searchAlbum, type Album, type MusicRelease } from '@/api/music'
 
 import { AlbumScreen } from './album-screen'
 
@@ -11,6 +11,7 @@ let mockCanWrite = true
 let mockParams: { id: string; releases?: string } = { id: 'alb-1' }
 
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
+jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default)
 jest.mock('@/ui/poster', () => ({ Poster: () => null, artworkSource: () => null }))
 jest.mock('@/ui/screen', () => ({ Screen: ({ children }: { children: ReactNode }) => children }))
 jest.mock('@/session/live', () => ({ usePollInterval: () => false }))
@@ -20,9 +21,13 @@ jest.mock('expo-router', () => ({
   useLocalSearchParams: () => mockParams,
   useRouter: () => ({ push: jest.fn() }),
 }))
+const mockMusic = { current: null as { albumId: string; key: string } | null, play: jest.fn(async () => undefined), playNext: jest.fn(), addToQueue: jest.fn() }
+jest.mock('@/player', () => ({ useMusic: () => mockMusic }))
+jest.mock('@/features/library/queries', () => ({ ...jest.requireActual('@/features/library/queries'), usePlaybackSupported: () => 'supported' }))
 jest.mock('@/api/music', () => ({
   ...jest.requireActual('@/api/music'),
   album: jest.fn(),
+  albumPlayback: jest.fn(),
   searchAlbum: jest.fn(),
   grabRelease: jest.fn(),
 }))
@@ -76,6 +81,8 @@ beforeEach(() => {
   jest.mocked(loadAlbum).mockResolvedValue(sampleAlbum)
   jest.mocked(searchAlbum).mockReset()
   jest.mocked(grabRelease).mockReset()
+  jest.mocked(albumPlayback).mockResolvedValue({ albumId: 'alb-1', itemId: 'j', tracks: [] })
+  mockMusic.play.mockClear()
 })
 
 afterEach(() => jest.restoreAllMocks())
@@ -117,6 +124,38 @@ describe('album releases', () => {
     await screen.findByText('This release is missing or incomplete on the configured Usenet servers.')
     await screen.findByText('Homogenic 24bit FLAC')
     expect(searchAlbum).toHaveBeenCalledTimes(1)
+    await unmount()
+    queries.clear()
+  })
+})
+
+describe('album playback', () => {
+  const file = (path: string) => ({ rootId: 'r', path, size: 1, format: 'flac', bitrateKbps: 0, lossless: true, score: 1, importedAt: '' })
+  const track = (id: string, number: number, path?: string) => ({ id, musicBrainzId: '', disc: 1, number, title: `Song ${id}`, artist: '', durationMs: 60_000, file: path ? file(path) : undefined })
+  const owned = { ...sampleAlbum, status: 'available', size: 3, tracks: [track('t1', 1, '/1.flac'), track('t2', 2, '/2.flac'), track('t3', 3), track('t4', 4, '/4.flac')] }
+
+  it('plays the album from a tapped track, leaves tracks without a file or Jellyfin item alone, and says what is left out', async () => {
+    jest.mocked(loadAlbum).mockResolvedValue(owned)
+    jest.mocked(albumPlayback).mockResolvedValue({ albumId: 'alb-1', itemId: 'j', tracks: [{ trackId: 't1', path: '/1.flac', disc: 1, number: 1, itemId: 'j1' }, { trackId: 't2', path: '/2.flac', disc: 1, number: 2, itemId: 'j2' }] })
+    const { queries, unmount } = await open()
+    await screen.findByText('Jellyfin does not have one of these songs yet, so Play leaves it out.')
+    await fireEvent.press(screen.getByText('Song t3'))
+    await fireEvent.press(screen.getByText('Song t4'))
+    expect(mockMusic.play).not.toHaveBeenCalled()
+    await fireEvent.press(screen.getByText('Song t2'))
+    await waitFor(() => expect(mockMusic.play).toHaveBeenCalledWith([expect.objectContaining({ key: 't1' }), expect.objectContaining({ key: 't2', itemId: 'j2' })], { index: 1 }))
+    expect(screen.getAllByLabelText(/^More for/)).toHaveLength(2)
+    await unmount()
+    queries.clear()
+  })
+
+  it('says Jellyfin has not picked the album up when it has none of it', async () => {
+    jest.mocked(loadAlbum).mockResolvedValue(owned)
+    const { queries, unmount } = await open()
+    await screen.findByText('Jellyfin has not picked this album up yet.')
+    await fireEvent.press(screen.getByLabelText('Play Homogenic'))
+    await screen.findByText('The music did not start')
+    expect(mockMusic.play).not.toHaveBeenCalled()
     await unmount()
     queries.clear()
   })

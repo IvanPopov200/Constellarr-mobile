@@ -100,6 +100,14 @@ export function usePlaybackSupported(): PlaybackSupport | 'denied' | undefined {
 
 const supportKey = ['playback', 'supported'] as const
 
+// Why Play is disabled, beside it.
+export const playbackNote = (support: Exclude<PlaybackSupport, 'supported'> | 'denied') =>
+  support === 'denied'
+    ? 'Your account is not allowed to play from the library.'
+    : support === 'forbidden'
+      ? 'This server streams only to a phone signed in with a password or pairing code, not with an API token.'
+      : 'This Constellarr server can’t stream to the app yet.'
+
 const noPercents: Record<string, number> = {}
 
 // Live transfer percentages by job id, kept outside the catalog queries: writing them into cached movies would

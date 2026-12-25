@@ -1,5 +1,5 @@
 import type { Album, Artist, MusicRelease } from '@/api/music'
-import { albumCount, albumGroups, albumStatus, artistStatus, monitorOption, musicCount, musicItems, releaseDetail, trackRows, unmonitoredAlbums } from '@/features/library/music'
+import { albumCount, albumGroups, albumSongs, albumStatus, artistStatus, monitorOption, musicCount, musicItems, releaseDetail, trackRows, unmonitoredAlbums } from '@/features/library/music'
 import { statuses } from '@/ui/status'
 
 // The status words come with their label component, whose pulse needs the native animation runtime.
@@ -180,6 +180,32 @@ describe('trackRows', () => {
   it('falls back to the files when there is no tracklist', () => {
     const file = { rootId: 'r', path: '/m/A/02 Song.mp3', size: 1, format: 'mp3', bitrateKbps: 320, lossless: false, score: 1, importedAt: '', disc: 1, number: 2, trackTitle: '' }
     expect(trackRows(album({ files: [file] }))).toMatchObject([{ title: '02 Song.mp3', number: 2, hasFile: true }])
+  })
+})
+
+describe('albumSongs', () => {
+  const file = (path: string, format = 'flac') => ({ rootId: 'r', path, size: 1, format, bitrateKbps: 0, lossless: format === 'flac', score: 1, importedAt: '' })
+  const track = (id: string, disc: number, number: number, path?: string) => ({ id, musicBrainzId: '', disc, number, title: `T${id}`, artist: '', durationMs: 60_000, file: path ? file(path) : undefined })
+  const playback = (...tracks: { trackId?: string; path: string }[]) => ({ albumId: 'b', itemId: 'jb', tracks: tracks.map((t, i) => ({ ...t, disc: 1, number: i + 1, itemId: `j-${t.path}` })) })
+
+  it('plays tracks with a file that Jellyfin has, disc by disc, and counts the files it lacks', () => {
+    const tracked = album({ id: 'b', artistId: 'a', title: 'Two Discs', musicBrainzId: 'mb', tracks: [track('2a', 2, 1, '/2a.flac'), track('1a', 1, 1, '/1a.flac'), track('1b', 1, 2), track('1c', 1, 3, '/1c.flac')] })
+    const { songs, missing } = albumSongs(tracked, playback({ trackId: '1a', path: '/1a.flac' }, { trackId: '2a', path: '/2a.flac' }))
+    expect(songs.map((song) => song.key)).toEqual(['1a', '2a'])
+    expect(songs[0]).toEqual({ key: '1a', title: 'T1a', artist: 'Artist', album: 'Two Discs', duration: 60, cover: '/api/v1/music/albums/b/cover', itemId: 'j-/1a.flac', format: 'flac', lossless: true, albumId: 'b', artistId: 'a' })
+    // 1b has no file, so only 1c is one Jellyfin lacks.
+    expect(missing).toBe(1)
+  })
+
+  it('matches files by path on an album without a tracklist and leaves out missing files', () => {
+    const files = [{ ...file('/m/01.mp3', 'mp3'), disc: 1, number: 1, trackTitle: 'One' }, { ...file('/m/02.mp3', 'mp3'), disc: 1, number: 2, trackTitle: 'Two', missing: true }]
+    const { songs, missing } = albumSongs(album({ files }), playback({ path: '/m/01.mp3' }))
+    expect(songs).toMatchObject([{ key: '/m/01.mp3', title: 'One', itemId: 'j-/m/01.mp3', format: 'mp3', lossless: false, cover: null }])
+    expect(missing).toBe(0)
+  })
+
+  it('has nothing to play when Jellyfin has none of the files', () => {
+    expect(albumSongs(album({ tracks: [track('1', 1, 1, '/1.flac')] }), playback())).toEqual({ songs: [], missing: 1 })
   })
 })
 

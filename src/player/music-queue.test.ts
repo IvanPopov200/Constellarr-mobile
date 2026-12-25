@@ -8,7 +8,7 @@ function fakeEngine() {
   const state = { ids: [] as string[], sources: {} as Record<string, string> }
   const track = (tracks: MusicTrack[]) => tracks.forEach((t) => (state.sources[t.id] = t.source))
   const engine = {
-    load: jest.fn(async (tracks: MusicTrack[]) => {
+    load: jest.fn(async (tracks: MusicTrack[], _options?: { index?: number }) => {
       state.ids = tracks.map((t) => t.id)
       track(tracks)
     }),
@@ -51,7 +51,7 @@ const song = (key: string, format = 'flac'): Song => ({
 const songs = (...keys: string[]) => keys.map((key) => song(key))
 
 let tokens = 0
-function setup({ random = () => 0.5 } = {}) {
+function setup({ random = (): number => 0.5 } = {}) {
   const fake = fakeEngine()
   const signIn = jest.fn(async () => ({ serverURL: 'http://jf.example', userId: 'u1', accessToken: `token-${++tokens}` }))
   const mayReach = jest.fn(async () => true)

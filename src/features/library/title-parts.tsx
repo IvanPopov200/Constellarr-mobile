@@ -23,7 +23,7 @@ import { Text } from '@/ui/text'
 import { failureText } from '@/ui/transfer-failure'
 
 import { fileName, sentence, streamSummary } from './library-model'
-import { usePlaybackSupported, useStreams, useSubtitles } from './queries'
+import { playbackNote, usePlaybackSupported, useStreams, useSubtitles } from './queries'
 
 // Full-bleed atmospheric hero with blurred artwork fading into the dark canvas, elevated poster, facts, rating, and status.
 export function TitleHero({
@@ -121,11 +121,7 @@ export function PlayButton({ target, title }: { target: Parameters<typeof player
       />
       {supported && supported !== 'supported' && (
         <Text variant="label" tone="mutedForeground">
-          {supported === 'denied'
-            ? 'Your account is not allowed to play from the library.'
-            : supported === 'forbidden'
-              ? 'This server streams only to a phone signed in with a password or pairing code, not with an API token.'
-              : 'This Constellarr server can’t stream to the app yet.'}
+          {playbackNote(supported)}
         </Text>
       )}
     </View>
