@@ -2,6 +2,7 @@ import { Platform } from 'react-native'
 import { PlayerQueue as Queue, TrackPlayer as Player, type TrackItem } from 'react-native-nitro-player'
 
 import type { MusicTrack } from '@/player/music-engine'
+import { fakeNitro } from '@/player/nitro-fake'
 import { musicEngine } from '@/player/nitro-music'
 
 jest.mock('react-native-nitro-player', () => jest.requireActual('react-native-nitro-player/mock'))
@@ -22,12 +23,13 @@ const until = async (ready: () => boolean) => {
 }
 const events = { onTrack: jest.fn(), onState: jest.fn(), onProgress: jest.fn(), onError: jest.fn(), onFavourite: jest.fn() }
 let unsubscribe = () => {}
-let playlists = 0
+let fake = fakeNitro()
+const loadedList = () => fake.native.loaded
 
 beforeEach(async () => {
   await musicEngine.clear()
   jest.clearAllMocks()
-  queue.createPlaylist.mockImplementation(async () => `list${++playlists}`)
+  fake = fakeNitro()
   unsubscribe = musicEngine.subscribe(events)
 })
 
@@ -42,12 +44,14 @@ const loaded = async (...ids: string[]) => {
 describe('load', () => {
   it('starts the new queue paused at the position, then drops the old one', async () => {
     await loaded('a')
+    const old = loadedList()
     await musicEngine.load([song('b'), song('c')], { index: 1, position: 12, paused: true })
-    expect(queue.addTracksToPlaylist).toHaveBeenCalledWith(`list${playlists}`, [expect.objectContaining({ id: 'b', url: song('b').source, artwork: null }), expect.objectContaining({ id: 'c' })])
-    expect(queue.loadPlaylist).toHaveBeenCalledWith(`list${playlists}`, 1)
+    expect(queue.addTracksToPlaylist).toHaveBeenCalledWith(loadedList(), [expect.objectContaining({ id: 'b', url: song('b').source, artwork: null }), expect.objectContaining({ id: 'c' })])
+    expect(fake.on()).toBe('c')
     expect(player.seek).toHaveBeenCalledWith(12)
-    expect(player.play).not.toHaveBeenCalled()
-    expect(queue.deletePlaylist).toHaveBeenCalledWith(`list${playlists - 1}`)
+    expect(fake.native.playing).toBe(false)
+    expect([...fake.native.playlists.keys()]).toEqual([loadedList()])
+    expect(old).not.toBe(loadedList())
   })
 
   it('tells the library the format, and starts a new queue with every heart off', async () => {
@@ -94,9 +98,81 @@ describe('order', () => {
     release()
     await Promise.all([renewing, removing])
     const fresh = queue.addTracksToPlaylist.mock.calls[0]?.[1][0].id
-    expect(queue.removeTracksFromPlaylist).toHaveBeenLastCalledWith(`list${playlists}`, [fresh])
+    expect(queue.removeTracksFromPlaylist).toHaveBeenLastCalledWith(loadedList(), [fresh])
     await musicEngine.skipTo('b')
     expect(player.skipToIndex).toHaveBeenLastCalledWith(0)
+  })
+})
+
+describe('overtaking', () => {
+  it('does not empty a queue loaded while a clear was still finishing', async () => {
+    await loaded('a')
+    let release: (id: string) => void = () => {}
+    queue.createPlaylist.mockImplementationOnce(() => new Promise<string>((resolve) => (release = resolve)))
+    const clearing = musicEngine.clear()
+    await until(() => queue.createPlaylist.mock.calls.length > 0)
+    const loading = musicEngine.load([song('b')])
+    release('empty')
+    fake.native.playlists.set('empty', [])
+    await Promise.all([clearing, loading])
+    expect(events.onTrack).not.toHaveBeenCalledWith(null)
+    expect(fake.order()).toEqual(['b'])
+  })
+
+  it('leaves no playlist behind whichever call wins', async () => {
+    await loaded('a')
+    let release = () => {}
+    queue.addTracksToPlaylist.mockImplementationOnce(async (id, tracks) => {
+      await new Promise<void>((resolve) => (release = resolve))
+      fake.native.playlists.get(id)!.push(...tracks)
+    })
+    const second = musicEngine.load([song('b')])
+    await until(() => queue.addTracksToPlaylist.mock.calls.length > 0)
+    const clearing = musicEngine.clear()
+    const third = musicEngine.load([song('c')])
+    release()
+    await Promise.all([second, clearing, third])
+    expect([...fake.native.playlists.keys()]).toEqual([loadedList()])
+    expect(fake.order()).toEqual(['c'])
+  })
+
+  it('pauses at once, and a load still on its way does not start playing', async () => {
+    let release: (id: string) => void = () => {}
+    queue.createPlaylist.mockImplementationOnce(() => new Promise<string>((resolve) => (release = resolve)))
+    const loading = musicEngine.load([song('a')])
+    await until(() => queue.createPlaylist.mock.calls.length > 0)
+    await musicEngine.pause()
+    expect(player.pause).toHaveBeenCalledTimes(2)
+    fake.native.playlists.set('held', [])
+    release('held')
+    await loading
+    expect(player.play).not.toHaveBeenCalled()
+  })
+
+  it('stops a long arrangement for a clear', async () => {
+    const ids = Array.from({ length: 50 }, (_, i) => `s${i}`)
+    await loaded(...ids)
+    let release = () => {}
+    queue.reorderTrackInPlaylist.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)))
+    const arranging = musicEngine.arrange([...ids].reverse())
+    await until(() => queue.reorderTrackInPlaylist.mock.calls.length > 0)
+    const clearing = musicEngine.clear()
+    release()
+    await Promise.all([arranging, clearing])
+    expect(queue.reorderTrackInPlaylist).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives a native call that never answers ten seconds, then goes on', async () => {
+    jest.useFakeTimers()
+    await loaded('a', 'b')
+    player.skipToNext.mockImplementationOnce(() => new Promise<void>(() => {}))
+    const stuck = expect(musicEngine.next()).rejects.toThrow('The music engine did not answer.')
+    const after = musicEngine.skipTo('b')
+    await jest.advanceTimersByTimeAsync(10_000)
+    await stuck
+    await after
+    expect(fake.on()).toBe('b')
+    jest.useRealTimers()
   })
 })
 
@@ -226,33 +302,38 @@ describe('queue edits', () => {
   it('moves only the tracks that are out of place', async () => {
     await loaded('a', 'b', 'c', 'd')
     await musicEngine.arrange(['a', 'c', 'd', 'b'])
-    expect(queue.reorderTrackInPlaylist.mock.calls).toEqual([[`list${playlists}`, 'b', 3]])
+    expect(queue.reorderTrackInPlaylist.mock.calls).toEqual([[loadedList(), 'b', 3]])
   })
 
   it('moves a song dragged from the start of 900 to the end with one call', async () => {
     const ids = Array.from({ length: 900 }, (_, i) => `s${i}`)
     await loaded(...ids)
     await musicEngine.arrange([...ids.slice(1), ids[0]])
-    expect(queue.reorderTrackInPlaylist.mock.calls).toEqual([[`list${playlists}`, 's0', 899]])
+    expect(queue.reorderTrackInPlaylist.mock.calls).toEqual([[loadedList(), 's0', 899]])
   })
 
-  it('applies only the newest of two orders that overlap', async () => {
+  it('applies only the newest of two orders that overlap, leaving native and adapter alike', async () => {
     await loaded('a', 'b', 'c', 'd')
     let release = () => {}
-    queue.reorderTrackInPlaylist.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)))
+    queue.reorderTrackInPlaylist.mockImplementationOnce(async (id, trackId, to) => {
+      await new Promise<void>((resolve) => (release = resolve))
+      const tracks = fake.native.playlists.get(id)!
+      tracks.splice(to, 0, ...tracks.splice(tracks.findIndex((t) => t.id === trackId), 1))
+    })
     const first = musicEngine.arrange(['a', 'd', 'c', 'b'])
-    const second = musicEngine.arrange(['a', 'b', 'c', 'd'])
     await until(() => queue.reorderTrackInPlaylist.mock.calls.length > 0)
+    const second = musicEngine.arrange(['a', 'b', 'c', 'd'])
     release()
     await Promise.all([first, second])
+    expect(fake.order()).toEqual(['a', 'b', 'c', 'd'])
     await musicEngine.skipTo('b')
-    expect(player.skipToIndex).toHaveBeenLastCalledWith(1)
+    expect(fake.on()).toBe('b')
   })
 
   it('removes by the library id and empties through clear', async () => {
     await loaded('a', 'b')
     await musicEngine.remove(['b'])
-    expect(queue.removeTracksFromPlaylist).toHaveBeenCalledWith(`list${playlists}`, ['b'])
+    expect(queue.removeTracksFromPlaylist).toHaveBeenCalledWith(loadedList(), ['b'])
     changeState('playing')
     await musicEngine.remove(['a'])
     expect(events.onState).toHaveBeenLastCalledWith('idle')
@@ -262,7 +343,7 @@ describe('queue edits', () => {
   it('inserts at the index', async () => {
     await loaded('a', 'b')
     await musicEngine.insert([song('a2')], 1)
-    expect(queue.addTracksToPlaylist).toHaveBeenCalledWith(`list${playlists}`, [expect.objectContaining({ id: 'a2' })], 1)
+    expect(queue.addTracksToPlaylist).toHaveBeenCalledWith(loadedList(), [expect.objectContaining({ id: 'a2' })], 1)
   })
 })
 
@@ -271,6 +352,15 @@ describe('replaceSources', () => {
     await loaded('a', 'b')
     await musicEngine.replaceSources({ a: song('a').source, b: 'https://jf.example/new' })
     expect(player.updateTracks).toHaveBeenCalledWith([expect.objectContaining({ id: 'b', url: 'https://jf.example/new' })])
+  })
+
+  it('gives the song playing its new address only once it is over', async () => {
+    await loaded('a', 'b')
+    await musicEngine.replaceSources({ a: 'https://jf.example/a-new', b: 'https://jf.example/b-new' })
+    expect(player.updateTracks).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'b', url: 'https://jf.example/b-new' })])
+    changeTrack(native('b'))
+    await until(() => player.updateTracks.mock.calls.length > 1)
+    expect(player.updateTracks).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'a', url: 'https://jf.example/a-new' })])
   })
 
   it('brings back a failed track playback stayed on under a fresh id, right after itself', async () => {
@@ -282,7 +372,7 @@ describe('replaceSources', () => {
     expect(fresh).toEqual(expect.objectContaining({ url: 'https://jf.example/fresh' }))
     expect(fresh.id).not.toBe('a')
     expect(at).toBe(1)
-    expect(queue.removeTracksFromPlaylist).toHaveBeenCalledWith(`list${playlists}`, ['a'])
+    expect(queue.removeTracksFromPlaylist).toHaveBeenCalledWith(loadedList(), ['a'])
     // The fresh id still reads as the same place in the queue.
     changeTrack(native(fresh.id))
     expect(events.onTrack).not.toHaveBeenCalled()
