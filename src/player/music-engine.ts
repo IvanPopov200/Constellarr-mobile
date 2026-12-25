@@ -1,0 +1,54 @@
+// The one seam between the music queue and whatever plays it. Seconds everywhere; the engine converts.
+// Unlike the video Engine this is one app-wide object, not a component: music outlives every screen.
+// Nothing outside src/player may import a player library, so replacing the engine touches one file.
+
+export type MusicTrack = {
+  // Unique per place in the queue, so the same song can be queued twice.
+  id: string
+  title: string
+  artist: string
+  album: string
+  // 0 means not known.
+  duration: number
+  // Carries an access token: never log it, never put it in an error or a link.
+  source: string
+  // Loaded by the system for the lock screen, so it must open without a token.
+  artworkURL?: string
+}
+
+// idle: nothing queued. ended: the last track played to its end and the queue is still there.
+export type MusicState = 'idle' | 'buffering' | 'playing' | 'paused' | 'ended'
+
+export type RepeatMode = 'off' | 'all' | 'one'
+
+export type MusicEvents = {
+  // The engine moved to another place in the queue, by itself or when asked; null when the queue was cleared.
+  onTrack?: (id: string | null) => void
+  onState?: (state: MusicState) => void
+  onProgress?: (position: number, duration: number) => void
+  // The message names no address, so it is safe to show and log. The engine stays on the track; the queue decides what is next.
+  onError?: (id: string, message: string) => void
+}
+
+export type MusicEngine = {
+  // Replaces the queue and starts at index, position seconds in.
+  load: (tracks: MusicTrack[], options?: { index?: number; position?: number; paused?: boolean }) => Promise<void>
+  // None of these four interrupts the current track, unless it is the one removed.
+  insert: (tracks: MusicTrack[], index: number) => Promise<void>
+  remove: (ids: string[]) => Promise<void>
+  // Every queued id in its new order, which serves dragging, shuffling, and going back to the original order.
+  arrange: (ids: string[]) => Promise<void>
+  // New addresses for queued tracks, after a sign-in expired. A current track that failed starts again from its position.
+  replaceSources: (sources: Record<string, string>) => Promise<void>
+  // Stops, empties the queue, leaves the lock screen, and removes what the engine keeps on disk.
+  clear: () => Promise<void>
+  play: () => Promise<void>
+  pause: () => Promise<void>
+  seek: (seconds: number) => Promise<void>
+  next: () => Promise<void>
+  // The start of the current track when it has played a few seconds, else the track before it.
+  previous: () => Promise<void>
+  skipTo: (id: string) => Promise<void>
+  setRepeat: (mode: RepeatMode) => Promise<void>
+  subscribe: (events: MusicEvents) => () => void
+}
