@@ -185,7 +185,7 @@ describe('trackRows', () => {
 
 describe('albumSongs', () => {
   const file = (path: string, format = 'flac') => ({ rootId: 'r', path, size: 1, format, bitrateKbps: 0, lossless: format === 'flac', score: 1, importedAt: '' })
-  const track = (id: string, disc: number, number: number, path?: string) => ({ id, musicBrainzId: '', disc, number, title: `T${id}`, artist: '', durationMs: 60_000, file: path ? file(path) : undefined })
+  const track = (id: string, disc: number, number: number, path?: string) => ({ id, musicBrainzId: '', disc, number, title: `T${id}`, artist: '', durationMs: 60_000, file: path ? file(path) : undefined, missing: !path })
   const playback = (...tracks: { trackId?: string; path: string }[]) => ({ albumId: 'b', itemId: 'jb', tracks: tracks.map((t, i) => ({ ...t, disc: 1, number: i + 1, itemId: `j-${t.path}` })) })
 
   it('plays tracks with a file that Jellyfin has, disc by disc, and counts the files it lacks', () => {
@@ -202,6 +202,12 @@ describe('albumSongs', () => {
     const { songs, missing } = albumSongs(album({ files }), playback({ path: '/m/01.mp3' }))
     expect(songs).toMatchObject([{ key: '/m/01.mp3', title: 'One', itemId: 'j-/m/01.mp3', format: 'mp3', lossless: false, cover: null }])
     expect(missing).toBe(0)
+  })
+
+  it('reads the format from the album\'s files when a present track carries no file of its own, as the server sends it', () => {
+    const files = [{ ...file('/m/1-01.wv', 'wavpack'), disc: 1, number: 1, trackTitle: 'One' }]
+    const { songs } = albumSongs(album({ tracks: [{ ...track('t1', 1, 1), missing: false }], files }), playback({ trackId: 't1', path: '/m/1-01.wv' }))
+    expect(songs).toMatchObject([{ key: 't1', format: 'wavpack', lossless: false }])
   })
 
   it('has nothing to play when Jellyfin has none of the files', () => {

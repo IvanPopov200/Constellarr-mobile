@@ -100,7 +100,7 @@ function AlbumView({ album, openReleases }: { album: Album; openReleases: boolea
   const { width } = useWindowDimensions()
   const actions = useMusicActions()
   const rows = trackRows(album)
-  const onDisk = rows.some((row) => row.file)
+  const onDisk = rows.some((row) => row.hasFile)
   const playbackQuery = { queryKey: ['music', 'album', album.id, 'playback'] as const, queryFn: ({ signal }: { signal?: AbortSignal }) => albumPlayback(client, album.id, signal) }
   const playback = useQuery({ ...playbackQuery, enabled: usePlaybackSupported() === 'supported' && onDisk })
   const { songs, missing } = playback.data ? albumSongs(album, playback.data) : { songs: [], missing: 0 }

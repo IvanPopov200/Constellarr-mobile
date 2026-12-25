@@ -1,4 +1,4 @@
-import { coverPath, type Album, type AlbumPlayback, type Artist, type MonitorOption, type MusicRelease, type TrackFile } from '@/api/music'
+import { coverPath, type Album, type AlbumPlayback, type Artist, type MonitorOption, type MusicRelease } from '@/api/music'
 import type { Song } from '@/player'
 import { formatBytes, parseInstant } from '@/ui/format'
 import { statuses, type Status } from '@/ui/status'
@@ -121,13 +121,12 @@ export const albumGroups = (albums: Album[]) =>
 const typeLabels: Record<string, string> = { album: 'Album', ep: 'EP', single: 'Single', live: 'Live', compilation: 'Compilation', soundtrack: 'Soundtrack', broadcast: 'Broadcast', other: 'Other' }
 export const typeLabel = (type: string) => typeLabels[type.toLowerCase()] ?? (type ? type[0].toUpperCase() + type.slice(1) : 'Album')
 
-// file is there only while the file is on disk.
-export type TrackRow = { key: string; disc: number; number: number; title: string; artist: string; duration: number; hasFile: boolean; file?: TrackFile }
+export type TrackRow = { key: string; disc: number; number: number; title: string; artist: string; duration: number; hasFile: boolean }
 
-// The tracklist with whether each track has a file; an album without a tracklist lists its files instead.
+// The tracklist with whether each track has a file, which the server decides, often from the album's files rather than the track's own; an album without a tracklist lists its files instead.
 export function trackRows(album: Album): TrackRow[] {
   if (album.tracks?.length) {
-    return album.tracks.map((track) => ({ key: track.id, disc: track.disc || 1, number: track.number, title: track.title, artist: track.artist, duration: track.durationMs / 1000, hasFile: !track.missing && Boolean(track.file), file: track.missing ? undefined : track.file }))
+    return album.tracks.map((track) => ({ key: track.id, disc: track.disc || 1, number: track.number, title: track.title, artist: track.artist, duration: track.durationMs / 1000, hasFile: !track.missing }))
   }
   return (album.files ?? []).map((file) => ({
     key: file.path,
@@ -137,20 +136,21 @@ export function trackRows(album: Album): TrackRow[] {
     artist: '',
     duration: 0,
     hasFile: !file.missing,
-    file: file.missing ? undefined : file,
   }))
 }
 
 // The album's songs Jellyfin can stream, disc by disc as the page lists them, and how many files on disk Jellyfin lacks so far.
 export function albumSongs(album: Album, playback: AlbumPlayback) {
   const onDisk = trackRows(album)
-    .filter((row) => row.file)
+    .filter((row) => row.hasFile)
     .sort((a, b) => a.disc - b.disc)
   const songs = onDisk.flatMap((row): Song[] => {
-    const item = playback.tracks.find((track) => track.trackId === row.key || track.path === row.file!.path)
+    // A row's key is its track id, or its file's path when there is no tracklist.
+    const item = playback.tracks.find((track) => track.trackId === row.key || track.path === row.key)
     if (!item) return []
-    const { format, lossless } = row.file!
-    return [{ key: row.key, title: row.title, artist: row.artist || album.artistName, album: album.title, duration: row.duration, cover: coverPath(album), itemId: item.itemId, format, lossless, albumId: album.id, artistId: album.artistId }]
+    const file = album.files?.find((candidate) => candidate.path === item.path) ?? album.tracks?.find((track) => track.id === row.key)?.file
+    const format = file?.format ?? ''
+    return [{ key: row.key, title: row.title, artist: row.artist || album.artistName, album: album.title, duration: row.duration, cover: coverPath(album), itemId: item.itemId, format, lossless: file?.lossless ?? false, albumId: album.id, artistId: album.artistId }]
   })
   return { songs, missing: onDisk.length - songs.length }
 }

@@ -131,7 +131,7 @@ describe('album releases', () => {
 
 describe('album playback', () => {
   const file = (path: string) => ({ rootId: 'r', path, size: 1, format: 'flac', bitrateKbps: 0, lossless: true, score: 1, importedAt: '' })
-  const track = (id: string, number: number, path?: string) => ({ id, musicBrainzId: '', disc: 1, number, title: `Song ${id}`, artist: '', durationMs: 60_000, file: path ? file(path) : undefined })
+  const track = (id: string, number: number, path?: string) => ({ id, musicBrainzId: '', disc: 1, number, title: `Song ${id}`, artist: '', durationMs: 60_000, file: path ? file(path) : undefined, missing: !path })
   const owned = { ...sampleAlbum, status: 'available', size: 3, tracks: [track('t1', 1, '/1.flac'), track('t2', 2, '/2.flac'), track('t3', 3), track('t4', 4, '/4.flac')] }
 
   it('plays the album from a tapped track, leaves tracks without a file or Jellyfin item alone, and says what is left out', async () => {
