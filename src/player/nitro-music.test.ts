@@ -220,7 +220,10 @@ describe('events', () => {
     changeState('paused', 'end')
     changeState('playing')
     changeState('stopped', 'end')
-    expect(events.onState.mock.calls.flat()).toEqual(['playing', 'paused', 'ended', 'playing', 'ended'])
+    changeState('playing')
+    changeState('buffering', 'end')
+    changeState('paused')
+    expect(events.onState.mock.calls.flat()).toEqual(['playing', 'paused', 'ended', 'playing', 'ended', 'playing', 'ended'])
   })
 
   it('stays ended through the states iOS reports after the end', async () => {

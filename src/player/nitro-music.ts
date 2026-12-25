@@ -142,11 +142,12 @@ TrackPlayer.onPlaybackStateChange((next, reason) => {
     setState('paused')
     return fail(current)
   }
-  // The library reports the end of the queue as paused on iOS and stopped on Android, both with reason end; iOS then reports paused and buffering without one.
+  // The library reports the end of the queue with reason end, as paused or stopped, and on iOS at times as buffering while the
+  // player catches up; iOS then reports paused and buffering without one.
   if (reason === 'end') over = true
   else if (over && next !== 'playing') return
   else if (next === 'playing') over = false
-  setState(next === 'playing' || next === 'buffering' ? next : over ? 'ended' : queue.length ? 'paused' : 'idle')
+  setState(queue.length === 0 ? 'idle' : reason === 'end' ? 'ended' : next === 'playing' || next === 'buffering' ? next : over ? 'ended' : 'paused')
 })
 
 TrackPlayer.onPlaybackProgressChange((seconds, duration, sought) => {
@@ -205,7 +206,11 @@ const lose = async () => {
   over = false
   setState('idle')
   each((events) => events.onTrack?.(null))
-  await inTime(TrackPlayer.pause().then(empty)).catch(() => undefined)
+  await inTime(
+    TrackPlayer.pause()
+      .catch(() => undefined)
+      .then(empty),
+  ).catch(() => undefined)
   leaving.clear()
   if (current === null) return
   current = null
@@ -230,6 +235,21 @@ const serial =
     })
     chain = done.catch(() => undefined)
     return done.finally(() => replaces && replacing--).catch(redacted)
+  }
+
+// A call that fails part of the way through leaves the library's queue unknown, so it is emptied and the call refused
+// as lost; one that failed after its turn was lost already leaves alone what came since.
+const whole =
+  <A extends unknown[]>(run: (...args: A) => Promise<void>) =>
+  async (...args: A) => {
+    const was = lost
+    try {
+      await run(...args)
+    } catch (error) {
+      if (error instanceof QueueLostError || was !== lost) throw error
+      await lose()
+      throw new QueueLostError()
+    }
   }
 
 const live = () => {
@@ -275,11 +295,12 @@ const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0
   await purgeOthers(made)
 }
 
-// An empty playlist is the only way to make the library drop its items and leave the lock screen.
-const empty = async () => {
-  await PlayerQueue.loadPlaylist(await PlayerQueue.createPlaylist('Queue'))
-  await purgeOthers(null)
-}
+// An empty playlist is the only way to make the library drop its items and leave the lock screen. What is on disk goes
+// either way.
+const empty = () =>
+  PlayerQueue.createPlaylist('Queue')
+    .then((id) => PlayerQueue.loadPlaylist(id))
+    .finally(() => purgeOthers(null))
 
 const emptyQueue = async () => {
   const [mine, was] = [epoch, lost]
@@ -329,7 +350,7 @@ const settled = (ranks: number[]) => {
 
 // Only the newest order matters: one submitted later stops this one between moves.
 let orders = 0
-const arrange = serial(async (ids: string[], mine: number) => {
+const arrange = serial(whole(async (ids: string[], mine: number) => {
   const [era, was] = [epoch, lost]
   const known = new Set(queue.map((e) => e.id))
   const target = [...ids.filter((id) => known.has(id)), ...queue.filter((e) => !ids.includes(e.id)).map((e) => e.id)]
@@ -346,10 +367,10 @@ const arrange = serial(async (ids: string[], mine: number) => {
     queue.splice(to, 0, moved)
     await PlayerQueue.reorderTrackInPlaylist(live(), moved.key, to)
   }
-})
+}))
 
-const loadQueue = serial(startQueue, true)
-const clearQueue = serial(emptyQueue, true)
+const loadQueue = serial(whole(startQueue), true)
+const clearQueue = serial(whole(emptyQueue), true)
 const playQueued = serial(async (quiet: number) => {
   if (quiet === pauses) await TrackPlayer.play()
 })
@@ -363,18 +384,28 @@ export const musicEngine: MusicEngine = {
     void TrackPlayer.pause().catch(() => undefined)
     return clearQueue()
   },
+  // A refused insert or remove changed nothing, so the queue goes back to what it was.
   insert: serial(async (tracks, index) => {
+    const [into, before, was] = [live(), queue, lost]
     const added = tracks.map((track) => ({ ...track, key: track.id }))
-    const into = live()
-    queue.splice(index, 0, ...added)
-    await PlayerQueue.addTracksToPlaylist(into, added.map(item), index)
+    queue = [...queue.slice(0, index), ...added, ...queue.slice(index)]
+    await PlayerQueue.addTracksToPlaylist(into, added.map(item), index).catch((error: unknown) => {
+      if (was === lost) queue = before
+      throw error
+    })
   }),
   remove: serial(async (ids) => {
+    const [from, before, was] = [live(), queue, lost]
     const gone = queue.filter((e) => ids.includes(e.id))
-    if (gone.length === queue.length) return emptyQueue()
+    if (gone.length === queue.length) return whole(emptyQueue)()
     queue = queue.filter((e) => !gone.includes(e))
     gone.forEach((e) => leaving.set(e.key, e))
-    await PlayerQueue.removeTracksFromPlaylist(live(), gone.map((e) => e.key)).finally(() => gone.forEach((e) => leaving.delete(e.key)))
+    await PlayerQueue.removeTracksFromPlaylist(from, gone.map((e) => e.key))
+      .catch((error: unknown) => {
+        if (was === lost) queue = before
+        throw error
+      })
+      .finally(() => gone.forEach((e) => leaving.delete(e.key)))
   }),
   arrange: (ids) => arrange(ids, ++orders),
   setVolumes: serial(async (volumes) => {
@@ -405,7 +436,7 @@ export const musicEngine: MusicEngine = {
     Object.assign(stuck, { key: fresh.key, source: fresh.source })
     failed = null
     showFavourite(stuck)
-    await PlayerQueue.removeTracksFromPlaylist(live(), [old])
+    await whole(() => PlayerQueue.removeTracksFromPlaylist(live(), [old]))()
   }),
   play: () => playQueued(pauses),
   pause: () => {
