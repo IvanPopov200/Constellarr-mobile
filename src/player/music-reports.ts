@@ -2,11 +2,9 @@ import type { JellyfinSession } from '@/api/jellyfin'
 import { enqueueReport, reportGap, reportInterval, reportPlayback, type PlaybackEvent, type PlaybackState } from '@/api/playback'
 import type { MusicEvents } from '@/player/music-engine'
 
-// The queue's Jellyfin sign-in: renewed in place in the middle of a song, and a new object once the queue is cleared.
-export type Account = { session: JellyfinSession | null }
-
-// A queued song as reports name it; its queue id is its play session while Jellyfin converts it.
-export type Listen = { id: string; itemId: string; converted: boolean; duration: number; account: Account }
+// A queued song as reports name it; its queue id is its play session while Jellyfin converts it. hold is the sign-in it began
+// under, renewed in place in the middle of a song and still readable once the queue let it go.
+export type Listen = { id: string; itemId: string; converted: boolean; duration: number; hold: { readonly session: JellyfinSession | null } }
 
 // Jellyfin counts a song from its start report, and a progress or stop past 5% of it marks it played even without one, so
 // nothing goes out before the person has listened this long: 30 seconds, as scrobblers count a play, or half a shorter song.
@@ -27,7 +25,7 @@ export function createMusicReports(find: (id: string) => Listen | undefined, fet
   const send = (p: Play, event: PlaybackEvent, state: PlaybackState) => {
     p.reported = Date.now()
     void enqueueReport((signal) => {
-      const { session } = p.account
+      const { session } = p.hold
       if (!session) return Promise.resolve()
       const song = { session, itemId: p.itemId, mediaSourceId: p.itemId, playSessionId: p.converted ? p.id : undefined, method: p.converted ? 'Transcode' : 'DirectPlay' } as const
       return reportPlayback(song, event, state, signal, fetcher)

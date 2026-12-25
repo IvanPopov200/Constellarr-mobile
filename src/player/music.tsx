@@ -3,6 +3,7 @@ import { createContext, use, useEffect, useState, useSyncExternalStore, type Rea
 
 import { ApiError } from '@/api/client'
 import { jellyfinSession, saveFavourite } from '@/api/jellyfin'
+import { createAccount } from '@/player/account'
 import { marksKey, reading, setFavourite, type Marks } from '@/player/favourite-marks'
 import { createMusicQueue, type MusicQueue } from '@/player/music-queue'
 import { musicEngine } from '@/player/nitro-music'
@@ -20,7 +21,6 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const [queue] = useState(() => {
     const created = createMusicQueue({
       engine: musicEngine,
-      mayReach: (serverURL) => maySendSecret(serverURL, 'Jellyfin sign-in'),
       reading: () => reading(queries),
       // A press on the lock screen saves with the queue's own sign-in, which it has while the song is queued.
       favourite: (itemId, on) =>
@@ -36,10 +36,14 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   // The lock screen's heart follows the hearts on screen.
   const { data: marks } = useQuery<Marks>({ queryKey: marksKey, queryFn: skipToken })
   useEffect(() => queue.setFavourites(marks ?? {}), [marks, queue])
-  // Signing out, or switching to another server or account, ends the music of the last one.
+  // One account per connection: signing out, or switching to another server or account, ends the last one and its music.
   useEffect(() => {
-    queue.connect(client && (() => jellyfinSession(client)))
-    return () => void queue.actions.clear()
+    const account = client && createAccount(() => jellyfinSession(client), (serverURL) => maySendSecret(serverURL, 'Jellyfin sign-in'))
+    queue.connect(account)
+    return () => {
+      void queue.actions.clear()
+      account?.end()
+    }
   }, [client, queue])
   return <MusicContext value={queue}>{children}</MusicContext>
 }

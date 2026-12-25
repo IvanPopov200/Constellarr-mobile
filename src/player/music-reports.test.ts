@@ -1,4 +1,4 @@
-import { createMusicReports, type Account, type Listen } from '@/player/music-reports'
+import { createMusicReports, type Listen } from '@/player/music-reports'
 
 beforeEach(() => jest.useFakeTimers())
 afterEach(() => jest.useRealTimers())
@@ -6,8 +6,8 @@ afterEach(() => jest.useRealTimers())
 const session = (token: string) => ({ serverURL: 'https://jf.example', userId: 'u1', accessToken: token })
 
 function setup(songs: Partial<Listen>[] = [{}]) {
-  const account: Account = { session: session('jf-1') }
-  const listens = songs.map((song, i): Listen => ({ id: `q${i}`, itemId: `it${i}`, converted: false, duration: 180, account, ...song }))
+  const hold = { session: session('jf-1') }
+  const listens = songs.map((song, i): Listen => ({ id: `q${i}`, itemId: `it${i}`, converted: false, duration: 180, hold, ...song }))
   const fetcher = jest.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }))
   const events = createMusicReports((id) => listens.find((listen) => listen.id === id), fetcher as unknown as typeof fetch)
   let position = 0
@@ -37,7 +37,7 @@ function setup(songs: Partial<Listen>[] = [{}]) {
       return [url.replace('https://jf.example/Sessions/Playing', '') || 'start', body.ItemId, body.PositionTicks / 1e7, body.IsPaused, body.Failed, body.PlaySessionId]
     })
   const tokens = () => fetcher.mock.calls.map(([, init]) => /Token="([^"]+)"/.exec(String((init?.headers as Record<string, string>).Authorization))?.[1])
-  return { events, account, fetcher, listens, play, at, start, settle, sent, tokens }
+  return { events, hold, fetcher, listens, play, at, start, settle, sent, tokens }
 }
 
 describe('music reports', () => {
@@ -242,12 +242,12 @@ describe('music reports', () => {
   })
 
   it('reports with the sign-in that is current when each report goes out', async () => {
-    const { account, play, start, tokens, events, settle } = setup()
+    const { hold, play, start, tokens, events, settle } = setup()
     await start()
     await play(30)
-    account.session = session('jf-2')
+    hold.session = session('jf-2')
     await play(10)
-    // Cleared queues hand later songs a new account, but this song keeps the one it began under.
+    // A cleared queue takes a new hold, but this song keeps the one it began under.
     events.onTrack?.(null)
     await settle()
     expect(tokens()).toEqual(['jf-1', 'jf-2', 'jf-2'])

@@ -1,5 +1,6 @@
 import { ApiError } from '@/api/client'
 import type { AudioItem } from '@/api/jellyfin'
+import { createAccount } from '@/player/account'
 import type { MusicEngine, MusicEvents, MusicTrack } from '@/player/music-engine'
 import { createMusicQueue, type Song } from '@/player/music-queue'
 
@@ -76,12 +77,13 @@ function setup({ random = (): number => 0.5, library = [] as AudioItem[], late =
     await new Promise((resolve) => setTimeout(resolve, late))
     return new Response(JSON.stringify({ Items: library.filter((item) => ids.includes(item.Id)) }))
   })
-  const queue = createMusicQueue({ engine: fake.engine, mayReach, random, fetcher: fetcher as unknown as typeof fetch, reading: () => heard, favourite })
-  queue.connect(signIn)
+  const queue = createMusicQueue({ engine: fake.engine, random, fetcher: fetcher as unknown as typeof fetch, reading: () => heard, favourite })
+  const account = createAccount(signIn, mayReach)
+  queue.connect(account)
   queue.start()
   const keys = () => queue.getSnapshot().queue.map((entry) => entry.key)
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
-  return { ...fake, queue, signIn, mayReach, fetcher, keys, flush, heard, favourite, music: queue.actions }
+  return { ...fake, queue, account, signIn, mayReach, fetcher, keys, flush, heard, favourite, music: queue.actions }
 }
 
 describe('music queue', () => {
@@ -388,6 +390,23 @@ describe('music queue', () => {
     expect(engine.load).not.toHaveBeenCalled()
     expect(engine.clear).toHaveBeenCalled()
     await expect(music.play(songs('1'))).rejects.toMatchObject({ kind: 'unauthorized' })
+  })
+
+  it('asks the next account about an unencrypted address itself, even when the last one answers late', async () => {
+    const { queue, music, engine, mayReach, flush } = setup()
+    let answer: (allowed: boolean) => void = () => undefined
+    mayReach.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    const pending = music.play(songs('1'))
+    await flush()
+    await music.clear()
+    const asked = jest.fn(async () => true)
+    queue.connect(createAccount(async () => ({ serverURL: 'http://jf.example', userId: 'u2', accessToken: 'next' }), asked))
+    answer(true)
+    await pending
+    expect(engine.load).not.toHaveBeenCalled()
+    await music.play(songs('2'))
+    expect(asked).toHaveBeenCalledWith('http://jf.example')
+    expect(engine.load.mock.calls[0][0][0].source).toContain('ApiKey=next')
   })
 
   it('takes an engine that emptied itself as a cleared queue', async () => {
