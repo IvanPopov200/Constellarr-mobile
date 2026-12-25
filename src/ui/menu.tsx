@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Modal, Pressable, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
@@ -10,8 +10,9 @@ import { Text } from '@/ui/text'
 
 export type MenuItem = { label: string; onPress: () => void; destructive?: boolean }
 
-// Secondary actions behind an ellipsis, in a sheet from the bottom of the screen; title names what they act on.
-export function Menu({ title, items }: { title: string; items: MenuItem[] }) {
+// Secondary actions behind an ellipsis, in a sheet from the bottom of the screen; title names what they act on. action sits beside
+// the title, the place for a song's favourite button.
+export function Menu({ title, items, action }: { title: string; items: MenuItem[]; action?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const { bottom } = useSafeAreaInsets()
   const close = () => setOpen(false)
@@ -23,9 +24,12 @@ export function Menu({ title, items }: { title: string; items: MenuItem[] }) {
       <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
         <Pressable accessibilityLabel="Close" style={styles.backdrop} onPress={close} />
         <View style={[styles.sheet, { paddingBottom: bottom + space.lg }]}>
-          <Text variant="section" numberOfLines={1}>
-            {title}
-          </Text>
+          <View style={styles.header}>
+            <Text variant="section" numberOfLines={1} style={styles.title}>
+              {title}
+            </Text>
+            {action}
+          </View>
           <List>
             {items.map((item) => (
               <ListRow
@@ -49,5 +53,7 @@ export function Menu({ title, items }: { title: string; items: MenuItem[] }) {
 const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  title: { flex: 1 },
   sheet: { gap: space.md, padding: space.lg, backgroundColor: colors.raised, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl },
 })

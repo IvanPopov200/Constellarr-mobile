@@ -5,9 +5,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { enqueueReport, reportPlayback, type Playback } from '@/api/playback'
 import { Notice } from '@/features/player/notice'
 import { createReporter } from '@/features/player/reporter'
-import { SeekBar } from '@/features/player/seek-bar'
 import { Engine, type EngineHandle, type PlayerTracks } from '@/player'
 import { colors, radius, space } from '@/theme/tokens'
+import { SeekBar } from '@/ui/seek-bar'
 import { Text } from '@/ui/text'
 
 // Offered when the original cannot play, in bits per second.

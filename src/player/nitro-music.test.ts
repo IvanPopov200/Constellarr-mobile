@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import { PlayerQueue as Queue, TrackPlayer as Player, type TrackItem } from 'react-native-nitro-player'
 
 import type { MusicTrack } from '@/player/music-engine'
@@ -102,14 +103,42 @@ describe('events', () => {
     expect(events.onProgress.mock.calls).toEqual([[3, 20], [4, 19.5]])
   })
 
-  it('reports a failure once per track, without an address', async () => {
+  it('reports a failure the iOS patch names once per song, without moving or an address', async () => {
     await loaded('a', 'b')
+    changeTrack(native('b'), 'error')
+    changeTrack(native('b'), 'error')
     changeState('stopped', 'error')
+    expect(events.onError.mock.calls).toEqual([['b', 'This song could not be played.']])
+    expect(events.onTrack).not.toHaveBeenCalled()
+    await musicEngine.replaceSources({ b: 'https://jf.example/new' })
+    changeTrack(native('b'), 'error')
+    expect(events.onError).toHaveBeenCalledTimes(2)
+  })
+
+  it('takes an Android error state for the song it is on, and stops after three in a row', async () => {
+    Platform.OS = 'android'
+    await loaded('a', 'b', 'c', 'd')
     changeState('stopped', 'error')
+    expect(events.onError).toHaveBeenLastCalledWith('a', 'This song could not be played.')
+    expect(events.onState).toHaveBeenLastCalledWith('paused')
     changeTrack(native('b'))
     changeState('stopped', 'error')
-    expect(events.onError.mock.calls).toEqual([['a', 'This song could not be played.'], ['b', 'This song could not be played.']])
-    expect(events.onState).toHaveBeenLastCalledWith('paused')
+    changeTrack(native('c'))
+    expect(player.pause).not.toHaveBeenCalled()
+    changeState('stopped', 'error')
+    expect(player.pause).toHaveBeenCalled()
+    Platform.OS = 'ios'
+  })
+
+  it('counts failures in a row only until music plays', async () => {
+    await loaded('a', 'b', 'c')
+    changeTrack(native('a'), 'error')
+    changeTrack(native('b'))
+    progress(1, 20)
+    changeTrack(native('b'), 'error')
+    changeTrack(native('c'))
+    changeTrack(native('c'), 'error')
+    expect(player.pause).not.toHaveBeenCalled()
   })
 })
 
@@ -144,11 +173,9 @@ describe('replaceSources', () => {
     expect(player.updateTracks).toHaveBeenCalledWith([expect.objectContaining({ id: 'b', url: 'https://jf.example/new' })])
   })
 
-  it('brings a failed current track back under a fresh id and resumes where it failed', async () => {
+  it('brings back a failed track playback stayed on under a fresh id, right after itself', async () => {
     await loaded('a', 'b')
-    changeState('playing')
-    progress(7, 20)
-    changeState('stopped', 'error')
+    changeTrack(native('a'), 'error')
     await musicEngine.replaceSources({ a: 'https://jf.example/fresh' })
     expect(player.updateTracks).toHaveBeenCalledWith([])
     const [, [fresh], at] = queue.addTracksToPlaylist.mock.calls[0]
@@ -156,8 +183,6 @@ describe('replaceSources', () => {
     expect(fresh.id).not.toBe('a')
     expect(at).toBe(1)
     expect(queue.removeTracksFromPlaylist).toHaveBeenCalledWith(`list${playlists}`, ['a'])
-    expect(player.seek).toHaveBeenCalledWith(7)
-    expect(player.play).toHaveBeenCalled()
     // The fresh id still reads as the same place in the queue.
     changeTrack(native(fresh.id))
     expect(events.onTrack).not.toHaveBeenCalled()

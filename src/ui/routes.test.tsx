@@ -7,7 +7,11 @@ import * as nativeIntent from '@/app/+native-intent'
 import { parseLink } from '@/session/setup'
 import * as tabs from '@/app/(tabs)/_layout'
 import * as tabStack from '@/app/(tabs)/(home,explore,library,downloads,more)/_layout'
-import { jobReleasesHref } from '@/ui/routes'
+import { jobReleasesHref, routes } from '@/ui/routes'
+
+// The layouts hold the music bar, which needs the music engine; routing does not.
+jest.mock('@/features/music/mini-player', () => ({ MusicBar: () => null, MusicAccessory: () => null, usesAccessory: false }))
+jest.mock('@/player', () => ({ useMusicQueued: () => false }))
 
 // The app's real route files with empty screens, and the real tab and stack layouts.
 const files = getMockContext('src/app').keys()
@@ -18,6 +22,7 @@ Object.assign(context, {
   '(tabs)/_layout': tabs,
   '(tabs)/(home,explore,library,downloads,more)/_layout': tabStack,
   '+native-intent': nativeIntent,
+  'now-playing/_layout': () => <Stack />,
   connect: function Connect() {
     linked = parseLink(useLocalSearchParams())
     return null
@@ -59,6 +64,9 @@ describe('tab routes', () => {
     [`constellarr://expo-development-client/?url=${encodeURIComponent('http://10.0.0.5:8081/--/movies/7')}`, '(library)', ['library/index', 'movies/[id]']],
     [`constellarr://open?__expo_url=${encodeURIComponent('http://10.0.0.5:8081/--/downloads/usenet/12')}`, '(downloads)', ['downloads/index', 'downloads/[protocol]/[id]']],
     [`constellarr://expo-development-client/?url=${encodeURIComponent('http://10.0.0.5:8081')}`, '(home)', ['index']],
+    // Now Playing shows this phone's queue, so no link opens it.
+    ['/now-playing', '(home)', ['index']],
+    ['constellarr://now-playing/queue', '(home)', ['index']],
   ])('a cold link to %s opens %s', async (url, tab, stack) => {
     const state = await at(url)
     expect(state()).toEqual({ tab, stack })
@@ -84,6 +92,28 @@ describe('tab routes', () => {
     await testRouter.push('/downloads/policy')
     await testRouter.push('/downloads/usenet/12')
     expect(state()).toEqual({ tab: '(downloads)', stack: ['downloads/index', 'downloads/policy', 'downloads/[protocol]/[id]'] })
+  })
+})
+
+describe('Now Playing', () => {
+  it('opens the album and artist links in the tab under the sheet', async () => {
+    const state = await at('/library')
+    await testRouter.push('/now-playing')
+    await testRouter.push('/now-playing/queue')
+    await act(() => router.back())
+    await act(() => {
+      router.back()
+      router.push(routes.album('5'))
+    })
+    expect(state()).toEqual({ tab: '(library)', stack: ['library/index', 'music/albums/[id]'] })
+
+    await act(() => router.navigate('/more'))
+    await testRouter.push('/now-playing')
+    await act(() => {
+      router.back()
+      router.push(routes.artist('2'))
+    })
+    expect(state()).toEqual({ tab: '(more)', stack: ['more/index', 'music/artists/[id]'] })
   })
 })
 
