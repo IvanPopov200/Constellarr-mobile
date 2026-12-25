@@ -157,39 +157,53 @@ const fail = (id: string) => {
   each((events) => events.onError?.(id, 'This song could not be played.'))
 }
 
-const guarded =
-  <A extends unknown[]>(run: (...args: A) => Promise<void>) =>
-  (...args: A) =>
-    run(...args).catch((error: unknown) => {
+// Calls run one at a time in the order they were made, and a load or clear makes moot whatever was submitted before it,
+// so an old queue cannot start after a sign-out cleared it.
+let chain: Promise<unknown> = Promise.resolve()
+let epoch = 0
+const serial =
+  <A extends unknown[]>(run: (...args: A) => Promise<void>, replaces = false) =>
+  (...args: A) => {
+    const mine = replaces ? ++epoch : epoch
+    const done = chain.then(() => (mine === epoch ? run(...args) : undefined))
+    chain = done.catch(() => undefined)
+    return done.catch((error: unknown) => {
       throw new Error(redact(error instanceof Error ? error.message : String(error)))
     })
+  }
 
 const live = () => {
   if (playlist === null) throw new Error('Nothing is queued.')
   return playlist
 }
 
-const load: MusicEngine['load'] = guarded(async (tracks, { index = 0, position: start = 0, paused = false } = {}) => {
-  if (tracks.length === 0) return clear()
+const startQueue = async (tracks: MusicTrack[], { index = 0, position: start = 0, paused = false }: Parameters<MusicEngine['load']>[1] = {}) => {
+  if (tracks.length === 0) return emptyQueue()
+  const mine = epoch
   await ready
   // Paused first, so neither the old queue nor the new one's first second plays during the switch.
   await TrackPlayer.pause()
+  const made = await PlayerQueue.createPlaylist('Queue')
+  if (mine !== epoch) return void PlayerQueue.deletePlaylist(made).catch(() => undefined)
   const old = playlist
-  playlist = await PlayerQueue.createPlaylist('Queue')
+  playlist = made
   queue = tracks.map((track) => ({ ...track, key: track.id }))
   current = failed = null
   failures = 0
   reported = new Set()
   over = false
-  await PlayerQueue.addTracksToPlaylist(playlist, queue.map(item))
+  await PlayerQueue.addTracksToPlaylist(made, queue.map(item))
+  if (mine !== epoch) return
   setLevel(queue[index]?.volume)
-  await PlayerQueue.loadPlaylist(playlist, index)
+  await PlayerQueue.loadPlaylist(made, index)
+  if (mine !== epoch) return
   if (start > 0) await TrackPlayer.seek(start)
+  if (mine !== epoch) return
   if (!paused) await TrackPlayer.play()
   if (old !== null) await PlayerQueue.deletePlaylist(old)
-})
+}
 
-const clear: MusicEngine['clear'] = guarded(async () => {
+const emptyQueue = async () => {
   await TrackPlayer.pause()
   queue = []
   current = failed = playlist = null
@@ -199,44 +213,74 @@ const clear: MusicEngine['clear'] = guarded(async () => {
   await purge()
   setState('idle')
   each((events) => events.onTrack?.(null))
+}
+
+// The positions of the longest run of songs already in their new order; every other song moves once.
+const settled = (ranks: number[]) => {
+  const tails: number[] = []
+  const back = ranks.map(() => -1)
+  ranks.forEach((rank, i) => {
+    let [low, high] = [0, tails.length]
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (ranks[tails[middle]] < rank) low = middle + 1
+      else high = middle
+    }
+    if (low > 0) back[i] = tails[low - 1]
+    tails[low] = i
+  })
+  const keep = new Set<number>()
+  for (let i = tails.at(-1) ?? -1; i !== -1; i = back[i]) keep.add(i)
+  return keep
+}
+
+// Only the newest order matters: one submitted later stops this one between moves.
+let orders = 0
+const arrange = serial(async (ids: string[], mine: number) => {
+  const known = new Set(queue.map((e) => e.id))
+  const target = [...ids.filter((id) => known.has(id)), ...queue.filter((e) => !ids.includes(e.id)).map((e) => e.id)]
+  const rank = new Map(target.map((id, i) => [id, i]))
+  const keep = settled(queue.map((e) => rank.get(e.id) ?? 0))
+  const staying = new Set(queue.filter((_, i) => keep.has(i)).map((e) => e.id))
+  for (const [at, id] of target.entries()) {
+    if (staying.has(id)) continue
+    if (mine !== orders) return
+    const [moved] = queue.splice(queue.findIndex((e) => e.id === id), 1)
+    // Right after the song it now follows, which is already in place.
+    const to = at === 0 ? 0 : queue.findIndex((e) => e.id === target[at - 1]) + 1
+    queue.splice(to, 0, moved)
+    await PlayerQueue.reorderTrackInPlaylist(live(), moved.key, to)
+  }
 })
 
 export const musicEngine: MusicEngine = {
-  load,
-  clear,
-  insert: guarded(async (tracks, index) => {
-    if (playlist === null) return load(tracks, { paused: true })
+  load: serial(startQueue, true),
+  clear: serial(emptyQueue, true),
+  insert: serial(async (tracks, index) => {
+    if (playlist === null) return startQueue(tracks, { paused: true })
     const added = tracks.map((track) => ({ ...track, key: track.id }))
     queue.splice(index, 0, ...added)
     await PlayerQueue.addTracksToPlaylist(playlist, added.map(item), index)
   }),
-  remove: guarded(async (ids) => {
+  remove: serial(async (ids) => {
     const gone = queue.filter((e) => ids.includes(e.id))
     queue = queue.filter((e) => !ids.includes(e.id))
-    if (queue.length === 0) return clear()
+    if (queue.length === 0) return emptyQueue()
     await PlayerQueue.removeTracksFromPlaylist(live(), gone.map((e) => e.key))
   }),
-  arrange: guarded(async (ids) => {
-    for (const [index, id] of ids.entries()) {
-      const from = queue.findIndex((e) => e.id === id)
-      if (from === -1 || from === index) continue
-      const [moved] = queue.splice(from, 1)
-      queue.splice(index, 0, moved)
-      await PlayerQueue.reorderTrackInPlaylist(live(), moved.key, index)
-    }
-  }),
-  setVolumes: guarded(async (volumes) => {
+  arrange: (ids) => arrange(ids, ++orders),
+  setVolumes: serial(async (volumes) => {
     queue.forEach((e) => (e.volume = volumes[e.id] ?? e.volume))
     const playing = queue.find((e) => e.id === current)
     if (playing && volumes[playing.id] !== undefined) setLevel(playing.volume, fadeTime)
   }),
-  setFavourites: guarded(async (favourites) => {
+  setFavourites: serial(async (favourites) => {
     for (const e of queue.filter((e) => favourites[e.id] !== undefined)) {
       e.favourite = favourites[e.id]
       showFavourite(e)
     }
   }),
-  replaceSources: guarded(async (sources) => {
+  replaceSources: serial(async (sources) => {
     const changed = queue.filter((e) => sources[e.id] !== undefined && sources[e.id] !== e.source)
     changed.forEach((e) => {
       e.source = sources[e.id]
@@ -244,7 +288,7 @@ export const musicEngine: MusicEngine = {
     })
     const stuck = changed.find((e) => e.id === failed)
     await TrackPlayer.updateTracks(changed.filter((e) => e !== stuck).map(item))
-    if (stuck === undefined) return
+    if (stuck === undefined || !queue.includes(stuck)) return
     // The library keeps the address of the track it is on, so the failed one comes back under a fresh id right after itself and takes its place.
     const old = stuck.key
     stuck.key = `${stuck.id}~${++generation}`
@@ -253,19 +297,19 @@ export const musicEngine: MusicEngine = {
     showFavourite(stuck)
     await PlayerQueue.removeTracksFromPlaylist(live(), [old])
   }),
-  play: guarded(() => TrackPlayer.play()),
-  pause: guarded(() => TrackPlayer.pause()),
-  seek: guarded((seconds) => TrackPlayer.seek(Math.max(0, seconds))),
-  next: guarded(() => TrackPlayer.skipToNext()),
-  previous: guarded(() => TrackPlayer.skipToPrevious()),
-  skipTo: guarded(async (id) => {
+  play: serial(() => TrackPlayer.play()),
+  pause: serial(() => TrackPlayer.pause()),
+  seek: serial((seconds) => TrackPlayer.seek(Math.max(0, seconds))),
+  next: serial(() => TrackPlayer.skipToNext()),
+  previous: serial(() => TrackPlayer.skipToPrevious()),
+  skipTo: serial(async (id) => {
     const index = queue.findIndex((e) => e.id === id)
     if (index === -1) return
     // Asked for again, a song that failed may fail again and say so.
     reported.delete(id)
     await TrackPlayer.skipToIndex(index)
   }),
-  setRepeat: guarded((mode) => TrackPlayer.setRepeatMode(repeats[mode])),
+  setRepeat: serial((mode) => TrackPlayer.setRepeatMode(repeats[mode])),
   subscribe: (events) => {
     listeners.add(events)
     return () => void listeners.delete(events)
