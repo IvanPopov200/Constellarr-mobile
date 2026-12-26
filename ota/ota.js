@@ -106,8 +106,9 @@ async function offer(folder, platform, runtimeVersion, id, createdAt, answer) {
   fs.writeFileSync(file, answer);
   for (const name of [`${createdAt.replace(/\D/g, '')}-${id}`, 'current'])
     upload('--cache-control=no-store', `--content-type=multipart/mixed; boundary=${boundary}`, file, `${bucket}/updates/${platform}/${runtimeVersion}/${name}`);
-  const response = await fetch(url, { headers: { 'expo-protocol-version': '1', 'expo-platform': platform, 'expo-runtime-version': runtimeVersion } });
-  if ((await response.text()) !== answer) throw new Error(`${url} does not answer with the new file (HTTP ${response.status}).`);
+  const headers = { 'expo-protocol-version': '1', 'expo-platform': platform, 'expo-runtime-version': runtimeVersion };
+  const served = await fetch(url, { headers }).then((response) => response.text(), (error) => String(error.cause ?? error));
+  if (served !== answer) throw new Error(`Uploaded, so phones may already get it, but ${url} did not answer with the new file: ${served.slice(0, 200)}`);
 }
 
 async function publish(platform) {
