@@ -2,18 +2,16 @@ import type { ExploreCard, ExploreRow, TitleType } from '@/api/discovery'
 
 export type MediaFilter = 'all' | TitleType
 
-export type ServiceMeta = { name: string; color: string }
-
 export const streamingServices = {
-  netflix: { name: 'Netflix', color: '#e50914' },
-  'prime-video': { name: 'Prime Video', color: '#00a8e1' },
-  'disney-plus': { name: 'Disney+', color: '#3b82f6' },
-  max: { name: 'HBO Max', color: '#a855f7' },
-  'apple-tv': { name: 'Apple TV+', color: '#f5f5f7' },
-  hulu: { name: 'Hulu', color: '#1ce783' },
-  'paramount-plus': { name: 'Paramount+', color: '#2563eb' },
-  peacock: { name: 'Peacock', color: '#facc15' },
-} as const satisfies Record<string, ServiceMeta>
+  netflix: 'Netflix',
+  'prime-video': 'Prime Video',
+  'disney-plus': 'Disney+',
+  max: 'HBO Max',
+  'apple-tv': 'Apple TV+',
+  hulu: 'Hulu',
+  'paramount-plus': 'Paramount+',
+  peacock: 'Peacock',
+} as const
 
 export type StreamingServiceId = keyof typeof streamingServices
 export type StreamingRow = ExploreRow & { id: StreamingServiceId }
@@ -22,7 +20,7 @@ const standardRows = new Set(['trending-week', 'trending-day', 'popular-movies',
 
 export const cardKey = (card: Pick<ExploreCard, 'mediaType' | 'tmdbId'>) => `${card.mediaType}-${card.tmdbId}`
 
-export const isStreamingRow = (id: string): id is StreamingServiceId => Object.hasOwn(streamingServices, id)
+const isStreamingRow = (id: string): id is StreamingServiceId => Object.hasOwn(streamingServices, id)
 
 export function uniqueCards(cards: ExploreCard[]): ExploreCard[] {
   const seen = new Set<string>()

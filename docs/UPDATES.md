@@ -19,9 +19,9 @@ settings in `app.json`, and the signing certificate. Version and build numbers,
 npm scripts, and `.gitignore` are left out (`fingerprint.config.js`). Linux and
 macOS give the same fingerprint for this project (checked 2026-12-26).
 
-The **Account** sheet, behind the initials on Home, shows the installed build under "App version" and the date
-and commit of the running update under "Downloaded update". "None" means the app
-runs the code it was installed with. `Constants.expoConfig` describes the running
+The **Account** sheet, behind the initials on Home, shows the installed build
+under "App version" and the date and commit of the running update under
+"Downloaded update". "None" means the app runs the code it was installed with. `Constants.expoConfig` describes the running
 update, not the installed build; read the build from `expo-application`.
 
 ## Over the air or store build

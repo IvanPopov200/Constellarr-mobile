@@ -88,7 +88,7 @@ export function StreamingHub({ rows }: { rows: StreamingRow[] }) {
   return (
     <View style={styles.hub}>
       <SectionHeader title="Top on streaming" />
-      {rows.length > 1 && <ChipRow options={rows.map((row) => ({ value: row.id as string, label: streamingServices[row.id].name }))} value={active.id} onChange={setChosen} />}
+      {rows.length > 1 && <ChipRow options={rows.map((row) => ({ value: row.id as string, label: streamingServices[row.id] }))} value={active.id} onChange={setChosen} />}
       <Rail key={active.id} row={{ ...active, title: '' }} />
     </View>
   )

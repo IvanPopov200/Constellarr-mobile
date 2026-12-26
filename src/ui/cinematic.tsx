@@ -12,7 +12,7 @@ import { SectionHeader } from '@/ui/section-header'
 import { toneColor, type Status } from '@/ui/status'
 import { Text } from '@/ui/text'
 
-export const railPosterWidth = 132
+const railPosterWidth = 132
 
 const scrims = {
   hero: 'linear-gradient(180deg, rgba(10,10,11,0.28) 0%, rgba(10,10,11,0) 24%, rgba(10,10,11,0) 46%, rgba(10,10,11,0.72) 76%, #0a0a0b 100%)',
@@ -41,10 +41,10 @@ export function BackdropArtwork({ backdrop, poster, width, scrim = 'hero' }: { b
   )
 }
 
-// Horizontal row of selectable pill chips (for filters or genre/keyword tags).
-export function ChipRow<T extends string>({ options, value, onChange, bleed = true }: { options: { value: T; label: string; count?: number }[]; value: T; onChange: (value: T) => void; bleed?: boolean }) {
+// Filters in a row that runs off both edges of the screen, one chosen at a time.
+export function ChipRow<T extends string>({ options, value, onChange }: { options: { value: T; label: string; count?: number }[]; value: T; onChange: (value: T) => void }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed && styles.bleed} contentContainerStyle={[styles.chipRow, bleed && styles.chipRowBleed]}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={styles.chipRow}>
       {options.map((option) => {
         const selected = option.value === value
         return (
@@ -141,8 +141,7 @@ const styles = StyleSheet.create({
   liveDot: { width: 6, height: 6, borderRadius: 3 },
   figures: { fontVariant: ['tabular-nums'] },
   bleed: { marginHorizontal: -space.lg },
-  chipRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  chipRowBleed: { paddingHorizontal: space.lg },
+  chipRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',

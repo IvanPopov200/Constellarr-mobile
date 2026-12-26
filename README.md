@@ -1,7 +1,7 @@
 # Constellarr mobile
 
 The Android and iOS app for [Constellarr](https://github.com/IvanPopov200/Constellarr):
-your library, downloads, requests, and calendar on a phone, with a built-in
+your films, series, music, downloads, and requests on a phone, with a built-in
 player that opens the files a self-hosted library actually holds.
 
 Built with Expo and React Native. Playback uses libVLC; see
