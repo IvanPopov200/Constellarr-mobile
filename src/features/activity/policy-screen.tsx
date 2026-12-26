@@ -283,7 +283,7 @@ function PolicyEditor({ snapshot, canEdit }: { snapshot: TransferPolicy; canEdit
             accessibilityLabel="Weekly schedule"
             value={draft.scheduleEnabled}
             disabled={!canEdit}
-            trackColor={{ false: colors.secondary, true: colors.signal }}
+            trackColor={{ false: colors.secondary, true: colors.success }}
             thumbColor={colors.foreground}
             onValueChange={(scheduleEnabled) => change({ ...draft, scheduleEnabled, timezone: scheduleEnabled ? autoTimezone : draft.timezone })}
           />
@@ -302,7 +302,7 @@ function PolicyEditor({ snapshot, canEdit }: { snapshot: TransferPolicy; canEdit
               />
               {canEdit && localTz && draft.timezone !== localTz ? (
                 <Pressable onPress={() => change({ ...draft, timezone: localTz })} style={({ pressed }) => [styles.inlineLink, pressed && styles.pressed]}>
-                  <Text variant="label" tone="signal">
+                  <Text variant="label" style={styles.link}>
                     Use {localTz}
                   </Text>
                 </Pressable>
@@ -618,6 +618,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   switchBody: { flex: 1, gap: 2 },
+  link: { fontWeight: '600' },
   inlineLink: { alignSelf: 'flex-start', paddingVertical: space.xs },
   presets: { gap: space.sm },
   windows: { gap: space.md },

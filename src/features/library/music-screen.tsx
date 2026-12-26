@@ -8,7 +8,7 @@ import { AlbumFinds, RequestAlbum } from '@/features/library/album-request'
 import { AlbumShelf, useShelf, type Shelved } from '@/features/library/album-shelf'
 import { AlbumTile } from '@/features/library/album-tile'
 import { albumCount, albumStatus, downloadedAlbumIds, favouriteMusic, missingAlbums, musicItems } from '@/features/library/music'
-import { PlayControls, useAlbumSongs, useMusicActions } from '@/features/library/music-play'
+import { PlayControls, useAlbumSongs, useMusicActions, type MusicActions } from '@/features/library/music-play'
 import { useFavouriteItems } from '@/player'
 import { useApi, useSession } from '@/session/session'
 import { colors, space } from '@/theme/tokens'
@@ -63,6 +63,8 @@ function Music() {
         })
       : fresh.slice(0, shelved).map(({ album }) => ({ album, note: `${album.artistName} · New in your library` }))
   const [chosen, choose] = useShelf(shelf.length)
+  // Of the tab, not of the album in front, so swiping on does not call off a start that is still loading.
+  const actions = useMusicActions()
   const searching = search !== undefined
   const refresh = () => Promise.all([artists.refetch(), queries.invalidateQueries({ queryKey: ['playback', 'recent'] }), queries.invalidateQueries({ queryKey: ['recommendations', 'music'] })])
 
@@ -87,7 +89,7 @@ function Music() {
               {shelf.length > 0 && (
                 <View style={styles.lead}>
                   <AlbumShelf albums={shelf} chosen={chosen} onChoose={choose} />
-                  <Chosen key={shelf[chosen].album.id} {...shelf[chosen]} />
+                  <Chosen {...shelf[chosen]} actions={actions} />
                 </View>
               )}
               <Collection library={library} />
@@ -102,8 +104,7 @@ function Music() {
   )
 }
 
-function Chosen({ album, note }: Shelved) {
-  const actions = useMusicActions()
+function Chosen({ album, note, actions }: Shelved & { actions: MusicActions }) {
   const songs = useAlbumSongs()
   return (
     <>

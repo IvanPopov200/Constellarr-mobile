@@ -101,7 +101,7 @@ export function CalendarScreen() {
           return (
             <View style={styles.dayHeader}>
               {isToday && <View style={styles.todayDot} />}
-              <Text variant="heading" tone={isToday ? 'signal' : 'foreground'} accessibilityRole="header" numberOfLines={1}>
+              <Text variant="heading" accessibilityRole="header" numberOfLines={1}>
                 {dayLabel(section.day, today)}
               </Text>
             </View>
@@ -177,7 +177,7 @@ const styles = StyleSheet.create({
   block: { gap: space.md, paddingVertical: space.md },
   today: { color: colors.foreground, fontWeight: '600' },
   dayHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: colors.background, paddingTop: space.lg, paddingBottom: space.sm },
-  todayDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.signal },
+  todayDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.foreground },
   detail: { flexDirection: 'row', alignItems: 'center', gap: space.xs + 2, minWidth: 0 },
   dot: { width: 6, height: 6, borderRadius: 3 },
   detailText: { flexShrink: 1, fontVariant: ['tabular-nums'] },

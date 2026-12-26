@@ -90,7 +90,7 @@ export function TransferRow({ transfer, onAction, busyAction = null }: Props) {
                 ios={quickToggle === 'resume' ? 'play.fill' : 'pause.fill'}
                 android={quickToggle === 'resume' ? 'play_arrow' : 'pause'}
                 size={16}
-                tone={quickToggle === 'resume' ? 'signal' : 'mutedForeground'}
+                tone={quickToggle === 'resume' ? 'foreground' : 'mutedForeground'}
               />
             )}
           </Pressable>
