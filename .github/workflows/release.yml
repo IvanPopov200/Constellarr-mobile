@@ -39,7 +39,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: node ota/ota.js prepare ${{ matrix.platform }} "$RUNNER_TEMP/update" $AUDIENCE
+      - run: node ota/ota.js prepare ${{ matrix.platform }} "$RUNNER_TEMP/update/${{ matrix.platform }}" $AUDIENCE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-${{ matrix.platform }}
@@ -64,6 +64,8 @@ jobs:
         with:
           pattern: update-*
           path: ${{ runner.temp }}/updates
+          # A single artifact is always unpacked straight into path, so each brings its own platform folder.
+          merge-multiple: true
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
