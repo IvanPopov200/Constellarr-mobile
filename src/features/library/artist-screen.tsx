@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams } from 'expo-router'
-import { StyleSheet, View, useWindowDimensions } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
 import { artistPlayback, artist as loadArtist, type Artist } from '@/api/music'
@@ -13,6 +13,7 @@ import { useApi } from '@/session/session'
 import { space } from '@/theme/tokens'
 import { Avatar } from '@/ui/avatar'
 import { EmptyState } from '@/ui/empty-state'
+import { usePageSize } from '@/ui/page'
 import { posterGrid } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
 import { Screen } from '@/ui/screen'
@@ -22,7 +23,7 @@ import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 
 function ArtistView({ artist }: { artist: Artist }) {
-  const { width, gap } = posterGrid(useWindowDimensions().width)
+  const { width, gap } = posterGrid(usePageSize().width)
   const client = useApi()
   const detail = useAlbumDetail()
   const actions = useMusicActions()

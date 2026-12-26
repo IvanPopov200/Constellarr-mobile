@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Stack, useRouter } from 'expo-router'
 import { useState, type ReactNode } from 'react'
-import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
 import { needs } from '@/api/jellyfin'
@@ -21,6 +21,7 @@ import { formatClock } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { ListItem, ListRow } from '@/ui/list'
 import { useArtists } from '@/ui/music-library'
+import { usePageSize } from '@/ui/page'
 import { Poster, posterGrid } from '@/ui/poster'
 import { ErrorState } from '@/ui/query-view'
 import { routes } from '@/ui/routes'
@@ -44,7 +45,7 @@ export function FavouritesScreen() {
   const music = useMusic()
   const actions = useMusicActions()
   const supported = usePlaybackSupported('music')
-  const { columns, width, gap } = posterGrid(useWindowDimensions().width)
+  const { columns, width, gap } = posterGrid(usePageSize().width)
   const { query, show } = useFavouriteItems(supported === 'supported')
   const held = useQuery({ queryKey: ['music', 'playback'], queryFn: ({ signal }) => musicPlayback(client, signal), enabled: supported === 'supported' })
   const sources = [query, held, artists] as const

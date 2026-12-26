@@ -1,11 +1,12 @@
 import { useRouter } from 'expo-router'
 import { useState, type ReactNode } from 'react'
-import { Pressable, StyleSheet, useWindowDimensions } from 'react-native'
+import { Pressable, StyleSheet } from 'react-native'
 import Animated, { interpolate, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useScrollOffset, type SharedValue } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
 import { coverPath, type Album } from '@/api/music'
 import { radius, space } from '@/theme/tokens'
+import { usePageSize } from '@/ui/page'
 import { Poster } from '@/ui/poster'
 import { routes } from '@/ui/routes'
 
@@ -15,8 +16,8 @@ export type Shelved = { album: Album; note: string }
 // tapping the middle one opens it.
 export function AlbumShelf({ albums, chosen, onChoose }: { albums: Shelved[]; chosen: number; onChoose: (index: number) => void }) {
   const router = useRouter()
-  const { width } = useWindowDimensions()
-  const cover = Math.min(320, Math.round(width * 0.585))
+  const { width, height } = usePageSize()
+  const cover = Math.round(Math.min(320, height * 0.5, width * 0.585))
   const step = Math.round(cover * 0.8)
   const shelf = useAnimatedRef<Animated.ScrollView>()
   const offset = useScrollOffset(shelf)

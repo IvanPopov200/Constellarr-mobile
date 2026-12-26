@@ -24,5 +24,5 @@ export const floatingHeader: Options = {
   headerStyle: { backgroundColor: 'transparent' },
   headerLargeTitle: false,
   headerTitle: '',
-  headerBackground: () => <TopFade height={96} />,
+  headerBackground: () => <TopFade height="100%" />,
 }

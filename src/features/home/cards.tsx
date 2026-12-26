@@ -96,7 +96,7 @@ export function NeedsLine({ waiting }: { waiting: NeedsYou }) {
   return (
     <Pressable accessibilityRole="button" accessibilityHint="Opens Activity" onPress={() => router.navigate(routes.activity)} style={({ pressed }) => [styles.needs, pressed && styles.pressed]}>
       <View style={styles.dot} />
-      <Text numberOfLines={1} style={styles.needsText}>
+      <Text numberOfLines={2} style={styles.needsText}>
         {headline(waiting)}
       </Text>
       <Text variant="label" tone="mutedForeground" style={styles.review}>
@@ -173,6 +173,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: space.md,
     paddingHorizontal: space.lg,
+    paddingVertical: space.sm,
     borderRadius: radius.xl,
     backgroundColor: colors.card,
     borderWidth: StyleSheet.hairlineWidth,

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { ActivityIndicator, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
 import { album as loadAlbum, albumPlayback, coverPath, type Album } from '@/api/music'
@@ -20,6 +20,7 @@ import { FavouriteButton, FavouriteMark } from '@/ui/favourite-button'
 import { formatBytes, formatClock } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
+import { usePageSize } from '@/ui/page'
 import { usePlaybackSupported } from '@/ui/playback-support'
 import { Poster } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
@@ -94,7 +95,7 @@ function AlbumView({ album }: { album: Album }) {
   const router = useRouter()
   const client = useApi()
   const queries = useQueryClient()
-  const { width } = useWindowDimensions()
+  const { width, height } = usePageSize()
   const actions = useMusicActions()
   const write = can('library.write')
   const rows = trackRows(album)
@@ -130,7 +131,7 @@ function AlbumView({ album }: { album: Album }) {
     <>
       <Ambient cover={coverPath(album)} height={520} />
       <View style={styles.hero}>
-        <Poster src={coverPath(album)} title={album.title} kind="music" width={Math.min(300, Math.round(width * 0.6))} elevated rounded={radius.xl + 2} />
+        <Poster src={coverPath(album)} title={album.title} kind="music" width={Math.round(Math.min(300, height * 0.5, width * 0.6))} elevated rounded={radius.xl + 2} />
         <View style={styles.heading}>
           <Text variant="mediaTitle" accessibilityRole="header" style={styles.title}>
             {album.title}

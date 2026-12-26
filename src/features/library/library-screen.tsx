@@ -1,7 +1,7 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
-import { FlatList, Pressable, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native'
 
 import { useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
@@ -11,6 +11,7 @@ import { Callout } from '@/ui/callout'
 import { ChipRow } from '@/ui/cinematic'
 import { EmptyState } from '@/ui/empty-state'
 import { describeError } from '@/ui/errors'
+import { usePageSize } from '@/ui/page'
 import { Poster, posterGrid } from '@/ui/poster'
 import { ProgressBar } from '@/ui/progress'
 import { QueryView } from '@/ui/query-view'
@@ -69,7 +70,7 @@ function Grid({ kind, onKind, source, cards, percents }: GridProps) {
   const [arranging, setArranging] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const inset = useTopInset('none')
-  const { columns, width } = posterGrid(useWindowDimensions().width, gap)
+  const { columns, width } = posterGrid(usePageSize().width, gap)
   const noun = kind === 'movie' ? 'movies' : 'series'
   const searchLabel = kind === 'movie' ? 'Search movies' : 'Search TV'
   const visible = cards ? arrange(cards, { query: query ?? '', filter, sort }) : []

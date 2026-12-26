@@ -1,6 +1,6 @@
 import { HeaderHeightContext } from 'expo-router/react-navigation'
 import { use, useState, type ReactNode } from 'react'
-import { Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
+import { Platform, RefreshControl, ScrollView, StyleSheet, View, type DimensionValue } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { colors, space } from '@/theme/tokens'
@@ -25,7 +25,7 @@ export function useBleed() {
 }
 
 // Keeps the clock and floating buttons legible over whatever scrolls under them.
-export function TopFade({ height }: { height?: number }) {
+export function TopFade({ height }: { height?: DimensionValue }) {
   const { top } = useSafeAreaInsets()
   return <View pointerEvents="none" style={[styles.fade, { height: height ?? top }]} />
 }

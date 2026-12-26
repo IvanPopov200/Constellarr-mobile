@@ -1,5 +1,6 @@
 import { Stack } from 'expo-router'
 import { StyleSheet, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { MusicBar } from '@/features/music/mini-player'
 import { colors } from '@/theme/tokens'
@@ -27,9 +28,11 @@ const artworkPages = ['movies/[id]', 'tv/[id]', 'tv/[id]/episode/[episodeId]', '
 // Detail screens name themselves with <Stack.Screen options={{ title }} /> once their data loads. A tab's root draws its own title.
 export default function TabStack({ segment }: { segment: string }) {
   const root = roots[segment]
-  // The music bar sits under the stack rather than over it, so every screen's content ends above it.
+  const { left, right } = useSafeAreaInsets()
+  // The music bar sits under the stack rather than over it, so every screen's content ends above it. The sides stay clear of a
+  // camera cut-out, as usePageSize counts on.
   return (
-    <View style={styles.tab}>
+    <View style={[styles.tab, { paddingLeft: left, paddingRight: right }]}>
       <Stack screenOptions={stackOptions}>
         <Stack.Screen name={root.name} options={{ title: root.title, headerShown: false }} />
         {artworkPages.map((name) => (

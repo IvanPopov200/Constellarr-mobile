@@ -1,7 +1,7 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import { Stack } from 'expo-router'
 import { useState, type ReactNode } from 'react'
-import { FlatList, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { FlatList, RefreshControl, StyleSheet, View } from 'react-native'
 
 import type { Album, Artist } from '@/api/music'
 import { AlbumTile } from '@/features/library/album-tile'
@@ -15,6 +15,7 @@ import { EmptyState } from '@/ui/empty-state'
 import { describeError } from '@/ui/errors'
 import { ListItem, ListRow } from '@/ui/list'
 import { useArtists } from '@/ui/music-library'
+import { usePageSize } from '@/ui/page'
 import { posterGrid } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
 import { routes } from '@/ui/routes'
@@ -56,7 +57,7 @@ export function AlbumsScreen() {
   const [show, setShow] = useState<Show>('albums')
   const [search, setSearch] = useState('')
   const refreshControl = useRefresh(query)
-  const { columns, width, gap } = posterGrid(useWindowDimensions().width)
+  const { columns, width, gap } = posterGrid(usePageSize().width)
   const library = query.data ?? []
   return (
     <>

@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
-import { Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native'
+import { Pressable, StyleSheet, TextInput, View } from 'react-native'
 
 import type { Movie } from '@/api/movies'
 import { tonightAvailable, watchTonight, type TonightInput, type TonightPick } from '@/api/recommendations'
@@ -13,6 +13,7 @@ import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
 import { describeError } from '@/ui/errors'
 import { Icon } from '@/ui/icon'
+import { usePageSize } from '@/ui/page'
 import { Poster } from '@/ui/poster'
 import { routes } from '@/ui/routes'
 import { SectionHeader } from '@/ui/section-header'
@@ -68,7 +69,7 @@ function PickCard({ pick, canPlay, wide }: { pick: TonightPick; canPlay: boolean
 export function WatchTonight({ movies, series }: { movies: Movie[]; series: Series[] }) {
   const client = useApi()
   const { user, connection } = useSession()
-  const { width } = useWindowDimensions()
+  const { width } = usePageSize()
   const hasReady = movies.some((movie) => bestFile(movie.files) !== null) || series.some((show) => show.downloaded > 0)
   const availability = useQuery({
     queryKey: ['recommendations', 'ai-status', user?.id],

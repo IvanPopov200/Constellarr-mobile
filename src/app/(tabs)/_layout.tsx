@@ -22,7 +22,7 @@ export default function TabsLayout() {
   const { count } = useNeedsYou().waiting
   const settled = useSettledBar()
   return (
-    <NativeTabs backgroundColor={colors.background} tintColor={colors.foreground} badgeBackgroundColor={colors.signal} badgeTextColor={colors.primaryForeground} labelStyle={{ color: colors.mutedForeground }}>
+    <NativeTabs backgroundColor={colors.background} tintColor={colors.foreground} indicatorColor={colors.accent} labelVisibilityMode="labeled" badgeBackgroundColor={colors.signal} badgeTextColor={colors.primaryForeground} labelStyle={{ color: colors.mutedForeground }}>
       {usesAccessory && queued ? (
         <NativeTabs.BottomAccessory>
           <MusicAccessory />

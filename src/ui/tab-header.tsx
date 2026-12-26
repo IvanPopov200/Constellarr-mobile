@@ -9,7 +9,7 @@ export function TabHeader({ title, children }: { title: ReactNode; children?: Re
   return (
     <View style={styles.header}>
       {typeof title === 'string' ? (
-        <Text variant="pageTitle" accessibilityRole="header" numberOfLines={1} style={styles.title}>
+        <Text variant="pageTitle" accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.4} style={styles.title}>
           {title}
         </Text>
       ) : (

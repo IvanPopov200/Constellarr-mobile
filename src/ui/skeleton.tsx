@@ -1,7 +1,8 @@
-import { StyleSheet, View, useWindowDimensions, type DimensionValue } from 'react-native'
+import { StyleSheet, View, type DimensionValue } from 'react-native'
 
 import { colors, radius, space } from '@/theme/tokens'
 import { List } from '@/ui/list'
+import { usePageSize } from '@/ui/page'
 import { posterGrid } from '@/ui/poster'
 import { Pulse } from '@/ui/pulse'
 
@@ -30,7 +31,7 @@ export function SkeletonRows({ rows = 4, label = 'Loading' }: { rows?: number; l
 
 // Stands in for a poster grid laid out by posterGrid(); square for album art.
 export function SkeletonPosters({ count = 9, square = false, label = 'Loading' }: { count?: number; square?: boolean; label?: string }) {
-  const { columns, width, gap } = posterGrid(useWindowDimensions().width)
+  const { columns, width, gap } = posterGrid(usePageSize().width)
   return (
     <View style={[styles.grid, { columnGap: gap }]} accessible accessibilityLabel={label} accessibilityState={{ busy: true }}>
       {Array.from({ length: Math.ceil(count / columns) * columns }, (_, index) => (

@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
-import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { Pressable, StyleSheet, View } from 'react-native'
 
 import type { ExploreCard } from '@/api/discovery'
 import { cardKey, leading, streamingServices, type StreamingRow } from '@/features/explore/explore-model'
@@ -11,6 +11,7 @@ import { useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { BackdropArtwork, ChipRow, MediaRail } from '@/ui/cinematic'
+import { usePageSize } from '@/ui/page'
 import { posterGrid } from '@/ui/poster'
 import { SectionHeader } from '@/ui/section-header'
 import { StatusLabel } from '@/ui/status'
@@ -22,13 +23,14 @@ const cardMeta = (card: ExploreCard) => [card.year ? String(card.year) : null, c
 export function FeatureCard({ card }: { card: ExploreCard }) {
   const router = useRouter()
   const { can } = useSession()
-  const width = useWindowDimensions().width - space.lg * 2
+  const screen = usePageSize()
+  const width = screen.width - space.lg * 2
   const status = cardStatus(card)
   const open = () => router.push(cardHref(card))
   return (
     <View style={styles.feature}>
       <Pressable accessibilityRole="button" accessibilityLabel={[card.title, cardMeta(card), status?.label].filter(Boolean).join(', ')} onPress={open} style={({ pressed }) => pressed && styles.pressed}>
-        <View style={{ height: Math.min(360, Math.round(width * 0.6)) }}>
+        <View style={{ height: Math.round(Math.min(360, screen.height * 0.5, width * 0.6)) }}>
           <BackdropArtwork backdrop={card.backdrop} poster={card.poster} width={width} scrim="card" />
         </View>
       </Pressable>
@@ -53,7 +55,7 @@ export function FeatureCard({ card }: { card: ExploreCard }) {
 
 export function LandscapeRail({ title, cards }: { title: string; cards: ExploreCard[] }) {
   const router = useRouter()
-  const { width } = useWindowDimensions()
+  const { width } = usePageSize()
   const cardWidth = Math.min(280, Math.max(212, Math.round(width * 0.62)))
   return (
     <MediaRail
@@ -95,7 +97,7 @@ export function StreamingHub({ rows }: { rows: StreamingRow[] }) {
 }
 
 export function FilteredGrid({ cards }: { cards: ExploreCard[] }) {
-  const { width, gap } = posterGrid(useWindowDimensions().width)
+  const { width, gap } = posterGrid(usePageSize().width)
   const lead = leading(cards)
   return (
     <>
