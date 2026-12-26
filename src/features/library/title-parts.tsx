@@ -80,7 +80,7 @@ export function FailedDownload({ reason, target, write }: { reason: string; targ
       <Callout tone="danger" title="Download failed">
         {reason || 'The download could not complete.'}
       </Callout>
-      {write && <Button label="Choose another release" variant="outline" pill onPress={() => router.push(routes.manage(target, { releases: true }))} />}
+      {write && <Button label="Choose another release" variant="outline" onPress={() => router.push(routes.manage(target, { releases: true }))} />}
     </View>
   )
 }
@@ -99,7 +99,6 @@ export function PlayButton({ target, title, label = '', watched }: { target: Pla
       <Button
         label={`${[verb, label].filter(Boolean).join(' ')}${left ? `, ${left}` : ''}`}
         accessibilityLabel={`${verb} ${title}`}
-        pill
         icon={<Icon ios="play.fill" android="play_arrow" size={15} tone="primaryForeground" />}
         busy={supported === undefined}
         disabled={supported !== 'supported'}

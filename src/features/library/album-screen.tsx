@@ -161,7 +161,7 @@ function AlbumView({ album }: { album: Album }) {
           }
         />
       )}
-      {absent && (write ? <Button label="Choose a release" pill onPress={() => router.push(routes.manage(target, { releases: true }))} /> : <RequestAlbum album={album} size="md" />)}
+      {absent && (write ? <Button label="Choose a release" onPress={() => router.push(routes.manage(target, { releases: true }))} /> : <RequestAlbum album={album} size="md" />)}
       {album.status === 'failed' && <FailedDownload reason={failureText(album.error)} target={target} write={write} />}
       <Tracks album={album} songs={songs} actions={actions} />
       <ManageRow target={target} write={write} title={onDisk ? 'In your library' : 'Not in your library yet'} note={onDisk ? [album.format.toUpperCase(), album.size > 0 && formatBytes(album.size)].filter(Boolean).join(' · ') : status.label} />

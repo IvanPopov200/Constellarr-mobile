@@ -244,7 +244,7 @@ export function Recommendations({ scope, empty }: { scope: Scope; empty?: ReactN
                   ? 'No active album picks right now. Generate a fresh batch tailored to your music library.'
                   : 'No active picks right now. Generate a fresh batch tailored to your library.'}
               </Text>
-              <Button label="Generate picks" size="sm" variant="outline" pill busy={refresh.isPending} onPress={() => refresh.mutate()} />
+              <Button label="Generate picks" size="sm" variant="outline" busy={refresh.isPending} onPress={() => refresh.mutate()} />
             </View>
           )}
         </View>

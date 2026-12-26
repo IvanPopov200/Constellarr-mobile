@@ -60,7 +60,6 @@ export function WatchHero({ item, paused, imdbId, top }: { item: JellyfinItem; p
           <Button
             label={play ? (paused ? 'Resume' : 'Play') : page ? 'Open in library' : 'Open in Jellyfin'}
             accessibilityLabel={`${paused ? 'Resume' : 'Play'} ${item.title}`}
-            pill
             disabled={!open}
             icon={play ? <Icon ios="play.fill" android="play_arrow" size={15} tone="primaryForeground" /> : undefined}
             onPress={open}
@@ -83,7 +82,7 @@ export function ArrivalHero({ arrival, top }: { arrival: Arrival; top: ReactNode
       </Text>
       <View style={styles.heroActions}>
         <View style={styles.grow}>
-          <Button label={arrival.kind === 'music' ? 'Open album' : 'Open'} accessibilityLabel={`Open ${arrival.title}`} pill onPress={() => router.push(arrival.href)} />
+          <Button label={arrival.kind === 'music' ? 'Open album' : 'Open'} accessibilityLabel={`Open ${arrival.title}`} onPress={() => router.push(arrival.href)} />
         </View>
       </View>
     </Hero>

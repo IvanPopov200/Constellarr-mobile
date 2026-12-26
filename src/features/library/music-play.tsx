@@ -129,7 +129,6 @@ export function PlayControls({ title, actions, songs, note, accessory }: { title
           <Button
             label="Play"
             accessibilityLabel={`Play ${title}`}
-            pill
             icon={<Icon ios="play.fill" android="play_arrow" size={15} tone="primaryForeground" />}
             busy={supported === undefined || actions.pending === 'play'}
             disabled={unavailable}
@@ -141,7 +140,6 @@ export function PlayControls({ title, actions, songs, note, accessory }: { title
             label="Shuffle"
             accessibilityLabel={`Shuffle ${title}`}
             variant="glass"
-            pill
             icon={<Icon ios="shuffle" android="shuffle" size={15} />}
             busy={actions.pending === 'shuffle'}
             disabled={unavailable}

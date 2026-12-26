@@ -13,13 +13,13 @@ import { seasonScope } from '@/ui/request-status'
 import { routes } from '@/ui/routes'
 import { Text } from '@/ui/text'
 
-export function RequestButton({ card, seasons, compact = false, pill = false }: { card: ExploreCard; seasons?: TitleView['seasons']; compact?: boolean; pill?: boolean }) {
+export function RequestButton({ card, seasons, compact = false }: { card: ExploreCard; seasons?: TitleView['seasons']; compact?: boolean }) {
   const { can } = useSession()
   if (!canRequest(card, can)) return null
-  return <RequestForm key={`${card.mediaType}-${card.tmdbId}-${card.requestId}-${card.requestSeasons}`} card={card} seasons={seasons} compact={compact} pill={pill} />
+  return <RequestForm key={`${card.mediaType}-${card.tmdbId}-${card.requestId}-${card.requestSeasons}`} card={card} seasons={seasons} compact={compact} />
 }
 
-function RequestForm({ card, seasons, compact, pill }: { card: ExploreCard; seasons?: TitleView['seasons']; compact: boolean; pill: boolean }) {
+function RequestForm({ card, seasons, compact }: { card: ExploreCard; seasons?: TitleView['seasons']; compact: boolean }) {
   const client = useApi()
   const { can } = useSession()
   const queries = useQueryClient()
@@ -36,8 +36,6 @@ function RequestForm({ card, seasons, compact, pill }: { card: ExploreCard; seas
       <Button
         label="Choose seasons"
         size="sm"
-        pill={pill}
-        variant={pill ? 'primary' : 'outline'}
         onPress={() => router.push(routes.exploreTitle('tv', card.tmdbId))}
       />
     )
@@ -102,8 +100,6 @@ function RequestForm({ card, seasons, compact, pill }: { card: ExploreCard; seas
         label={expanding ? 'Expand request' : compact ? 'Request' : series && !picked ? 'Request whole series' : 'Request title'}
         {...(compact ? { accessibilityLabel: `Request ${card.title}` } : {})}
         size={compact ? 'sm' : 'md'}
-        pill={pill}
-        variant={compact && !pill ? 'outline' : 'primary'}
         disabled={unchanged}
         busy={busy}
         onPress={ask}

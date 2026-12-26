@@ -45,7 +45,7 @@ export function FeatureCard({ card }: { card: ExploreCard }) {
             </Text>
           )}
         </View>
-        {!card.libraryId && canRequest(card, can) ? <RequestButton card={card} compact pill /> : <Button label="Open" accessibilityLabel={`Open ${card.title}`} size="sm" pill variant="outline" onPress={open} />}
+        {!card.libraryId && canRequest(card, can) ? <RequestButton card={card} compact /> : <Button label="Open" accessibilityLabel={`Open ${card.title}`} size="sm" variant="outline" onPress={open} />}
       </View>
     </View>
   )

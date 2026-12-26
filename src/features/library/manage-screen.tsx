@@ -103,7 +103,7 @@ function ManageMovie({ movie }: { movie: Movie }) {
         can('library.write') &&
           releasesFold(
             state === 'upgrade' ? 'Find an upgrade' : best || state === 'failed' ? 'Choose another release' : 'Choose a release',
-            <ReleaseSearch label="Search" root="movies" search={() => searchMovieReleases(api, movie.id)} grab={(release) => grabMovieRelease(api, movie.id, release)} hasFiles={usableFiles(files).length > 0} autoSearch />,
+            <ReleaseSearch root="movies" search={() => searchMovieReleases(api, movie.id)} grab={(release) => grabMovieRelease(api, movie.id, release)} hasFiles={usableFiles(files).length > 0} />,
           ),
       ]}
     />
@@ -126,7 +126,7 @@ function ManageSeries({ series }: { series: Series }) {
         can('library.write') &&
           releasesFold(
             seriesState(series) === 'failed' ? 'Choose another whole-series release' : 'Choose a whole-series release',
-            <ReleaseSearch label="Search" root="tv" search={() => searchTvReleases(api, series.id, target)} grab={(release) => grabTvRelease(api, series.id, target, release)} hasFiles={series.downloaded > 0} autoSearch />,
+            <ReleaseSearch root="tv" search={() => searchTvReleases(api, series.id, target)} grab={(release) => grabTvRelease(api, series.id, target, release)} hasFiles={series.downloaded > 0} />,
           ),
       ]}
     />
@@ -155,15 +155,7 @@ function ManageSeason({ series, season, only }: { series: Series; season: number
           releasesFold(
             `${scope.some((episode) => episodeState(episode) === 'failed') ? 'Choose another' : 'Choose a'} ${name} release`,
             <>
-              <ReleaseSearch
-                key={target.episode}
-                label="Search"
-                root="tv"
-                search={() => searchTvReleases(api, series.id, target)}
-                grab={(release) => grabTvRelease(api, series.id, target, release)}
-                hasFiles={scope.some((episode) => usableFiles(episode.files).length > 0)}
-                autoSearch
-              />
+              <ReleaseSearch key={target.episode} root="tv" search={() => searchTvReleases(api, series.id, target)} grab={(release) => grabTvRelease(api, series.id, target, release)} hasFiles={scope.some((episode) => usableFiles(episode.files).length > 0)} />
               {focused && <Button label={`Search all of ${seasonLabel(season).toLowerCase()} instead`} size="sm" variant="glass" onPress={() => setNarrowed(false)} />}
             </>,
           ),
@@ -193,7 +185,7 @@ function ManageEpisode({ series, episode }: { series: Series; episode: Episode }
         can('library.write') &&
           releasesFold(
             state === 'upgrade' ? 'Find an upgrade' : best || state === 'failed' ? 'Choose another release' : 'Choose a release',
-            <ReleaseSearch label="Search" root="tv" search={() => searchTvReleases(api, series.id, target)} grab={(release) => grabTvRelease(api, series.id, target, release)} hasFiles={usableFiles(files).length > 0} autoSearch />,
+            <ReleaseSearch root="tv" search={() => searchTvReleases(api, series.id, target)} grab={(release) => grabTvRelease(api, series.id, target, release)} hasFiles={usableFiles(files).length > 0} />,
           ),
       ]}
     />
@@ -214,7 +206,7 @@ function ManageAlbum({ album }: { album: Album }) {
         can('library.write') &&
           releasesFold(
             album.size > 0 || album.status === 'failed' ? 'Choose another release' : 'Choose a release',
-            <ReleaseSearch label="Search" root="music" search={() => searchAlbum(api, album.id)} grab={(release) => grabRelease(api, album.id, release.id, !release.decision.allowed)} hasFiles={album.size > 0} autoSearch />,
+            <ReleaseSearch root="music" search={() => searchAlbum(api, album.id)} grab={(release) => grabRelease(api, album.id, release.id, !release.decision.allowed)} hasFiles={album.size > 0} />,
           ),
       ]}
     />

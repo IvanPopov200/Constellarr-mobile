@@ -10,11 +10,12 @@ export function EmptyState({ title, note, action }: { title: string; note?: stri
     <View style={styles.state}>
       <Text variant="heading">{title}</Text>
       {note ? <Text tone="mutedForeground">{note}</Text> : null}
-      {action}
+      {action ? <View style={styles.action}>{action}</View> : null}
     </View>
   )
 }
 
 const styles = StyleSheet.create({
   state: { gap: space.sm, alignItems: 'flex-start' },
+  action: { paddingTop: space.xs },
 })

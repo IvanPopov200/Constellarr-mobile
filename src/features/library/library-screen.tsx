@@ -3,7 +3,9 @@ import { useRouter } from 'expo-router'
 import { useState } from 'react'
 import { FlatList, Pressable, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native'
 
+import { useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
+import { NoAccess } from '@/ui/access'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
 import { ChipRow } from '@/ui/cinematic'
@@ -33,7 +35,9 @@ const kinds: { value: Kind; label: string }[] = [
 const gap = 10
 
 export function LibraryScreen() {
+  const { can } = useSession()
   const [kind, setKind] = useState<Kind>('movie')
+  if (!can('library.read')) return <NoAccess tab="Library" title="No films or series here" note="Your role doesn’t include the library. Ask an administrator to add it." />
   return kind === 'movie' ? <Movies onKind={setKind} /> : <Shows onKind={setKind} />
 }
 

@@ -177,7 +177,6 @@ function Missing({ library, played }: { library: Artist[]; played: string[] }) {
                   accessibilityLabel={`Choose a release of ${album.title}`}
                   size="sm"
                   variant="outline"
-                  pill
                   icon={<Icon ios="arrow.down.to.line" android="download" size={14} />}
                   onPress={() => router.push(routes.manage({ kind: 'album', id: album.id }, { releases: true }))}
                 />

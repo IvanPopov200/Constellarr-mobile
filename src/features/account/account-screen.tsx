@@ -41,7 +41,7 @@ export function AccountScreen() {
       },
     })
 
-  const profile = user ? [user.roles.join(', ') || 'No roles', user.jellyfinId && !user.jellyfinRemoved && 'Linked to Jellyfin'].filter(Boolean).join(' · ') : unreachable ? 'The server could not be reached' : 'Loading account…'
+  const profile = user ? [user.roles.map((role) => role.charAt(0).toUpperCase() + role.slice(1)).join(', ') || 'No roles', user.jellyfinId && !user.jellyfinRemoved && 'Linked to Jellyfin'].filter(Boolean).join(' · ') : unreachable ? 'The server could not be reached' : 'Loading account…'
   return (
     <Sheet title={user?.name ?? 'Account'} note={profile} leading={user ? <Avatar name={user.name} size={52} /> : undefined}>
       {user?.jellyfinRemoved ? (

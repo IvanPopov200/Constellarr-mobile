@@ -20,7 +20,9 @@ export function AlbumTile({ album, subtitle, width }: { album: Album; subtitle: 
       accessibilityLabel={`${album.title}, ${subtitle}, ${status.label}`}
       onPress={() => router.push(routes.album(album.id))}
       style={({ pressed }) => [styles.tile, { width }, pressed && styles.pressed]}>
-      <Poster src={coverPath(album)} title={album.title} kind="music" width={width} />
+      <View style={album.size === 0 && styles.absent}>
+        <Poster src={coverPath(album)} title={album.title} kind="music" width={width} />
+      </View>
       <View style={styles.text}>
         <Text variant="label" numberOfLines={1} style={styles.title}>
           {album.title}
@@ -37,6 +39,7 @@ export function AlbumTile({ album, subtitle, width }: { album: Album; subtitle: 
 const styles = StyleSheet.create({
   tile: { gap: space.sm },
   pressed: { opacity: 0.7 },
+  absent: { opacity: 0.5 },
   text: { gap: 2 },
   title: { fontSize: 13, fontWeight: '500' },
 })

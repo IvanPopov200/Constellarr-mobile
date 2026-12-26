@@ -57,7 +57,7 @@ function MovieDetail({ movie, progress }: { movie: Movie; progress?: number }) {
       {best ? (
         <PlayButton target={{ kind: 'movie', id: movie.id }} title={title} watched={progressOf(watching.data, movie.id)} />
       ) : (
-        write && (state === 'missing' || state === 'soon' || state === 'unmonitored') && <Button label="Choose a release" pill onPress={() => router.push(routes.manage(target, { releases: true }))} />
+        write && (state === 'missing' || state === 'soon' || state === 'unmonitored') && <Button label="Choose a release" onPress={() => router.push(routes.manage(target, { releases: true }))} />
       )}
       {state === 'failed' && <FailedDownload reason={failureText(movie.error)} target={target} write={write} />}
       <Plot text={metadata.plot} />

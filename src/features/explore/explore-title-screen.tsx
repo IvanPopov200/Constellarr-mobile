@@ -84,14 +84,14 @@ function TitlePage({ view, refetch }: { view: TitleView; refetch: () => Promise<
         status={cardStatus(card)}
         progress={card.libraryStatus === 'downloading' ? card.progress : undefined}
       />
-      {card.libraryId && <Button label="Open in library" pill onPress={() => router.push(cardHref(card))} />}
+      {card.libraryId && <Button label="Open in library" onPress={() => router.push(cardHref(card))} />}
       {card.requestId && can('requests.read') && (
         <List>
           <ListRow title="Your request" subtitle={[card.mediaType === 'tv' && seasonScope(card.requestSeasons), card.requestNote].filter(Boolean).join(' · ') || undefined} href={routes.request(card.requestId)} chevron wrap />
         </List>
       )}
       {card.imdbId ? (
-        <RequestButton card={card} seasons={view.seasons} pill />
+        <RequestButton card={card} seasons={view.seasons} />
       ) : !card.libraryId && can('requests.write') ? (
         <Callout tone="warning" title="No IMDb match">
           This title can be requested once TMDB lists its IMDb ID.

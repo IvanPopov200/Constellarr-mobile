@@ -35,7 +35,7 @@ export function RequestAlbum({ album, size = 'sm' }: { album: AlbumResult; size?
       },
     })
 
-  return <Button label={size === 'sm' ? 'Request' : 'Request album'} accessibilityLabel={`Request ${album.title}`} size={size} variant={size === 'sm' ? 'outline' : 'primary'} pill busy={submit.isPending} onPress={ask} />
+  return <Button label={size === 'sm' ? 'Request' : 'Request album'} accessibilityLabel={`Request ${album.title}`} size={size} variant={size === 'sm' ? 'outline' : 'primary'} busy={submit.isPending} onPress={ask} />
 }
 
 // What MusicBrainz finds for a search, through Constellarr, to request what the library does not have.

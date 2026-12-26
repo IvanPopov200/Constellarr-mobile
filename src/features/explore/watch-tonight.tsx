@@ -55,9 +55,9 @@ function PickCard({ pick, canPlay, wide }: { pick: TonightPick; canPlay: boolean
         ) : null}
         <View style={styles.pickActions}>
           {canPlay && pick.mediaType === 'movie' && (
-            <Button label="Play" accessibilityLabel={`Play ${pick.title}`} size="sm" pill icon={<Icon ios="play.fill" android="play_arrow" size={12} tone="primaryForeground" />} onPress={() => router.push(playerHref({ kind: 'movie', id: pick.libraryId }))} />
+            <Button label="Play" accessibilityLabel={`Play ${pick.title}`} size="sm" icon={<Icon ios="play.fill" android="play_arrow" size={12} tone="primaryForeground" />} onPress={() => router.push(playerHref({ kind: 'movie', id: pick.libraryId }))} />
           )}
-          <Button label="Details" variant="outline" size="sm" pill onPress={() => router.push(href)} />
+          <Button label="Details" variant="outline" size="sm" onPress={() => router.push(href)} />
         </View>
       </View>
     </Pressable>
@@ -122,7 +122,7 @@ export function WatchTonight({ movies, series }: { movies: Movie[]; series: Seri
             editable={!pick.isPending}
             style={styles.input}
           />
-          <Button label="Pick" size="sm" variant="outline" pill busy={pick.isPending} disabled={!prompt.trim()} onPress={describe} />
+          <Button label="Pick" size="sm" variant="outline" busy={pick.isPending} disabled={!prompt.trim()} onPress={describe} />
         </View>
       )}
 

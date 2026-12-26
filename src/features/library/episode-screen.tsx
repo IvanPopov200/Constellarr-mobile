@@ -53,7 +53,7 @@ function EpisodeDetail({ series, episode }: { series: Series; episode: Episode }
       {best ? (
         <PlayButton target={{ kind: 'episode', seriesId: series.id, episodeId: episode.id }} title={title} watched={progressOf(watching.data, series.id, episode.id)} />
       ) : (
-        write && (state === 'missing' || state === 'soon' || state === 'unmonitored') && <Button label="Choose a release" pill onPress={() => router.push(routes.manage(target, { releases: true }))} />
+        write && (state === 'missing' || state === 'soon' || state === 'unmonitored') && <Button label="Choose a release" onPress={() => router.push(routes.manage(target, { releases: true }))} />
       )}
       {state === 'failed' && <FailedDownload reason={failureText(episode.error)} target={target} write={write} />}
       <ManageRow target={target} write={write} title={best ? 'In your library' : 'Not in your library yet'} note={best ? [best.quality, formatBytes(best.size)].filter(Boolean).join(' · ') : 'Releases and history'} />

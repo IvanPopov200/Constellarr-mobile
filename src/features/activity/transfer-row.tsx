@@ -46,7 +46,8 @@ export function TransferRow({ transfer, onAction, busyAction = null }: Props) {
   const canWrite = can('downloads.write') && Boolean(onAction)
   const figures = liveFigures(transfer)
   const size = transfer.bytesTotal > 0 ? formatBytes(transfer.bytesTotal) : ''
-  const rightMeta = figures || size
+  // What a failure says matters more than how big it was.
+  const rightMeta = figures || (transfer.group === 'attention' ? '' : size)
   const chooseHref = transfer.group === 'attention' && transfer.link && can('library.read') && can('library.write') ? jobReleasesHref(transfer.link) : null
   const quickToggle: 'pause' | 'resume' | null =
     canWrite && transfer.group === 'active'
@@ -112,11 +113,10 @@ export function TransferRow({ transfer, onAction, busyAction = null }: Props) {
             <View style={styles.actions}>
               {chooseHref && (
                 <Button
-                  label="Choose another release"
+                  label="Choose another"
                   accessibilityLabel={`Choose another release for ${transfer.title}`}
                   variant="outline"
                   size="sm"
-                  icon={<Icon ios="magnifyingglass" android="search" size={14} tone="foreground" />}
                   onPress={(event) => {
                     event.stopPropagation()
                     router.push(chooseHref)
@@ -131,7 +131,6 @@ export function TransferRow({ transfer, onAction, busyAction = null }: Props) {
                   size="sm"
                   busy={busyAction === retryAction}
                   disabled={busyAction !== null && busyAction !== retryAction}
-                  icon={<Icon ios="arrow.clockwise" android="refresh" size={14} tone="foreground" />}
                   onPress={(event) => {
                     event.stopPropagation()
                     onAction?.(transfer, retryAction)
