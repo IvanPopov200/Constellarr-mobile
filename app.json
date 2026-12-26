@@ -25,7 +25,7 @@
     },
     "ios": {
       "bundleIdentifier": "app.constellarr.mobile",
-      "buildNumber": "2026.1226.1",
+      "buildNumber": "2026.1226.2",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false
@@ -38,7 +38,7 @@
     },
     "android": {
       "package": "com.constellarr.mobile",
-      "versionCode": 6,
+      "versionCode": 7,
       "adaptiveIcon": {
         "backgroundColor": "#0a0a0b",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
