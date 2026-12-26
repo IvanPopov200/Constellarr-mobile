@@ -1,13 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { nativeApplicationVersion, nativeBuildVersion } from 'expo-application'
 import { Image } from 'expo-image'
-import { createdAt, manifest } from 'expo-updates'
-import { Linking, StyleSheet, View } from 'react-native'
+import { createdAt, isEnabled, manifest } from 'expo-updates'
+import { useEffect, useState } from 'react'
+import { Linking, Platform, StyleSheet, Switch, View } from 'react-native'
 
 import { serverVersion } from '@/api/operations'
+import { betaUpdates, setBetaUpdates } from '@/session/beta-updates'
 import { useApi, useSession } from '@/session/session'
 import { signOutNote } from '@/session/sign-out'
-import { space } from '@/theme/tokens'
+import { colors, space } from '@/theme/tokens'
 import { Avatar } from '@/ui/avatar'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
@@ -18,7 +20,7 @@ import { Sheet } from '@/ui/sheet'
 import { Text } from '@/ui/text'
 
 // The app config describes the running update, so the installed build is read from the binary. Only an update names a commit.
-const commit = (manifest as { metadata?: { commit?: string } }).metadata?.commit
+const update = (manifest as { metadata?: { commit?: string; channel?: string } }).metadata
 const pages = {
   Support: 'https://constellarr.stream/support/',
   'Privacy policy': 'https://constellarr.stream/privacy/',
@@ -30,6 +32,22 @@ function ServerVersion() {
   const api = useApi()
   const { data } = useQuery({ queryKey: ['auth', 'version'], queryFn: ({ signal }) => serverVersion(api, signal), staleTime: Infinity })
   return data ? <Text tone="mutedForeground">{data}</Text> : null
+}
+
+function BetaUpdates() {
+  const [on, setOn] = useState<boolean>()
+  useEffect(() => void betaUpdates().then(setOn, () => {}), [])
+  const change = (next: boolean) => setBetaUpdates(next).then(() => setOn(next), () => notify('Beta updates not changed', 'The app could not save this. Try again.'))
+  return (
+    <ListRow
+      title="Beta updates"
+      subtitle="Get small updates early and help test them. Changes the next time the app starts."
+      wrap
+      trailing={
+        <Switch accessibilityLabel="Beta updates" value={on ?? false} disabled={on === undefined} trackColor={{ false: colors.secondary, true: colors.success }} thumbColor={colors.foreground} onValueChange={change} />
+      }
+    />
+  )
 }
 
 // The person, their server, and the way out, over whichever page opened it.
@@ -66,7 +84,8 @@ export function AccountScreen() {
       <List>
         <ListRow title="Server" subtitle={connection?.serverURL} wrap trailing={can('monitoring.read') ? <ServerVersion /> : undefined} />
         <ListRow title="App version" trailing={<Text tone="mutedForeground">{[nativeApplicationVersion ?? 'Unknown', nativeBuildVersion && `(${nativeBuildVersion})`].filter(Boolean).join(' ')}</Text>} />
-        <ListRow title="Downloaded update" trailing={<Text tone="mutedForeground">{commit ? `${formatDate(createdAt?.toISOString())} · ${commit}` : 'None'}</Text>} />
+        <ListRow title="Downloaded update" trailing={<Text tone="mutedForeground">{update?.commit ? [formatDate(createdAt?.toISOString()), update.commit, update.channel].filter(Boolean).join(' · ') : 'None'}</Text>} />
+        {Platform.OS === 'android' && isEnabled ? <BetaUpdates /> : null}
       </List>
 
       <List>

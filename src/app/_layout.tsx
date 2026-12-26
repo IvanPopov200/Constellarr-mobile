@@ -2,18 +2,22 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router'
 import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
+import { isEnabled } from 'expo-updates'
 import { useEffect } from 'react'
 import { Platform, StyleSheet } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { ApiError } from '@/api/client'
 import { MusicProvider } from '@/player'
+import { followTestFlight } from '@/session/beta-updates'
 import { LiveProvider } from '@/session/live'
 import { SessionProvider, useSession } from '@/session/session'
 import { colors } from '@/theme/tokens'
 import { sheetOptions } from '@/ui/sheet'
 
 SplashScreen.preventAutoHideAsync()
+
+if (Platform.OS === 'ios' && isEnabled) followTestFlight().catch(() => {})
 
 // One retry for failures that may pass; an answer about credentials, permissions, or a missing item will not change.
 const final = new Set(['unauthorized', 'forbidden', 'notFound', 'invalid', 'redirected'])
