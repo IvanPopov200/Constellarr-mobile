@@ -1,1 +1,9 @@
-[]
+[
+  {
+    "platform": "ios",
+    "version": "1.2.0",
+    "build": "2026.1226.2",
+    "commit": "cffd7314e",
+    "runtimeVersion": "9951f69d5c0263bf43192e307c709846e7fccbd1"
+  }
+]
