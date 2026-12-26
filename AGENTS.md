@@ -53,8 +53,9 @@ the acceptance list in `docs/PLAYER.md`.
   `docs/ARCHITECTURE.md`.
 - Updates: JavaScript-only changes reach phones over the air through
   `expo-updates`, signed and served from our own server; native changes need a
-  store build. Record every released build in `ota/builds.json`. See
-  `docs/UPDATES.md`.
+  store build. A GitHub pre-release goes to testers and a full release to everyone,
+  so never create one as a test. Record every released build in `ota/builds.json`.
+  See `docs/UPDATES.md`.
 - Credentials: the server address and device token live in the platform
   keystore through `expo-secure-store`, and nowhere else.
 - Styling: `StyleSheet` with the tokens in `src/theme/tokens.ts`, which mirror
