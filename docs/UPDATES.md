@@ -84,7 +84,7 @@ Publishing a release on GitHub sends it out (`.github/workflows/release.yml`):
 
 The tag must start with `v`. The checks have to pass first. A platform that has no
 released build yet is skipped, and so is a release whose code the builds already
-have, such as the one made for a store build. A store build is still made and
+have, unless an update is already out for them. A store build is still made and
 uploaded by hand: record it, then rerun the failed run of its release if there is one.
 Let one release finish before publishing the next.
 
