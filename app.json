@@ -3,14 +3,29 @@
     "name": "Constellarr",
     "slug": "constellarr",
     "version": "1.2.0",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
     "scheme": "constellarr",
     "orientation": "default",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0a0a0b",
     "icon": "./assets/images/icon.png",
+    "updates": {
+      "url": "https://updates.constellarr.stream/mobile",
+      "codeSigningCertificate": "./ota/certificate.crt",
+      "codeSigningMetadata": {
+        "keyid": "main",
+        "alg": "rsa-v1_5-sha256"
+      },
+      "requestHeaders": {
+        "EAS-Client-ID": "none",
+        "Expo-Fatal-Error": "none"
+      }
+    },
     "ios": {
       "bundleIdentifier": "app.constellarr.mobile",
-      "buildNumber": "2026.1226.1",
+      "buildNumber": "2026.1226.2",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false
@@ -23,7 +38,7 @@
     },
     "android": {
       "package": "com.constellarr.mobile",
-      "versionCode": 6,
+      "versionCode": 7,
       "adaptiveIcon": {
         "backgroundColor": "#0a0a0b",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

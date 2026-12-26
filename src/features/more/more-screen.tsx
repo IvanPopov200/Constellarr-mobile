@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import Constants from 'expo-constants'
+import { nativeApplicationVersion, nativeBuildVersion } from 'expo-application'
 import { Image } from 'expo-image'
-import { Linking, Platform, StyleSheet, View } from 'react-native'
+import { createdAt, manifest } from 'expo-updates'
+import { Linking, StyleSheet, View } from 'react-native'
 
 import { serverVersion } from '@/api/operations'
 import { useApi, useSession } from '@/session/session'
@@ -11,6 +12,7 @@ import { Avatar } from '@/ui/avatar'
 import { Button } from '@/ui/button'
 import { TagPill } from '@/ui/cinematic'
 import { confirm, notify } from '@/ui/confirm'
+import { formatDate } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
 import { routes } from '@/ui/routes'
@@ -18,7 +20,8 @@ import { Screen } from '@/ui/screen'
 import { SectionHeader } from '@/ui/section-header'
 import { Text } from '@/ui/text'
 
-const build = Platform.OS === 'ios' ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode
+// The app config describes the running update, so the installed build is read from the binary. Only an update names a commit.
+const commit = (manifest as { metadata?: { commit?: string } }).metadata?.commit
 const pages = { support: 'Support', privacy: 'Privacy policy', terms: 'Terms of use' }
 
 function ServerVersion() {
@@ -122,7 +125,8 @@ export function MoreScreen() {
         <List>
           <ListRow title="Server" subtitle={connection?.serverURL} wrap />
           {can('monitoring.read') && <ServerVersion />}
-          <ListRow title="App version" trailing={<Text tone="mutedForeground">{Constants.expoConfig?.version ?? 'Unknown'}{build ? ` (${build})` : ''}</Text>} />
+          <ListRow title="App version" trailing={<Text tone="mutedForeground">{nativeApplicationVersion ?? 'Unknown'}{nativeBuildVersion ? ` (${nativeBuildVersion})` : ''}</Text>} />
+          <ListRow title="Downloaded update" trailing={<Text tone="mutedForeground">{commit ? `${formatDate(createdAt?.toISOString())} · ${commit}` : 'None'}</Text>} />
         </List>
       </View>
 
