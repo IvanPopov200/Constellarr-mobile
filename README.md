@@ -38,3 +38,12 @@ web app's settings, and use an address the phone can reach: a LAN address or a
 VPN hostname, not `localhost`.
 
 [AGENTS.md](AGENTS.md) describes the architecture and conventions.
+
+## License
+
+The source code is subject to the terms of the [Mozilla Public License, version 2.0](LICENSE).
+The patches in `patches/` change third-party packages and keep the license of the
+package they change.
+
+Issues and pull requests are welcome. By contributing, you agree to release your
+changes under the same license.
