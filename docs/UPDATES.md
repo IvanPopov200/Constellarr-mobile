@@ -88,14 +88,15 @@ then starts with the previous code.
 
 The app refuses an update that is not signed with the private key belonging to
 `ota/certificate.crt`. The app holds sign-ins for people's own servers, so whoever
-has this key can take them. It never belongs in this public repository or on the
-update server. Publishing reads it from `~/.config/constellarr/ota-signing-key.pem`;
-the owner's private infrastructure notes hold the copy to restore it from, and the
-upload access that the SSH host `constellarr-updates` stands for.
+has this key can take them. It never belongs in this public repository or on Google
+Cloud. Publishing reads it from `~/.config/constellarr/ota-signing-key.pem`; the
+owner's private infrastructure notes hold the copy to restore it from. Uploading
+needs `gcloud` signed in to an account that can write to the bucket.
 
 - **Lost key:** installed builds can no longer be updated over the air. Make a new
   key and ship a store build.
-- **Leaked key:** take the update server offline, then make a new key and ship a
+- **Leaked key:** delete the Cloud Run service so that no phone is offered anything,
+  then make a new key and ship a
   store build. Builds with the old certificate stay exposed to whoever controls the
   update address.
 - **New key:** `npx expo-updates codesigning:generate`, replace
@@ -106,16 +107,29 @@ The certificate expires in December 2046.
 
 ## The server
 
-A static file server: Caddy picks the file from the platform and fingerprint in the
-request headers and answers 204 when there is none. Files are signed before they
-are uploaded, so the server never needs the key, and changing a file there only
-makes phones refuse it.
+Both parts run on Google Cloud:
 
-It keeps no access or error log, and neither may anything in front of it. The app
-replaces two headers that `expo-updates` would otherwise send, a random ID for the
-installation and the text of the last crash, with the word `none`
-(`requestHeaders` in `app.json`).
+- **The update check**, `https://updates.constellarr.stream/mobile`, is a small
+  Cloud Run service. It picks the file for the platform and fingerprint in the
+  request headers and answers 204 when there is none. It reads that file from the
+  bucket on every check, so publishing and rolling back need no deploy and take
+  effect at once.
+- **The files** are in the public Cloud Storage bucket `constellarr-updates`, and
+  phones download them straight from there. Anyone can fetch a file by name, nobody
+  can list them. `mobile/updates/<platform>/<fingerprint>/` keeps every offered
+  answer, with the live one as `current`; `mobile/assets/` holds bundles and images
+  under names that follow their content.
 
-The address is compiled into the app. Keep the domain name when the server moves.
-Asset files are never changed or removed, because a phone may still be about to
-download them.
+Files are signed before they are uploaded, so Google never holds the key, and
+changing a file there only makes phones refuse it.
+
+**Nothing about a request may be kept.** The request log of the service is
+excluded, the bucket has no usage or data access logs, and the service passes
+nothing about the phone on to the bucket. The app replaces two headers that
+`expo-updates` would otherwise send, a random ID for the installation and the text
+of the last crash, with the word `none` (`requestHeaders` in `app.json`). The
+privacy policy relies on this, so check it after any change to the hosting.
+
+The address is compiled into the app: keep the domain name when the server moves.
+Never remove or change a file under `mobile/assets/`, because a phone may still be
+about to download it.
