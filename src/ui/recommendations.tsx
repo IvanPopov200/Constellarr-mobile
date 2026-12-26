@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
 import type { ReactNode } from 'react'
-import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { Pressable, StyleSheet, View } from 'react-native'
 
 import {
   candidatePoster,
@@ -24,6 +24,7 @@ import { confirm, notify } from '@/ui/confirm'
 import { describeError } from '@/ui/errors'
 import { formatRelative, unknown } from '@/ui/format'
 import { Icon } from '@/ui/icon'
+import { usePageSize } from '@/ui/page'
 import { Poster } from '@/ui/poster'
 import { routes } from '@/ui/routes'
 import { SectionHeader } from '@/ui/section-header'
@@ -44,7 +45,7 @@ function PickCard({ candidate, index, recommendation, dismissing, onDismiss, onA
   const client = useApi()
   const queries = useQueryClient()
   const router = useRouter()
-  const { width } = useWindowDimensions()
+  const { width } = usePageSize()
   const { title, artist, year, reason, mediaType, tmdbId, providerId, rating, genres } = candidate
   const href = mediaType !== 'music' ? routes.exploreTitle(mediaType, tmdbId || providerId) : undefined
   const request = useMutation({ mutationFn: () => requestPick(client, recommendation, index) })
@@ -244,7 +245,7 @@ export function Recommendations({ scope, empty }: { scope: Scope; empty?: ReactN
                   ? 'No active album picks right now. Generate a fresh batch tailored to your music library.'
                   : 'No active picks right now. Generate a fresh batch tailored to your library.'}
               </Text>
-              <Button label="Generate picks" size="sm" variant="outline" pill busy={refresh.isPending} onPress={() => refresh.mutate()} />
+              <Button label="Generate picks" size="sm" variant="outline" busy={refresh.isPending} onPress={() => refresh.mutate()} />
             </View>
           )}
         </View>

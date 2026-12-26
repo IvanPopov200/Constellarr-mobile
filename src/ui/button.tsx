@@ -8,13 +8,12 @@ type Props = Omit<PressableProps, 'children' | 'style'> & {
   label: string
   variant?: 'primary' | 'outline' | 'glass'
   size?: 'md' | 'sm'
-  pill?: boolean
   icon?: ReactNode
   busy?: boolean
 }
 
 // One primary action per screen; busy keeps the width and hides the label under a spinner.
-export function Button({ label, variant = 'primary', size = 'md', pill = false, icon, busy = false, disabled, ...props }: Props) {
+export function Button({ label, variant = 'primary', size = 'md', icon, busy = false, disabled, ...props }: Props) {
   const primary = variant === 'primary'
   return (
     <Pressable
@@ -27,7 +26,6 @@ export function Button({ label, variant = 'primary', size = 'md', pill = false, 
       style={({ pressed }) => [
         styles.base,
         size === 'sm' && styles.small,
-        pill && styles.pill,
         primary ? styles.primary : variant === 'glass' ? styles.glass : styles.outline,
         pressed && styles.pressed,
         disabled && styles.disabled,
@@ -48,9 +46,8 @@ export function Button({ label, variant = 'primary', size = 'md', pill = false, 
 }
 
 const styles = StyleSheet.create({
-  base: { minHeight: 48, paddingHorizontal: space.lg, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
-  small: { minHeight: 40, paddingHorizontal: space.md + 2 },
-  pill: { borderRadius: radius.full },
+  base: { minHeight: 48, paddingHorizontal: space.lg, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' },
+  small: { minHeight: 40, paddingHorizontal: space.lg },
   content: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm },
   primary: { backgroundColor: colors.primary },
   outline: { borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: 'rgba(255,255,255,0.03)' },

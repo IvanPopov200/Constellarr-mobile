@@ -16,7 +16,10 @@
     "postinstall": "patch-package --error-on-fail --error-on-warn"
   },
   "jest": {
-    "preset": "jest-expo"
+    "preset": "jest-expo",
+    "setupFiles": [
+      "./jest.setup.js"
+    ]
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.6",

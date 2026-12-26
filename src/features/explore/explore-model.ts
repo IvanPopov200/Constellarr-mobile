@@ -2,18 +2,16 @@ import type { ExploreCard, ExploreRow, TitleType } from '@/api/discovery'
 
 export type MediaFilter = 'all' | TitleType
 
-export type ServiceMeta = { name: string; color: string }
-
 export const streamingServices = {
-  netflix: { name: 'Netflix', color: '#e50914' },
-  'prime-video': { name: 'Prime Video', color: '#00a8e1' },
-  'disney-plus': { name: 'Disney+', color: '#3b82f6' },
-  max: { name: 'HBO Max', color: '#a855f7' },
-  'apple-tv': { name: 'Apple TV+', color: '#f5f5f7' },
-  hulu: { name: 'Hulu', color: '#1ce783' },
-  'paramount-plus': { name: 'Paramount+', color: '#2563eb' },
-  peacock: { name: 'Peacock', color: '#facc15' },
-} as const satisfies Record<string, ServiceMeta>
+  netflix: 'Netflix',
+  'prime-video': 'Prime Video',
+  'disney-plus': 'Disney+',
+  max: 'HBO Max',
+  'apple-tv': 'Apple TV+',
+  hulu: 'Hulu',
+  'paramount-plus': 'Paramount+',
+  peacock: 'Peacock',
+} as const
 
 export type StreamingServiceId = keyof typeof streamingServices
 export type StreamingRow = ExploreRow & { id: StreamingServiceId }
@@ -22,7 +20,7 @@ const standardRows = new Set(['trending-week', 'trending-day', 'popular-movies',
 
 export const cardKey = (card: Pick<ExploreCard, 'mediaType' | 'tmdbId'>) => `${card.mediaType}-${card.tmdbId}`
 
-export const isStreamingRow = (id: string): id is StreamingServiceId => Object.hasOwn(streamingServices, id)
+const isStreamingRow = (id: string): id is StreamingServiceId => Object.hasOwn(streamingServices, id)
 
 export function uniqueCards(cards: ExploreCard[]): ExploreCard[] {
   const seen = new Set<string>()
@@ -59,78 +57,46 @@ export function filterCards(allCards: ExploreCard[], media: MediaFilter, genre: 
   })
 }
 
-export type EditorSpotlight = { card: ExploreCard; tag: 'Movie of the Moment' | 'Series to Binge' }
-export type HeroSlide = { card: ExploreCard; rank?: number }
-
 export type CuratedExplore = {
   allCards: ExploreCard[]
-  heroSlides: HeroSlide[]
+  feature: ExploreCard | null
   topTen: ExploreCard[]
   trendingDay: ExploreCard[]
-  duo: EditorSpotlight[]
   streamingRows: StreamingRow[]
   popularMovies: ExploreCard[]
   popularTV: ExploreCard[]
-  upcomingLead: ExploreCard | null
-  upcomingRest: ExploreCard[]
+  upcoming: ExploreCard[]
   gems: ExploreCard[]
   extraRows: ExploreRow[]
 }
 
-// Curates the Explore rows into editorial sections without repeating the same lead titles everywhere.
+// The title a page leads with: one with a wide picture, and still to get if there is one.
+export const leading = (cards: ExploreCard[]) => {
+  const pictured = cards.filter((card) => Boolean(card.backdrop))
+  return pictured.find((card) => !card.libraryId && !card.requestId) ?? pictured[0] ?? cards[0] ?? null
+}
+
+// Sorts the Explore rows into the sections the page shows.
 export function curateExplore(rows: ExploreRow[]): CuratedExplore {
-  const byId = new Map(rows.map((row) => [row.id, row]))
+  const cardsOf = (id: string) => rows.find((row) => row.id === id)?.cards ?? []
   const allCards = uniqueCards(rows.flatMap((row) => row.cards))
-  const trendingWeek = byId.get('trending-week')?.cards ?? []
-  const trendingDay = byId.get('trending-day')?.cards ?? []
-  const popularMovies = byId.get('popular-movies')?.cards ?? []
-  const popularTV = byId.get('popular-tv')?.cards ?? []
-  const upcoming = byId.get('upcoming')?.cards ?? []
-  const streamingRows = rows.filter((row): row is StreamingRow => isStreamingRow(row.id) && row.cards.length > 0)
-  const extraRows = rows.filter((row) => !standardRows.has(row.id) && !isStreamingRow(row.id) && row.cards.length > 0)
-
-  // Preserve original weekly ranks when skipping backdrop-less titles; fallback slides carry no weekly rank.
-  const heroPool: HeroSlide[] =
-    trendingWeek.length > 0 ? trendingWeek.map((card, index) => ({ card, rank: index + 1 })) : allCards.map((card) => ({ card }))
-  const withBackdrop = heroPool.filter(({ card }) => Boolean(card.backdrop))
-  const heroSlides = (withBackdrop.length >= 3 ? withBackdrop : heroPool).slice(0, 6)
-  const heroKeys = new Set(heroSlides.map(({ card }) => cardKey(card)))
-
+  const trendingWeek = cardsOf('trending-week')
   const topTen = trendingWeek.slice(0, 10)
-
-  const featuredMovie =
-    popularMovies.find((card) => Boolean(card.backdrop) && !heroKeys.has(cardKey(card))) ??
-    popularMovies.find((card) => Boolean(card.backdrop)) ??
-    popularMovies[0]
-  const featuredTV =
-    popularTV.find((card) => Boolean(card.backdrop) && !heroKeys.has(cardKey(card))) ??
-    popularTV.find((card) => Boolean(card.backdrop)) ??
-    popularTV[0]
-
-  const duo: EditorSpotlight[] = []
-  if (featuredMovie) duo.push({ card: featuredMovie, tag: 'Movie of the Moment' })
-  if (featuredTV) duo.push({ card: featuredTV, tag: 'Series to Binge' })
-
-  const upcomingLead = upcoming.find((card) => Boolean(card.backdrop)) ?? upcoming[0] ?? null
-  const upcomingRest = upcomingLead ? upcoming.filter((card) => cardKey(card) !== cardKey(upcomingLead)) : upcoming
-
-  const gems = allCards
-    .filter((card) => card.rating >= 7.5 && !card.libraryId && !heroKeys.has(cardKey(card)))
-    .sort((a, b) => b.rating - a.rating || a.title.localeCompare(b.title))
-    .slice(0, 16)
-
+  const feature = leading(trendingWeek.length > 0 ? trendingWeek : allCards)
+  const shown = new Set([...topTen, ...(feature ? [feature] : [])].map(cardKey))
   return {
     allCards,
-    heroSlides,
+    feature,
     topTen,
-    trendingDay,
-    duo,
-    streamingRows,
-    popularMovies,
-    popularTV,
-    upcomingLead,
-    upcomingRest,
-    gems,
-    extraRows,
+    trendingDay: cardsOf('trending-day'),
+    streamingRows: rows.filter((row): row is StreamingRow => isStreamingRow(row.id) && row.cards.length > 0),
+    popularMovies: cardsOf('popular-movies'),
+    popularTV: cardsOf('popular-tv'),
+    upcoming: cardsOf('upcoming'),
+    gems: allCards
+      .filter((card) => card.rating >= 7.5 && !card.libraryId && !shown.has(cardKey(card)))
+      .sort((a, b) => b.rating - a.rating || a.title.localeCompare(b.title))
+      .slice(0, 16),
+    extraRows: rows.filter((row) => !standardRows.has(row.id) && !isStreamingRow(row.id) && row.cards.length > 0),
   }
 }

@@ -1,107 +1,92 @@
 import { Stack, useLocalSearchParams } from 'expo-router'
 
-import { grabTvRelease, searchTvReleases, type Series } from '@/api/tv'
-import { useApi, useSession } from '@/session/session'
-import { Callout } from '@/ui/callout'
+import type { Series } from '@/api/tv'
+import { useSession } from '@/session/session'
+import { useBackdrop } from '@/ui/backdrop'
 import { List, ListRow } from '@/ui/list'
 import { QueryView } from '@/ui/query-view'
-import { routes } from '@/ui/routes'
+import { routes, type ManageTarget } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
-import { StatusLabel, statuses } from '@/ui/status'
+import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
+import { Plot, TitleHero } from '@/ui/title-hero'
 import { failureText } from '@/ui/transfer-failure'
+import { episodeLabel, jellyfinTarget, progressOf, useWatching } from '@/ui/watching'
 
 import { episodeState, seasonLabel, seasonState, seasons, seriesState, seriesStatus, statusFor, usableFiles } from './library-model'
-import { useSeries, useSeriesHistory } from './queries'
-import { ReleaseSearch } from './release-search'
-import { HistorySection, MetadataDetails, Section, TitleHero } from './title-parts'
+import { useSeries } from './queries'
+import { Credits, FailedDownload, ManageAction, ManageRow, PlayButton, Section } from './title-parts'
 
 export function SeriesScreen() {
-  const { id, releases } = useLocalSearchParams<{ id: string; releases?: string }>()
+  const { id } = useLocalSearchParams<{ id: string }>()
   const series = useSeries(id)
+  const title = series.data?.metadata.title ?? ''
   return (
-    <Screen onRefresh={series.refetch} bleedTop={Boolean(series.data)}>
-      <Stack.Screen options={{ title: series.data?.metadata.title ?? '', headerLargeTitle: false }} />
-      <QueryView query={series}>{(data) => <SeriesDetail series={data} openReleases={releases === '1'} />}</QueryView>
+    <Screen onRefresh={series.refetch} top="floating" bleedTop={Boolean(series.data)}>
+      <Stack.Screen options={{ title, headerRight: series.data && (() => <ManageAction target={{ kind: 'series', id }} title={title} />) }} />
+      <QueryView query={series}>{(data) => <SeriesDetail series={data} />}</QueryView>
     </Screen>
   )
 }
 
-function SeriesDetail({ series, openReleases }: { series: Series; openReleases: boolean }) {
-  const api = useApi()
+function SeriesDetail({ series }: { series: Series }) {
   const { can } = useSession()
-  const history = useSeriesHistory(series.id)
-  const title = series.metadata.title || 'Untitled'
+  const write = can('library.write')
+  const watched = progressOf(useWatching().data, series.id)
+  const { metadata } = series
+  const backdrop = useBackdrop('tv', metadata.imdbId)
+  const title = metadata.title || 'Untitled'
   const episodes = series.episodes ?? []
-  const files = episodes.flatMap((episode) => usableFiles(episode.files))
   const grouped = seasons(episodes)
   const regular = grouped.filter(({ season }) => season > 0).length
   // A partially monitored series reports status "available" once its monitored episodes finish, even when other seasons are missing.
-  const incomplete = series.status !== 'available' || series.total === 0 || series.downloaded < series.total || (series.metadata.totalSeasons ?? 0) > regular
-  const write = can('library.write')
-  const failed = seriesState(series) === 'failed'
+  const incomplete = series.status !== 'available' || series.total === 0 || series.downloaded < series.total || (metadata.totalSeasons ?? 0) > regular
+  const state = seriesState(series)
   const failedEpisode = episodes.find((episode) => episodeState(episode) === 'failed' && episode.error)
-  const reason = failureText(series.error || failedEpisode?.error)
-  const { year, rating } = series.metadata
-  const releaseSection = write && (
-    <Section title="Releases">
-      <ReleaseSearch
-        label={failed ? 'Choose another whole-series release' : 'Choose a whole-series release'}
-        root="tv"
-        search={() => searchTvReleases(api, series.id, { season: -1, episode: 0 })}
-        grab={(release) => grabTvRelease(api, series.id, { season: -1, episode: 0 }, release)}
-        hasFiles={files.length > 0}
-        variant={failed ? 'primary' : 'outline'}
-        autoSearch={openReleases}
-      />
-    </Section>
-  )
-  const promoteReleases = failed || openReleases
-
+  const target: ManageTarget = { kind: 'series', id: series.id }
+  const next = watched.item && jellyfinTarget(watched.item)
   return (
     <>
       <TitleHero
-        poster={series.metadata.poster}
+        backdrop={backdrop}
+        poster={metadata.poster}
         kind="tv"
         title={title}
-        facts={[year > 0 && String(year), regular > 0 && `${regular} ${regular === 1 ? 'season' : 'seasons'}`, `${series.downloaded} of ${series.total} episodes`]}
-        certification={series.metadata.certification}
-        rating={rating}
-        status={failed && reason ? statuses.failed() : seriesStatus(series)}
+        facts={[metadata.year > 0 && String(metadata.year), regular > 0 && `${regular} ${regular === 1 ? 'season' : 'seasons'}`, metadata.certification !== 'N/A' && metadata.certification, metadata.genres?.[0]]}
+        rating={metadata.rating}
+        status={state === 'failed' || (series.downloaded > 0 && ['downloaded', 'upgrade', 'unmonitored', 'missing'].includes(state)) ? null : seriesStatus(series)}
       />
-      {failed && (
-        <Callout tone="danger" title="Download failed">
-          {reason || 'The download could not complete.'}
-        </Callout>
-      )}
-      {promoteReleases && releaseSection}
-      {series.metadata.plot ? <Text style={{ color: 'rgba(245,245,247,0.88)', lineHeight: 23 }}>{series.metadata.plot}</Text> : null}
-      <MetadataDetails metadata={series.metadata} />
-      {can('requests.write') && series.metadata.imdbId && incomplete && (
-        <List>
-          <ListRow title="Request seasons" href={routes.exploreTitle('tv', series.metadata.imdbId)} chevron />
-        </List>
-      )}
+      {next && <PlayButton target={next} title={title} label={episodeLabel(watched.item!)} watched={watched} />}
+      {state === 'failed' && <FailedDownload reason={failureText(series.error || failedEpisode?.error)} target={target} write={write} />}
+      <Plot text={metadata.plot} />
       <Section title="Seasons">
         {grouped.length === 0 ? (
           <Text tone="mutedForeground">No episodes are listed yet.</Text>
         ) : (
           <List>
-            {grouped.map(({ season, episodes: list }) => (
-              <ListRow
-                key={season}
-                title={seasonLabel(season)}
-                subtitle={`${list.filter((episode) => usableFiles(episode.files).length > 0).length} of ${list.length} episodes`}
-                trailing={<StatusLabel status={statusFor(seasonState(list))} />}
-                href={routes.season(series.id, season)}
-                chevron
-              />
-            ))}
+            {grouped.map(({ season, episodes: list }) => {
+              const have = list.filter((episode) => usableFiles(episode.files).length > 0).length
+              return (
+                <ListRow
+                  key={season}
+                  title={seasonLabel(season)}
+                  subtitle={`${have} of ${list.length} episodes`}
+                  trailing={have < list.length ? <StatusLabel status={statusFor(seasonState(list))} /> : undefined}
+                  href={routes.season(series.id, season)}
+                  chevron
+                />
+              )
+            })}
           </List>
         )}
       </Section>
-      {!promoteReleases && releaseSection}
-      <HistorySection query={history} />
+      {can('requests.write') && metadata.imdbId && incomplete && (
+        <List>
+          <ListRow title="Request more seasons" href={routes.exploreTitle('tv', metadata.imdbId)} chevron />
+        </List>
+      )}
+      <Credits {...metadata} />
+      <ManageRow target={target} write={write} title={series.downloaded > 0 ? 'In your library' : 'Not in your library yet'} note={`${series.downloaded} of ${series.total} episodes`} />
     </>
   )
 }

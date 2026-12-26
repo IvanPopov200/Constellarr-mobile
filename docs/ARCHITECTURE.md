@@ -10,33 +10,46 @@ than building a local version.
 
 | Need | Use |
 | --- | --- |
-| A scrolling page, with pull to refresh | `Screen` (`ui/screen`), `onRefresh={query.refetch}` |
+| A scrolling page, with pull to refresh | `Screen` (`ui/screen`), `onRefresh={query.refetch}`; `top` says what is above it: a native bar, nothing (a tab's root), or buttons floating over artwork; `useTopInset` and `TopFade` give a `FlatList` page the same |
+| A tab's title and its round buttons | `TabHeader`, `TitleSwitch` (`ui/tab-header`), `RoundButton` (`ui/round-button`); a tab's root has no native bar |
+| A page that starts with artwork | `Hero` (`ui/hero`), `TitleHero` and `Plot` (`ui/title-hero`) for a film, series or episode; `useBackdrop` (`ui/backdrop`) finds a library title's wide picture |
+| The glow of a cover behind a page | `Ambient` (`ui/ambient`) |
+| A sheet over the page that opened it | `Sheet` with `sheetOptions` (`ui/sheet`) on a root route |
+| A page the account may not see | `NoAccess` (`ui/access`) |
 | Loading, empty, offline, forbidden, failed | `QueryView` (`ui/query-view`); `ErrorState` for a failure outside a query |
-| Grouped rows with hairlines | `List`, `ListRow` (`ui/list`): one-line truncation, `wrap` for failures, `href` or `onPress` plus `chevron`; `menu` for a control of its own beside the row's button, so screen readers reach both; `ListItem` for rows of a `FlatList` |
+| Grouped rows with hairlines | `List`, `ListRow` (`ui/list`): one-line truncation, `wrap` for failures, `href` or `onPress` plus `chevron`; `menu` for a control of its own beside the row's button, so screen readers reach both; `ListItem` for rows of a `FlatList`; `plain` for rows straight on the page |
 | A heading over a list or rail | `SectionHeader` (`ui/section-header`) |
 | Artwork | `Poster` (`ui/poster`) with its rendered `width`; `posterGrid(width)` for grid columns |
 | People and artists without artwork | `Avatar` (`ui/avatar`): initials in a circle |
 | Movie, series, episode, album state | `StatusLabel` with `statuses.*` (`ui/status`); never write the words by hand |
-| A title's or request's state | `movieStatus`, `seriesStatus`, `episodeStatus` (`ui/title-status`), `requestState` (`ui/request-status`): Library, Explore, and Home say the same thing |
-| Transfer progress | `ProgressBar` (`ui/progress`), percent 0–100, `active` for orange |
+| A title's or request's state | `movieStatus`, `seriesStatus`, `episodeStatus` (`ui/title-status`), `requestState` (`ui/request-status`): Library, Explore, and Activity say the same thing |
+| Transfer and watch progress | `ProgressBar` (`ui/progress`), percent 0–100, `active` for orange: a running transfer is orange, what a person watched is white |
+| What the person is watching or last played | `useWatching`, `progressOf` (`ui/watching`), `usePlayedAlbums`, `newAlbums` (`ui/music-library`) |
+| What waits for the person | `useNeedsYou`, `headline` (`ui/needs-you`): the Activity badge, Home's line and Activity itself count the same things |
 | Loading placeholders | `SkeletonRows`, `SkeletonPosters` (`ui/skeleton`) |
-| View modes and quick filters | `Segmented` (`ui/segmented`) |
-| A screen's search | the native header: `headerSearchBarOptions` in `<Stack.Screen options>` |
-| A search field inside content | `SearchInput` (`ui/search-input`) |
+| View modes inside a page | `Segmented` (`ui/segmented`) |
+| Filters | `ChipRow` (`ui/cinematic`) |
+| Search | `SearchInput` (`ui/search-input`) in the page, behind a round button on a tab's root; `useSettled` (`ui/settled`) before asking a server |
 | A note that must not be missed | `Callout` (`ui/callout`) |
 | Secondary actions on a row, such as a track's Play next | `Menu` (`ui/menu`): an ellipsis that opens a sheet of rows; `action` sits beside its title |
-| Position in a film or song | `SeekBar` (`ui/seek-bar`): seeks where the finger lifts and shows the target until the engine catches up; `remaining` for time left |
+| Position in a film or song | `SeekBar` (`ui/seek-bar`): seeks where the finger lifts and shows the target until the engine catches up; `note` puts the times under the bar on either side of it |
 | A song's or album's heart | `FavouriteButton` (`ui/favourite-button`), on album pages, Now Playing and in a song's `Menu` as its `action`; `FavouriteMark` beside a favourite row |
 | The Jellyfin password when Quick Connect is off | `JellyfinPassword` (`ui/jellyfin-password`), for the film player and music alike; its `signal` is the life of what asked, the account a heart was pressed for or the page or player that asked, and once it has aborted nothing is sent and nothing calls back |
 | Delete, start a download, anything consequential | `confirm()` (`ui/confirm`): says what will happen, keeps a failure on screen |
 | A notice the person must read, such as a sign-out that did not go as promised | `notify()` (`ui/confirm`): the native alert, or the browser's in the web build |
-| Icons | `Icon` (`ui/icon`): name the SF Symbol and the Material Symbol |
+| Icons | `Icon` (`ui/icon`): name the SF Symbol and the Material Symbol; screen readers skip it, so its holder says what it means |
 | Sizes, speeds, durations, dates | `ui/format`: `formatBytes`, `formatSpeed`, `formatDuration`, `formatDate`, `formatTime`, `formatRelative`, `formatClock` for a player's 4:05 |
 | Buttons, text, fields, empty states | `Button`, `Text`, `TextField`, `EmptyState` |
 | Personalized picks (Explore and Music) | `Recommendations` (`ui/recommendations`), reading `recommendations.ts` |
 
 A screen names itself with `<Stack.Screen options={{ title }} />`. Long lists
 (a whole library) render in a `FlatList`, not inside `Screen`.
+
+**Calm by default.** Orange (`signal`) means live work or something that needs the
+person, and nothing else. A title says its state only while it cannot simply be
+played. Files, subtitles, history and releases of a title are in the Manage sheet
+(`features/library/manage-screen.tsx`), one row away on every title page, so the
+page itself is for watching and listening.
 
 ## Server state
 
@@ -46,11 +59,13 @@ Queries go through TanStack Query with the client from `useApi()`.
 `src/api/query-keys.ts`: `['movies', 'list']`, `['tv', 'detail', id]`,
 `['downloads', 'queue']`, `['calendar', from, to]`. A key with another first
 element does not type-check. Calendar, Explore, and Home keys start with
-`calendar`, `explore`, and `home` even though they read several areas.
+`calendar`, `explore`, and `home` even though they read several areas, and
+`['artwork', type, imdbId]` holds a library title's wide picture, which no event changes.
 Jellyfin's own data, read with the playback sign-in, starts with `playback`, which no change event refetches:
 `['playback', 'favourite-marks']` is the one entry every heart reads, Jellyfin item id to favourite;
 `['playback', 'favourites', 'list']` is the Favourites view and `['playback', 'favourites', 'items', ids]` a page's
-question about its songs, both of which only feed the marks. `['music', 'playback']` maps Jellyfin albums to Constellarr's.
+question about its songs, both of which only feed the marks. `['playback', 'recent']` is what the person last played,
+reset with the account and read again when a screen that shows it comes back (`useRecentlyPlayed`, `src/player/recent.ts`). `['music', 'playback']` maps Jellyfin albums to Constellarr's.
 
 **Live updates.** `LiveProvider` (`src/session/live.tsx`) holds one
 `GET /api/v1/events` stream open while the app is signed in and in front. Each
@@ -65,7 +80,7 @@ every 20 s), is dropped and retried, so polling takes over.
 
 - A screen that must stay current sets `refetchInterval: usePollInterval(ms)`:
   no polling while the stream is open, polling every `ms` while it is not.
-- `useServerEvents(listener)` receives raw events. Downloads and Home pass
+- `useServerEvents(listener)` receives raw events. Downloads and Activity pass
   `progress` (percent, speed, time left per transfer) to `applyProgress` in
   `src/api/transfer-progress.ts`, which patches the cached transfer lists
   instead of refetching every second and reloads a list missing that transfer
@@ -109,13 +124,16 @@ against a fake engine; `src/player/music-engine.ts` is the seam to the engine.
   in front announces it to screen readers.
 - Now Playing and its queue are one sheet over the tabs (`/now-playing`, `features/music`). Its album and artist links close
   the sheet and push the page onto the tab underneath. The sheet closes itself when the queue empties.
+- The Music tab leads with the albums the person last played, which Jellyfin knows from every player they use: the songs
+  played last, grouped into albums and matched to Constellarr's through `GET /music/playback`. Reading them never asks for a
+  password or a warning; where that would be needed the tab leads with the newest albums instead.
 - Favourites are the person's own on Jellyfin, so other Jellyfin apps and Constellarr's recommendations see them. Every heart
   reads one TanStack Query entry of marks by Jellyfin item (`src/player/favourite-marks.ts`), so a song shows the same heart on
   its album page, in its menu, in Favourites, on Now Playing and on the lock screen. Jellyfin's answers feed it from the queue
   (`reading`), a page (`useFavouriteMarks`) and the Favourites view; a press changes it at once and saves with one write per
   item at a time, the latest choice winning, and puts it back with a message when Jellyfin refuses. The album page marks the
   playing song by its Jellyfin item, so a song started from Favourites, which names no Constellarr track, is marked there too.
-  Library › Music › Favourites shows only favourites Constellarr manages, linked through `GET /music/playback`, and says
+  Music › Favourites shows only favourites Constellarr manages, linked through `GET /music/playback`, and says
   how many it leaves out.
 
 ## Signing in and out
@@ -148,7 +166,7 @@ against a fake engine; `src/player/music-engine.ts` is the seam to the engine.
   signing in or pairing, are revoked; a pasted token may be shared with scripts
   and is only forgotten. The saved connection records which it is (`minted`).
   A keystore that refuses to delete the connection is asked again; if it still
-  refuses, More says the sign-out may not survive the next launch. A sign-in
+  refuses, a notice says the sign-out may not survive the next launch. A sign-in
   cancelled while the keystore saved it is removed the same way, and the sign-in
   screen says so when the keystore keeps it.
 - The browser build keeps the connection in memory only.
@@ -158,7 +176,7 @@ against a fake engine; `src/player/music-engine.ts` is the seam to the engine.
 Each tab's root lives only in its own group, `src/app/(tabs)/(home)/index.tsx`,
 `(explore)/explore/index.tsx`, `(library)/library/index.tsx`, and so on, so `/explore`
 and `/library` always select their tabs.
-The detail routes live once in `src/app/(tabs)/(home,explore,library,downloads,more)/`,
+The detail routes live once in `src/app/(tabs)/(home,explore,library,music,activity)/`,
 whose `_layout.tsx` is every tab's stack, anchored at that tab's root; a detail
 route opens inside whichever tab pushed it. Link to shared screens only through
 `routes` in `src/ui/routes.ts`. `src/ui/routes.test.tsx` holds the tab and stack
@@ -167,34 +185,38 @@ each cold link and push must land in.
 | URL | Screen | Owner |
 | --- | --- | --- |
 | `/` | Home tab | Home |
-| `/explore` | Explore tab | Requests and Explore |
-| `/explore/[type]/[tmdbId]` | `routes.exploreTitle('movie' \| 'tv', tmdbId)` | Requests and Explore |
+| `/explore` | Explore tab | Explore |
+| `/explore/[type]/[tmdbId]` | `routes.exploreTitle('movie' \| 'tv', tmdbId)` | Explore |
 | `/library` | Library tab | Library |
 | `/movies/[id]` | `routes.movie(id)` | Library |
 | `/tv/[id]` | `routes.series(id)` | Library |
 | `/tv/[id]/season/[season]` | `routes.season(seriesId, season)` | Library |
 | `/tv/[id]/episode/[episodeId]` | `routes.episode(seriesId, episodeId)` | Library |
+| `/manage` | `routes.manage(target, { releases })` — the Manage sheet of a film, series, season, episode or album; `releases` opens it searching. A link from outside opens Home instead | Library |
+| `/music` | Music tab | Library |
+| `/music/albums`, `/music/artists`, `/music/favourites` | `routes.albums`, `routes.artists`, `routes.favourites`, in the Music tab only | Library |
 | `/music/artists/[id]` | `routes.artist(id)` | Library |
 | `/music/albums/[id]` | `routes.album(id)` | Library |
-| `/downloads` | Downloads tab | Downloads |
-| `/downloads/policy` | `routes.downloadsPolicy` — speed cap and weekly schedule | Downloads |
-| `/downloads/[protocol]/[id]` | one Usenet job or torrent, `usenet` or `torrent` | Downloads |
-| `/more` | More tab, links to Calendar and Requests | shared |
-| `/calendar` | `routes.calendar` | Calendar |
-| `/requests` | `routes.requests` | Requests and Explore |
-| `/requests/[id]` | `routes.request(id)` | Requests and Explore |
+| `/activity` | Activity tab: what needs the person, what is running, the week ahead | Activity |
+| `/downloads` | `routes.downloads` | Activity |
+| `/downloads/policy` | `routes.downloadsPolicy` — speed cap and weekly schedule | Activity |
+| `/downloads/[protocol]/[id]` | one Usenet job or torrent, `usenet` or `torrent` | Activity |
+| `/calendar` | `routes.calendar` | Activity |
+| `/requests` | `routes.requests` | Activity |
+| `/requests/[id]` | `routes.request(id, { decline })` — `decline` opens it at the reason, which a decline owes the person | Activity |
+| `/account` | `routes.account` — the account sheet, behind the initials on Home; a link from outside opens Home instead | Account |
 | `/player` | full-screen player, outside the tabs | Player |
 | `/now-playing` | `routes.nowPlaying` — music's sheet over the tabs; a link from outside opens Home instead | Music |
 | `/now-playing/queue` | `routes.queue` — the queue, pushed inside that sheet | Music |
 | `/connect` | sign-in while signed out; `constellarr://connect?server=…&code=…` from the web app's Connect a phone can only pair, with the server it names shown in full | Onboarding |
 
-Explore is a top-level tab; Calendar and Requests sit under More (with Calendar also
-linked from Home's Coming up rail). Requesting happens on Explore and title pages;
-Requests is the administrator's view (backlog #25, #26). A link from outside the app
+Requesting happens on Explore, title and album pages; Requests is where they are
+followed and answered (backlog #25, #26). A link from outside the app
 has no current tab, so `src/app/+native-intent.ts` sends a shared URL to the tab that
-owns it: movies, TV, and music to Library, Explore to Explore, Calendar and Requests
-to More, transfers to Downloads, and Now Playing, which shows this phone's queue, to Home.
-A link that already names a group (`/(calendar)/movies/7`) is left alone. It first
+owns it: movies and TV to Library, albums and artists to Music, Explore to Explore,
+Downloads, Calendar and Requests to Activity, and the sheets, which belong to the
+page under them, to Home.
+A link that already names a group (`/(activity)/movies/7`) is left alone. It first
 unwraps a development launcher's link (`?url=` or `__expo_url=`), and turns a
 Connect link into an internal `/connect` path whose query stays encoded, so an
 address holding `&`, `=`, or `%` reaches the pairing screen as the web app sent it.
@@ -202,18 +224,18 @@ address holding `&`, `=`, or `%` reaches the pairing screen as the web app sent 
 A feature adds its detail routes inside its folder in the shared group
 (`downloads/…`, `explore/…`, `requests/…`, `movies/…`) and its own screens under
 `src/features/<area>`; a new top-level folder there also needs an owner in
-`+native-intent.ts`. Only the owner of a route edits it; the layouts,
-`+native-intent.ts`, and `(more)/more/index.tsx` are shared.
+`+native-intent.ts`. Only the owner of a route edits it; the layouts and
+`+native-intent.ts` are shared.
 
 ## Ownership
 
 | Area | Features | API files |
 | --- | --- | --- |
-| Library | `src/features/library` | `movies.ts`, `tv.ts`, `music.ts`, `subtitles.ts` |
-| Downloads | `src/features/downloads` | `downloads.ts` (Usenet and torrents), `transfer-progress.ts` (shared with Home) |
-| Calendar | `src/features/calendar` | `calendar.ts` |
-| Requests and Explore | `src/features/explore` | `requests.ts`, `discovery.ts` |
-| Home | `src/features/home` | `operations.ts` (firing alerts and server version), `home.ts` (Jellyfin rows, Constellarr-backlog#24) |
+| Library, and the Music tab's pages | `src/features/library` | `movies.ts`, `tv.ts`, `music.ts`, `subtitles.ts` |
+| Activity (downloads, requests, calendar) | `src/features/activity` | `downloads.ts` (Usenet and torrents), `transfer-progress.ts`, `requests.ts`, `calendar.ts` |
+| Explore | `src/features/explore` | `discovery.ts` |
+| Home | `src/features/home` | `home.ts` (Jellyfin rows, Constellarr-backlog#24) |
+| Account | `src/features/account` | `operations.ts` (server version; its firing alerts are read by `ui/needs-you`) |
 | Player | `src/player`, `src/features/player` | `playback.ts`, `jellyfin.ts` (the Jellyfin sign-in and music streams) |
 | Music | `src/features/music` (mini player, Now Playing, queue) | none: it reads the queue in `src/player` |
 

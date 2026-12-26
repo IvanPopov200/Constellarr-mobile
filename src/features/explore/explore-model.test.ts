@@ -1,5 +1,5 @@
 import type { ExploreCard, ExploreRow } from '@/api/discovery'
-import { curateExplore, filterCards, topGenres, uniqueCards } from '@/features/explore/explore-model'
+import { curateExplore, filterCards, leading, topGenres, uniqueCards } from '@/features/explore/explore-model'
 
 const card = (patch: Partial<ExploreCard> & { tmdbId: number; title: string }): ExploreCard => ({
   mediaType: 'movie',
@@ -11,51 +11,43 @@ const card = (patch: Partial<ExploreCard> & { tmdbId: number; title: string }): 
 })
 
 describe('curateExplore', () => {
-  it('builds editorial sections, preserves weekly ranks when skipping missing backdrops, and preserves extra rows', () => {
-    const heroMovie = card({ tmdbId: 1, title: 'Hero Film', rating: 8.8, genres: ['Sci-Fi', 'Drama'] })
+  it('leads with a pictured title that is still to get, keeps the weekly order and any extra rows', () => {
+    const owned = card({ tmdbId: 1, title: 'Owned Hit', rating: 8.8, libraryId: 'm-1' })
     const noBackdrop = card({ tmdbId: 11, title: 'No Backdrop', backdrop: '', rating: 7.4 })
-    const secondHero = card({ tmdbId: 2, title: 'Hero Series', mediaType: 'tv', rating: 8.5, genres: ['Drama'] })
-    const thirdHero = card({ tmdbId: 3, title: 'Third Hero', rating: 7.9, genres: ['Action'] })
-    const momentMovie = card({ tmdbId: 4, title: 'Moment Film', rating: 8.1, genres: ['Thriller', 'Drama'] })
-    const bingeShow = card({ tmdbId: 5, title: 'Binge Show', mediaType: 'tv', rating: 8.3, genres: ['Sci-Fi'] })
-    const ownedGem = card({ tmdbId: 6, title: 'Owned Classic', rating: 9.2, libraryId: 'm-1', genres: ['Drama'] })
-    const upcomingLead = card({ tmdbId: 7, title: 'Next Summer', backdrop: '/api/v1/tmdb-image/w780/u.jpg', genres: ['Action'] })
-    const upcomingOther = card({ tmdbId: 8, title: 'Later Fall', backdrop: '', genres: ['Comedy'] })
-    const netflixHit = card({ tmdbId: 9, title: 'Stream Hit', rating: 7.8, genres: ['Sci-Fi'] })
-    const extraCard = card({ tmdbId: 10, title: 'Award Pick', rating: 8.4 })
-
+    const asked = card({ tmdbId: 2, title: 'Asked For', mediaType: 'tv', rating: 8.5, requestId: 'r-1' })
+    const fresh = card({ tmdbId: 3, title: 'Fresh', rating: 7.9 })
+    const popular = card({ tmdbId: 4, title: 'Popular Film', rating: 8.1 })
+    const ownedGem = card({ tmdbId: 6, title: 'Owned Classic', rating: 9.2, libraryId: 'm-2' })
+    const soon = card({ tmdbId: 7, title: 'Next Summer' })
+    const streamed = card({ tmdbId: 9, title: 'Stream Hit', rating: 7.8 })
+    const extra = card({ tmdbId: 10, title: 'Award Pick', rating: 8.4 })
     const rows: ExploreRow[] = [
-      { id: 'trending-week', title: 'Trending This Week', cards: [heroMovie, noBackdrop, secondHero, thirdHero] },
-      { id: 'trending-day', title: 'Trending Today', cards: [momentMovie] },
-      { id: 'popular-movies', title: 'Popular Movies', cards: [heroMovie, momentMovie, ownedGem] },
-      { id: 'popular-tv', title: 'Popular TV', cards: [secondHero, bingeShow] },
-      { id: 'upcoming', title: 'Upcoming', cards: [upcomingOther, upcomingLead] },
-      { id: 'netflix', title: 'Top on Netflix', cards: [netflixHit] },
+      { id: 'trending-week', title: 'Trending This Week', cards: [owned, noBackdrop, asked, fresh] },
+      { id: 'popular-movies', title: 'Popular Movies', cards: [owned, popular, ownedGem] },
+      { id: 'upcoming', title: 'Upcoming', cards: [soon] },
+      { id: 'netflix', title: 'Top on Netflix', cards: [streamed] },
       { id: 'max', title: 'Top on HBO Max', cards: [] },
-      { id: 'critics', title: 'Festival Picks', cards: [extraCard] },
+      { id: 'critics', title: 'Festival Picks', cards: [extra] },
     ]
 
     const curated = curateExplore(rows)
-    expect(curated.heroSlides.map(({ card: item, rank }) => [item.tmdbId, rank])).toEqual([
-      [1, 1],
-      [2, 3],
-      [3, 4],
-    ])
-    expect(curated.topTen.map((item) => item.tmdbId)).toEqual([1, 11, 2, 3])
-    expect(curated.duo).toEqual([
-      { card: momentMovie, tag: 'Movie of the Moment' },
-      { card: bingeShow, tag: 'Series to Binge' },
-    ])
-    expect(curated.upcomingLead?.tmdbId).toBe(7)
-    expect(curated.upcomingRest.map((item) => item.tmdbId)).toEqual([8])
+    expect(curated.feature).toBe(fresh)
+    expect(curated.topTen).toEqual([owned, noBackdrop, asked, fresh])
+    expect(curated.trendingDay).toEqual([])
+    expect(curated.upcoming).toEqual([soon])
     expect(curated.streamingRows.map((row) => row.id)).toEqual(['netflix'])
     expect(curated.extraRows.map((row) => row.id)).toEqual(['critics'])
-    // Critically acclaimed excludes hero slides and titles already in the library, sorted highest-rated first.
-    expect(curated.gems.map((item) => item.tmdbId)).toEqual([10, 5, 4, 9])
+    // Critically acclaimed leaves out what the top of the page shows and what the library has, highest-rated first.
+    expect(curated.gems).toEqual([extra, popular, streamed])
+  })
 
-    // Fallback slides without trending-week omit weekly ranks.
-    const fallback = curateExplore([{ id: 'popular-movies', title: 'Popular Movies', cards: [momentMovie] }])
-    expect(fallback.heroSlides).toEqual([{ card: momentMovie }])
+  it('leads with what it has when every title is owned, has no wide picture, or the week’s list is missing', () => {
+    const owned = card({ tmdbId: 1, title: 'Owned', libraryId: 'm-1' })
+    const plain = card({ tmdbId: 2, title: 'Plain', backdrop: '' })
+    expect(leading([plain, owned])).toBe(owned)
+    expect(leading([plain])).toBe(plain)
+    expect(leading([])).toBeNull()
+    expect(curateExplore([{ id: 'popular-movies', title: 'Popular Movies', cards: [owned] }]).feature).toBe(owned)
   })
 
   it('derives top genres per media filter and filters catalogue cards accurately', () => {

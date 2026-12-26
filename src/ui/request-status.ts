@@ -46,3 +46,11 @@ export function requestState(request: Pick<MediaRequest, 'status' | 'delivery' |
       return request.status === 'available' ? { label: 'Available', tone: 'success' } : { label: 'Approved', tone: 'info' }
   }
 }
+
+// People by name, the signed-in account as You; the server names deleted and unknown accounts itself.
+export const requesterName = (person: { userId: string; userName: string }, me?: string) => (person.userId === me ? 'You' : person.userName || 'Unknown user')
+
+export function seasonScope(seasons?: number[]) {
+  if (!seasons?.length) return 'Whole series'
+  return seasons.length === 1 ? `Season ${seasons[0]}` : `Seasons ${seasons.join(', ')}`
+}

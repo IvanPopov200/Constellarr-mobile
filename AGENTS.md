@@ -28,8 +28,8 @@ here: see Server changes below.
 
 ## Version 0.1
 
-Home, Library with playback, Downloads, Calendar, Requests, and Explore.
-Offline downloads, widgets, and push notifications come later.
+Home, Explore, Library with playback, Music, and Activity (downloads, requests,
+and the calendar). Offline downloads, widgets, and push notifications come later.
 
 ## Decisions
 
@@ -92,7 +92,7 @@ docs/               lasting documentation
   `@/player` and speak seconds.
 - Types in `src/api` mirror the Go structs and the web client in
   `Constellarr/frontend/src/lib/*-api.ts`. Read the handler before adding one.
-- The tabs share one stack, `src/app/(tabs)/(home,library,downloads,calendar,more)`,
+- The tabs share one stack, `src/app/(tabs)/(home,explore,library,music,activity)`,
   so a detail screen opens inside whichever tab pushed it. Link to shared screens
   with `routes` from `src/ui/routes.ts`. `docs/ARCHITECTURE.md` maps every route,
   primitive, and query key to its owner.

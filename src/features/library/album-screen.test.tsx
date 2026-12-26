@@ -6,20 +6,21 @@ import { Alert, type AlertButton } from 'react-native'
 import { albumPlayback, album as loadAlbum, grabRelease, searchAlbum, type Album, type MusicRelease } from '@/api/music'
 
 import { AlbumScreen } from './album-screen'
+import { ManageScreen } from './manage-screen'
 
 let mockCanWrite = true
-let mockParams: { id: string; releases?: string } = { id: 'alb-1' }
+let mockParams: Record<string, string> = {}
+const mockPush = jest.fn()
 
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
-jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default)
 jest.mock('@/ui/poster', () => ({ Poster: () => null, artworkSource: () => null }))
-jest.mock('@/ui/screen', () => ({ Screen: ({ children }: { children: ReactNode }) => children }))
+jest.mock('@/ui/screen', () => ({ Screen: ({ children }: { children: ReactNode }) => children, useBleed: () => undefined }))
 jest.mock('@/session/live', () => ({ usePollInterval: () => false }))
 jest.mock('@/session/session', () => ({ useApi: () => ({}), useSession: () => ({ can: (perm: string) => perm !== 'library.write' || mockCanWrite }) }))
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
   useLocalSearchParams: () => mockParams,
-  useRouter: () => ({ push: jest.fn() }),
+  useRouter: () => ({ push: mockPush, back: jest.fn() }),
 }))
 // What a play started with, after looking its songs up the way the queue does.
 const mockPlayed = jest.fn()
@@ -31,8 +32,9 @@ const mockMusic = {
   playNext: jest.fn(),
   addToQueue: jest.fn(),
 }
-jest.mock('@/player', () => ({ useMusic: () => mockMusic, useFavourite: () => undefined, useFavouriteMarks: () => undefined, useToggleFavourite: () => jest.fn(), useAccount: () => () => null }))
-jest.mock('@/features/library/queries', () => ({ ...jest.requireActual('@/features/library/queries'), usePlaybackSupported: () => 'supported' }))
+jest.mock('@/player', () => ({ playerHref: jest.fn(), useMusic: () => mockMusic, useFavourite: () => undefined, useFavouriteMarks: () => undefined, useToggleFavourite: () => jest.fn(), useAccount: () => () => null }))
+jest.mock('@/ui/playback-support', () => ({ usePlaybackSupported: () => 'supported' }))
+jest.mock('@/ui/ambient', () => ({ Ambient: () => null }))
 jest.mock('@/api/music', () => ({
   ...jest.requireActual('@/api/music'),
   album: jest.fn(),
@@ -72,12 +74,12 @@ const pressAlert = (label: string) => {
   return buttons.find((button) => button.text === label)?.onPress?.()
 }
 
-async function open() {
+async function open(page = <AlbumScreen />) {
   const queries = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false }, mutations: { gcTime: Infinity } } })
   const invalidate = jest.spyOn(queries, 'invalidateQueries')
   const rendered = await render(
     <QueryClientProvider client={queries}>
-      <AlbumScreen />
+      {page}
     </QueryClientProvider>,
   )
   return { queries, invalidate, ...rendered }
@@ -86,6 +88,7 @@ async function open() {
 beforeEach(() => {
   mockCanWrite = true
   mockParams = { id: 'alb-1' }
+  mockPush.mockClear()
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined)
   jest.mocked(loadAlbum).mockResolvedValue(sampleAlbum)
   jest.mocked(searchAlbum).mockReset()
@@ -102,7 +105,8 @@ describe('album releases', () => {
     const release = { id: 'flac-7', title: 'Homogenic FLAC', size: 345678, album: 'Homogenic', decision: { format: 'flac', allowed: false, reasons: ['below cutoff'], overridable: true } } as MusicRelease
     jest.mocked(searchAlbum).mockResolvedValue({ releases: [release], failures: [] })
     jest.mocked(grabRelease).mockResolvedValue({ id: 'job' })
-    const { queries, invalidate, unmount } = await open()
+    mockParams = { kind: 'album', id: 'alb-1' }
+    const { queries, invalidate, unmount } = await open(<ManageScreen />)
     await fireEvent.press(await screen.findByText('Choose a release'))
     void fireEvent.press(await screen.findByText('Homogenic FLAC'))
     await waitFor(() => expect(Alert.alert).toHaveBeenCalled())
@@ -114,24 +118,34 @@ describe('album releases', () => {
     queries.clear()
   })
 
-  it('hides search actions without library.write', async () => {
+  it('offers a release of a missing album to whoever may choose one, and a request to everyone else', async () => {
+    const chooser = await open()
+    await fireEvent.press(await screen.findByText('Choose a release'))
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/manage', params: { kind: 'album', id: 'alb-1', releases: '1' } })
+    await chooser.unmount()
+    chooser.queries.clear()
     mockCanWrite = false
     const { queries, unmount } = await open()
-    await screen.findByText('Homogenic')
-    expect(screen.queryByText('Search automatically')).toBeNull()
+    await screen.findByText('Request album')
     expect(screen.queryByText('Choose a release')).toBeNull()
     await unmount()
     queries.clear()
   })
 
-  it('shows the formatted failure callout, promotes Choose another release, and auto-searches when opened with releases=1', async () => {
-    mockParams = { id: 'alb-1', releases: '1' }
+  it('says why a download failed and leads to another release, which the sheet looks for as it opens', async () => {
     const release = { id: 'flac-8', title: 'Homogenic 24bit FLAC', size: 555000, album: 'Homogenic', decision: { format: 'flac', allowed: true, reasons: null, overridable: true } } as MusicRelease
     jest.mocked(loadAlbum).mockResolvedValue({ ...sampleAlbum, status: 'failed', error: 'too many missing articles' })
     jest.mocked(searchAlbum).mockResolvedValue({ releases: [release], failures: [] })
-    const { queries, unmount } = await open()
+    const page = await open()
     await screen.findByText('Download failed')
     await screen.findByText('This release is missing or incomplete on the configured Usenet servers.')
+    await fireEvent.press(screen.getByText('Choose another release'))
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/manage', params: { kind: 'album', id: 'alb-1', releases: '1' } })
+    expect(searchAlbum).not.toHaveBeenCalled()
+    await page.unmount()
+    page.queries.clear()
+    mockParams = { kind: 'album', id: 'alb-1', releases: '1' }
+    const { queries, unmount } = await open(<ManageScreen />)
     await screen.findByText('Homogenic 24bit FLAC')
     expect(searchAlbum).toHaveBeenCalledTimes(1)
     await unmount()

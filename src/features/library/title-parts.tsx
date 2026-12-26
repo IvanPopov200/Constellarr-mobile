@@ -1,124 +1,110 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
 import type { ReactNode } from 'react'
-import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { Pressable, StyleSheet, View } from 'react-native'
 
 import type { HistoryEntry, MediaFile, Title } from '@/api/movies'
+import type { PlaybackTarget } from '@/api/playback'
 import type { VideoKind } from '@/api/subtitles'
 import { playerHref } from '@/player'
 import { useSession } from '@/session/session'
-import { colors, radius, space } from '@/theme/tokens'
+import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
-import { BackdropArtwork, RatingBadge, TagPill } from '@/ui/cinematic'
+import { Callout } from '@/ui/callout'
 import { formatBytes, formatDate, formatRelative } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
-import { Poster } from '@/ui/poster'
+import { playbackNote, usePlaybackSupported } from '@/ui/playback-support'
 import { ProgressBar } from '@/ui/progress'
 import { QueryView } from '@/ui/query-view'
+import { routes, type ManageTarget } from '@/ui/routes'
 import { SectionHeader } from '@/ui/section-header'
 import { SkeletonRows } from '@/ui/skeleton'
-import { StatusLabel, type Status } from '@/ui/status'
 import { Text } from '@/ui/text'
 import { failureText } from '@/ui/transfer-failure'
+import { timeLeft, watchedPercent, type progressOf } from '@/ui/watching'
 
 import { fileName, sentence, streamSummary } from './library-model'
-import { playbackNote, usePlaybackSupported, useStreams, useSubtitles } from './queries'
+import { useStreams, useSubtitles } from './queries'
 
-// Full-bleed atmospheric hero with blurred artwork fading into the dark canvas, elevated poster, facts, rating, and status.
-export function TitleHero({
-  poster,
-  kind,
-  title,
-  facts,
-  certification,
-  rating,
-  status,
-  progress,
-}: {
-  poster: string
-  kind: 'movie' | 'tv'
-  title: string
-  facts: (string | false | null | undefined)[]
-  certification?: string | null
-  rating?: number | null
-  status: Status
-  progress?: number
-}) {
-  const { width } = useWindowDimensions()
-  const cleanCert = certification && certification !== 'N/A' ? certification : ''
+const names = (list: string[] | null | undefined, limit: number) => (list ?? []).filter(Boolean).slice(0, limit).join(', ')
+
+export function Credits({ directors, cast }: Pick<Title, 'directors' | 'cast'>) {
+  const [by, starring] = [names(directors, 2), names(cast, 3)]
+  if (!by && !starring) return null
   return (
-    <View style={styles.hero}>
-      <BackdropArtwork poster={poster} width={width} />
-      <View style={styles.heroRow}>
-        <Poster src={poster} title={title} kind={kind} width={118} elevated rounded={radius.lg} />
-        <View style={styles.heroText}>
-          <Text variant="mediaTitle" numberOfLines={3} accessibilityRole="header" style={styles.titleShadow}>
-            {title}
+    <Text tone="faintForeground" style={styles.credits}>
+      {by ? 'Directed by ' : ''}
+      {by ? <Text style={styles.credits}>{by}</Text> : null}
+      {starring ? (by ? ', with ' : 'With ') : ''}
+      {starring ? <Text style={styles.credits}>{starring}</Text> : null}
+    </Text>
+  )
+}
+
+// Everything about a title's files in one row; the sheet behind it holds the rest.
+export function ManageRow({ target, title, note, write }: { target: ManageTarget; title: string; note: string; write: boolean }) {
+  return (
+    <List>
+      <ListRow
+        title={title}
+        subtitle={note}
+        leading={<Icon ios="internaldrive" android="hard_drive" size={19} tone="mutedForeground" />}
+        trailing={
+          <Text variant="label" tone="mutedForeground" style={styles.manage}>
+            {write ? 'Manage' : 'Details'}
           </Text>
-          {facts.some(Boolean) && (
-            <Text variant="label" tone="mutedForeground" style={styles.figures}>
-              {facts.filter(Boolean).join(' · ')}
-            </Text>
-          )}
-          {(cleanCert !== '' || (rating ?? 0) > 0) && (
-            <View style={styles.pills}>
-              {cleanCert !== '' && (
-                <View style={styles.certBadge}>
-                  <Text variant="caption" tone="foreground" style={styles.certText}>
-                    {cleanCert}
-                  </Text>
-                </View>
-              )}
-              {(rating ?? 0) > 0 && <RatingBadge rating={rating!} />}
-            </View>
-          )}
-          <StatusLabel status={status} wrap />
-          {progress !== undefined && <ProgressBar percent={progress} label="Download progress" />}
-        </View>
-      </View>
-    </View>
+        }
+        href={routes.manage(target)}
+        chevron
+      />
+    </List>
   )
 }
 
-// Genres and credits from title metadata, shown when present.
-export function MetadataDetails({ metadata }: { metadata: Pick<Title, 'genres' | 'directors' | 'cast'> }) {
-  const genres = (metadata.genres ?? []).filter(Boolean)
-  const directors = (metadata.directors ?? []).filter(Boolean)
-  const cast = (metadata.cast ?? []).filter(Boolean)
-  if (genres.length === 0 && directors.length === 0 && cast.length === 0) return null
+// The same sheet from the top of the page.
+export function ManageAction({ target, title }: { target: ManageTarget; title: string }) {
+  const router = useRouter()
   return (
-    <View style={styles.metaDetails}>
-      {genres.length > 0 && (
-        <View style={styles.tags}>
-          {genres.slice(0, 6).map((genre) => (
-            <TagPill key={genre} label={genre} />
-          ))}
-        </View>
-      )}
-      {(directors.length > 0 || cast.length > 0) && (
-        <List>
-          {directors.length > 0 && <ListRow title="Directed by" subtitle={directors.join(', ')} wrap />}
-          {cast.length > 0 && <ListRow title="Starring" subtitle={cast.slice(0, 5).join(', ')} wrap />}
-        </List>
-      )}
+    <Pressable accessibilityRole="button" accessibilityLabel={`Manage ${title}`} hitSlop={8} onPress={() => router.push(routes.manage(target))} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+      <Icon ios="ellipsis" android="more_horiz" size={20} />
+    </Pressable>
+  )
+}
+
+// A download that failed, why, and the way to another release for whoever may choose one.
+export function FailedDownload({ reason, target, write }: { reason: string; target: ManageTarget; write: boolean }) {
+  const router = useRouter()
+  return (
+    <View style={styles.failed}>
+      <Callout tone="danger" title="Download failed">
+        {reason || 'The download could not complete.'}
+      </Callout>
+      {write && <Button label="Choose another release" variant="outline" onPress={() => router.push(routes.manage(target, { releases: true }))} />}
     </View>
   )
 }
 
-export function PlayButton({ target, title }: { target: Parameters<typeof playerHref>[0]; title: string }) {
+type Watched = ReturnType<typeof progressOf>
+
+// Play, or Resume with how far the person got. label names the episode a series goes on with.
+export function PlayButton({ target, title, label = '', watched }: { target: PlaybackTarget; title: string; label?: string; watched?: Watched }) {
   const router = useRouter()
   const supported = usePlaybackSupported()
+  const left = watched?.paused && watched.item ? timeLeft(watched.item) : ''
+  const verb = watched?.paused ? 'Resume' : 'Play'
+  const percent = watched?.paused && watched.item ? watchedPercent(watched.item) : 0
   return (
     <View style={styles.play}>
       <Button
-        label="Play"
-        accessibilityLabel={`Play ${title}`}
+        label={`${[verb, label].filter(Boolean).join(' ')}${left ? `, ${left}` : ''}`}
+        accessibilityLabel={`${verb} ${title}`}
         icon={<Icon ios="play.fill" android="play_arrow" size={15} tone="primaryForeground" />}
         busy={supported === undefined}
         disabled={supported !== 'supported'}
         onPress={() => router.push(playerHref(target))}
       />
+      {percent > 0 && <ProgressBar percent={percent} active={false} label={`${title} watched`} />}
       {supported && supported !== 'supported' && (
         <Text variant="label" tone="mutedForeground">
           {playbackNote(supported)}
@@ -149,99 +135,64 @@ export function Section({ title, children }: { title: string; children: ReactNod
 }
 
 // Each copy on disk, with the audio and subtitle streams of the copy the server probes when the account can read them.
-export function FileSection({ kind, id, files }: { kind: VideoKind; id: string; files: MediaFile[] }) {
+export function FileList({ kind, id, files }: { kind: VideoKind; id: string; files: MediaFile[] }) {
   const video = useSubtitles(kind, id).data?.video
   const probe = useStreams(kind, id, video && `${video.rootId}:${video.path}`)
-  const streams = useSession().can('subtitles.read') ? probe.data ?? [] : []
+  const streams = useSession().can('subtitles.read') ? (probe.data ?? []) : []
   const audio = streamSummary(streams, 'audio')
   const embedded = streamSummary(streams, 'subtitle')
   // With several copies, say which one the streams belong to.
   const of = files.length > 1 && video ? ` in ${fileName(video.path)}` : ''
   return (
-    <Section title={files.length > 1 ? 'Files' : 'File'}>
-      <List>
-        {files.map((file) => (
-          <ListRow
-            key={`${file.rootId}:${file.path}`}
-            wrap
-            title={fileName(file.path)}
-            subtitle={[file.quality || 'Unknown quality', formatBytes(file.size), `added ${formatDate(file.importedAt)}`, file.missing && 'not found on disk'].filter(Boolean).join(' · ')}
-          />
-        ))}
-        {audio ? <ListRow wrap title={`Audio${of}`} subtitle={audio} /> : null}
-        {embedded ? <ListRow wrap title={`Subtitles${of || ' in the file'}`} subtitle={embedded} /> : null}
-      </List>
-    </Section>
+    <List>
+      {files.map((file) => (
+        <ListRow
+          key={`${file.rootId}:${file.path}`}
+          wrap
+          title={fileName(file.path)}
+          subtitle={[file.quality || 'Unknown quality', formatBytes(file.size), `added ${formatDate(file.importedAt)}`, file.missing && 'not found on disk'].filter(Boolean).join(' · ')}
+        />
+      ))}
+      {audio ? <ListRow wrap title={`Audio${of}`} subtitle={audio} /> : null}
+      {embedded ? <ListRow wrap title={`Subtitles${of || ' in the file'}`} subtitle={embedded} /> : null}
+    </List>
   )
 }
 
-export function HistorySection({ query, only }: { query: UseQueryResult<HistoryEntry[]>; only?: (entry: HistoryEntry) => boolean }) {
+export function HistoryList({ query, only }: { query: UseQueryResult<HistoryEntry[]>; only?: (entry: HistoryEntry) => boolean }) {
   return (
-    <Section title="History">
-      <QueryView query={query} loading={<SkeletonRows rows={2} label="Loading history" />} empty={{ when: (entries) => !entries.some(only ?? (() => true)), title: 'Nothing has happened yet' }}>
-        {(entries) => (
-          <List>
-            {entries
-              .filter(only ?? (() => true))
-              .slice(0, 10)
-              .map((entry) => (
-                <ListRow
-                  key={entry.id}
-                  wrap
-                  title={sentence((entry.type || 'event').replace(/[-_]/g, ' '))}
-                  subtitle={entry.message ? (entry.type === 'download-failed' ? failureText(entry.message.replace(/^download failed:\s*/i, '')) : sentence(entry.message)) : undefined}
-                  trailing={
-                    <Text variant="label" tone="mutedForeground">
-                      {formatRelative(entry.createdAt)}
-                    </Text>
-                  }
-                />
-              ))}
-          </List>
-        )}
-      </QueryView>
-    </Section>
+    <QueryView query={query} loading={<SkeletonRows rows={2} label="Loading history" />} empty={{ when: (entries) => !entries.some(only ?? (() => true)), title: 'Nothing has happened yet' }}>
+      {(entries) => (
+        <List>
+          {entries
+            .filter(only ?? (() => true))
+            .slice(0, 10)
+            .map((entry) => (
+              <ListRow
+                key={entry.id}
+                wrap
+                title={sentence((entry.type || 'event').replace(/[-_]/g, ' '))}
+                subtitle={entry.message ? (entry.type === 'download-failed' ? failureText(entry.message.replace(/^download failed:\s*/i, '')) : sentence(entry.message)) : undefined}
+                trailing={
+                  <Text variant="label" tone="mutedForeground">
+                    {formatRelative(entry.createdAt)}
+                  </Text>
+                }
+              />
+            ))}
+        </List>
+      )}
+    </QueryView>
   )
 }
 
 const styles = StyleSheet.create({
-  hero: {
-    marginHorizontal: -space.lg,
-    paddingHorizontal: space.lg,
-    paddingTop: space.xxl + space.sm,
-    paddingBottom: space.lg,
-    overflow: 'hidden',
-    backgroundColor: colors.card,
-  },
-  heroRow: { flexDirection: 'row', alignItems: 'flex-end', gap: space.lg, zIndex: 2 },
-  heroText: { flex: 1, minWidth: 0, gap: space.xs + 2 },
-  titleShadow: {
-    textShadowColor: 'rgba(0,0,0,0.65)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 8,
-  },
-  figures: { fontVariant: ['tabular-nums'] },
-  pills: { flexDirection: 'row', alignItems: 'center', gap: space.xs + 2, flexWrap: 'wrap' },
-  certBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: 'rgba(10,10,11,0.55)',
-  },
-  certText: { fontWeight: '700' },
-  metaDetails: { gap: space.md },
-  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs + 2 },
+  credits: { fontSize: 14, lineHeight: 20 },
+  manage: { fontSize: 14, lineHeight: 19 },
+  action: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  failed: { gap: space.md },
   section: { gap: space.md },
-  play: { gap: space.xs },
-  playIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  play: { gap: space.md },
+  playIcon: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.7, transform: [{ scale: 0.94 }] },
 })

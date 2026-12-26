@@ -6,7 +6,8 @@ import { createClient } from '@/api/client'
 import type { ServerEvent } from '@/api/events'
 import type { Movie } from '@/api/movies'
 
-import { libraryPoll, useLiveProgress, useMovies, usePlaybackSupported, useSeriesList } from './queries'
+import { libraryPoll, useLiveProgress, useMovies, useSeriesList } from './queries'
+import { usePlaybackSupported } from '@/ui/playback-support'
 
 let mockLive = false
 const mockFetch = jest.fn(async () => new Response('[]', { status: 200 }))

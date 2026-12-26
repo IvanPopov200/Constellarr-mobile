@@ -1,100 +1,80 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import { Stack, useRouter } from 'expo-router'
-import { useRef, useState, type ReactElement } from 'react'
-import { FlatList, Platform, Pressable, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native'
-import type { SearchBarCommands } from 'react-native-screens'
+import { useRouter } from 'expo-router'
+import { useState } from 'react'
+import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native'
 
+import { useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
+import { NoAccess } from '@/ui/access'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
-import { ChipRow, PosterTile } from '@/ui/cinematic'
+import { ChipRow } from '@/ui/cinematic'
 import { EmptyState } from '@/ui/empty-state'
 import { describeError } from '@/ui/errors'
-import { Icon } from '@/ui/icon'
-import { List, ListRow } from '@/ui/list'
-import { posterGrid } from '@/ui/poster'
+import { usePageSize } from '@/ui/page'
+import { Poster, posterGrid } from '@/ui/poster'
+import { ProgressBar } from '@/ui/progress'
 import { QueryView } from '@/ui/query-view'
+import { RoundButton } from '@/ui/round-button'
 import { routes } from '@/ui/routes'
+import { TopFade, useTopInset } from '@/ui/screen'
 import { SearchInput } from '@/ui/search-input'
-import { Segmented } from '@/ui/segmented'
 import { SkeletonPosters } from '@/ui/skeleton'
-import { statuses } from '@/ui/status'
+import { statuses, toneColor } from '@/ui/status'
+import { TabHeader, TitleSwitch } from '@/ui/tab-header'
 import { Text } from '@/ui/text'
 
 import { arrange, filters, movieCard, seriesCard, sorts, type Card, type Filter, type Sort } from './library-model'
-import { MusicLibrary } from './music-library'
 import { useLiveProgress, useMovies, useSeriesList } from './queries'
 
-type Kind = 'movies' | 'tv' | 'music'
+type Kind = 'movie' | 'tv'
 
 const kinds: { value: Kind; label: string }[] = [
-  { value: 'movies', label: 'Movies' },
+  { value: 'movie', label: 'Movies' },
   { value: 'tv', label: 'TV' },
-  { value: 'music', label: 'Music' },
 ]
+const gap = 10
 
 export function LibraryScreen() {
-  const [kind, setKind] = useState<Kind>('movies')
-  const [query, setQuery] = useState('')
-  const search = useRef<SearchBarCommands>(null)
-  // Each segment starts unfiltered, with its native search field empty.
-  const choose = (next: Kind) => {
-    search.current?.clearText()
-    setKind(next)
-    setQuery('')
-  }
-  const segments = <Segmented options={kinds} value={kind} onChange={choose} />
-  return (
-    <>
-      {kind !== 'music' && (
-        <Stack.SearchBar
-          ref={search}
-          placeholder={kind === 'movies' ? 'Search movies' : 'Search TV'}
-          hideWhenScrolling={false}
-          onChangeText={(event) => setQuery(event.nativeEvent.text)}
-          onCancelButtonPress={() => setQuery('')}
-        />
-      )}
-      {kind === 'movies' && <MovieGrid header={segments} query={query} onQuery={setQuery} />}
-      {kind === 'tv' && <SeriesGrid header={segments} query={query} onQuery={setQuery} />}
-      {kind === 'music' && <MusicLibrary header={segments} />}
-    </>
-  )
+  const { can } = useSession()
+  const [kind, setKind] = useState<Kind>('movie')
+  if (!can('library.read')) return <NoAccess tab="Library" title="No films or series here" note="Your role doesn’t include the library. Ask an administrator to add it." />
+  return kind === 'movie' ? <Movies onKind={setKind} /> : <Shows onKind={setKind} />
 }
 
-function MovieGrid({ header, query, onQuery }: { header: ReactElement; query: string; onQuery: (text: string) => void }) {
+function Movies({ onKind }: { onKind: (kind: Kind) => void }) {
   const movies = useMovies()
   const percents = useLiveProgress(movies.data, movies.dataUpdatedAt)
-  return <Grid kind="movie" header={header} query={query} onQuery={onQuery} source={movies} cards={movies.data?.map(movieCard)} percents={percents} />
+  return <Grid kind="movie" onKind={onKind} source={movies} cards={movies.data?.map(movieCard)} percents={percents} />
 }
 
-function SeriesGrid({ header, query, onQuery }: { header: ReactElement; query: string; onQuery: (text: string) => void }) {
+function Shows({ onKind }: { onKind: (kind: Kind) => void }) {
   const series = useSeriesList()
-  return <Grid kind="tv" header={header} query={query} onQuery={onQuery} source={series} cards={series.data?.map(seriesCard)} />
+  return <Grid kind="tv" onKind={onKind} source={series} cards={series.data?.map(seriesCard)} />
 }
 
 type GridProps = {
-  kind: 'movie' | 'tv'
-  header: ReactElement
-  query: string
-  onQuery: (text: string) => void
+  kind: Kind
+  onKind: (kind: Kind) => void
   source: UseQueryResult<unknown[]>
   cards: Card[] | undefined
   // Live transfer percentages by job, applied as each poster renders so a moving download never re-sorts the grid.
   percents?: Record<string, number>
 }
 
-// One poster grid for movies or series: quick filter chips and a compact sort toggle sit under the segments.
-function Grid({ kind, header, query, onQuery, source, cards, percents }: GridProps) {
-  const [sort, setSort] = useState<Sort>('added')
+// A wall of posters. Search, filters and the order stay behind two buttons until they are asked for.
+function Grid({ kind, onKind, source, cards, percents }: GridProps) {
+  const [sort, setSort] = useState<Sort>('title')
   const [filter, setFilter] = useState<Filter>('all')
-  const [showSort, setShowSort] = useState(false)
+  const [query, setQuery] = useState<string>()
+  const [arranging, setArranging] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  const { columns, width, gap } = posterGrid(useWindowDimensions().width)
+  const inset = useTopInset('none')
+  const { columns, width } = posterGrid(usePageSize().width, gap)
   const noun = kind === 'movie' ? 'movies' : 'series'
-  const visible = cards ? arrange(cards, { query, filter, sort }) : []
-  const sortOptions = kind === 'movie' ? sorts : sorts.filter((option) => option.value !== 'size')
-  const activeSort = sortOptions.find((option) => option.value === sort)?.label ?? 'Sort'
+  const searchLabel = kind === 'movie' ? 'Search movies' : 'Search TV'
+  const visible = cards ? arrange(cards, { query: query ?? '', filter, sort }) : []
+  const order = sorts.find((option) => option.value === sort)?.order
 
   const refresh = async () => {
     setRefreshing(true)
@@ -102,138 +82,114 @@ function Grid({ kind, header, query, onQuery, source, cards, percents }: GridPro
     setRefreshing(false)
   }
 
-  const toolbar = cards && cards.length > 0 && (
-    <View style={styles.toolbar}>
-      <ChipRow options={filters} value={filter} onChange={setFilter} />
-      <View style={styles.summary}>
-        <Text variant="label" tone="mutedForeground" style={styles.count}>
-          {visible.length === cards.length ? `${cards.length} ${noun}` : `${visible.length} of ${cards.length} ${noun}`}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: showSort }}
-          hitSlop={8}
-          onPress={() => setShowSort(!showSort)}
-          style={({ pressed }) => [styles.sortButton, pressed && styles.pressed]}>
-          <Icon ios="arrow.up.arrow.down" android="swap_vert" size={12} tone="mutedForeground" />
-          <Text variant="label" tone="foreground" style={styles.sortLabel}>
-            {activeSort}
-          </Text>
-          <Icon ios={showSort ? 'chevron.up' : 'chevron.down'} android={showSort ? 'expand_less' : 'expand_more'} size={12} tone="mutedForeground" />
-        </Pressable>
-      </View>
-      {showSort && (
-        <List>
-          {sortOptions.map((option) => (
-            <ListRow
-              key={option.value}
-              title={option.label}
-              onPress={() => {
-                setSort(option.value)
-                setShowSort(false)
-              }}
-              trailing={option.value === sort ? <Icon ios="checkmark" android="check" /> : undefined}
-            />
-          ))}
-        </List>
-      )}
-    </View>
-  )
-
   return (
-    <FlatList
-      key={columns}
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      contentInsetAdjustmentBehavior="automatic"
-      keyboardDismissMode="on-drag"
-      data={visible}
-      numColumns={columns}
-      columnWrapperStyle={{ gap }}
-      ItemSeparatorComponent={RowGap}
-      keyExtractor={(card) => card.id}
-      extraData={percents}
-      renderItem={({ item }) => <PosterCard card={item} kind={kind} width={width} percent={item.job ? percents?.[item.job] : undefined} />}
-      ListHeaderComponent={
-        <View style={styles.header}>
-          {header}
-          {Platform.OS === 'web' && <SearchInput value={query} onChangeText={onQuery} placeholder={kind === 'movie' ? 'Search movies' : 'Search TV'} />}
-          {visible.length > 0 && source.isError && (
-            <Callout tone="warning" title={describeError(source.error).title}>
-              Showing what was loaded before.
-            </Callout>
-          )}
-          {toolbar}
-        </View>
-      }
-      ListEmptyComponent={
-        <QueryView
-          query={source}
-          loading={<SkeletonPosters label={`Loading ${noun}`} />}
-          empty={{
-            when: (data) => data.length === 0,
-            title: kind === 'movie' ? 'No movies yet' : 'No series yet',
-            note: 'Request titles from Explore or add them in the web app.',
-          }}>
-          {() => (
-            <EmptyState
-              title={`No ${noun} match`}
-              note="Try a different search or show everything."
-              action={filter !== 'all' ? <Button label="Show everything" variant="outline" onPress={() => setFilter('all')} /> : undefined}
-            />
-          )}
-        </QueryView>
-      }
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} />}
-    />
+    <View style={styles.screen}>
+      <FlatList
+        key={columns}
+        style={styles.screen}
+        contentContainerStyle={[styles.content, { paddingTop: inset + space.lg }]}
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        data={visible}
+        numColumns={columns}
+        columnWrapperStyle={styles.row}
+        ItemSeparatorComponent={RowGap}
+        keyExtractor={(card) => card.id}
+        extraData={percents}
+        renderItem={({ item }) => <GridPoster card={item} kind={kind} width={width} percent={item.job ? percents?.[item.job] : undefined} />}
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <View>
+              <TabHeader title={<TitleSwitch options={kinds} value={kind} onChange={onKind} />}>
+                {cards && cards.length > 0 && (
+                  <>
+                    <RoundButton
+                      label={query === undefined ? searchLabel : 'Close search'}
+                      ios={query === undefined ? 'magnifyingglass' : 'xmark'}
+                      android={query === undefined ? 'search' : 'close'}
+                      onPress={() => setQuery(query === undefined ? '' : undefined)}
+                    />
+                    <RoundButton label="Filter and sort" ios="slider.horizontal.3" android="tune" on={arranging || filter !== 'all'} onPress={() => setArranging(!arranging)} />
+                  </>
+                )}
+              </TabHeader>
+              {cards && cards.length > 0 && (
+                <Text tone="mutedForeground" style={styles.count}>
+                  {`${visible.length === cards.length ? cards.length : `${visible.length} of ${cards.length}`} ${noun}, ${order}`}
+                </Text>
+              )}
+            </View>
+            {query !== undefined && <SearchInput value={query} onChangeText={setQuery} placeholder={searchLabel} autoFocus />}
+            {arranging && (
+              <View style={styles.arrange}>
+                <ChipRow options={filters} value={filter} onChange={setFilter} />
+                <ChipRow options={kind === 'movie' ? sorts : sorts.filter((option) => option.value !== 'size')} value={sort} onChange={setSort} />
+              </View>
+            )}
+            {visible.length > 0 && source.isError && (
+              <Callout tone="warning" title={describeError(source.error).title}>
+                Showing what was loaded before.
+              </Callout>
+            )}
+          </View>
+        }
+        ListEmptyComponent={
+          <QueryView
+            query={source}
+            loading={<SkeletonPosters label={`Loading ${noun}`} />}
+            empty={{
+              when: (data) => data.length === 0,
+              title: kind === 'movie' ? 'No movies yet' : 'No series yet',
+              note: 'Request titles from Explore or add them in the web app.',
+            }}>
+            {() => <EmptyState title={`No ${noun} match`} note="Try a different search or show everything." action={filter !== 'all' ? <Button label="Show everything" variant="outline" onPress={() => setFilter('all')} /> : undefined} />}
+          </QueryView>
+        }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} progressViewOffset={inset} />}
+      />
+      <TopFade />
+    </View>
   )
 }
 
 const RowGap = () => <View style={styles.rowGap} />
 
-// Downloaded titles show their year cleanly; everything else surfaces its state right on the poster.
-function PosterCard({ card, kind, width, percent }: { card: Card; kind: 'movie' | 'tv'; width: number; percent?: number }) {
+// The poster names the title; only one that cannot be played yet is dimmed and says why.
+function GridPoster({ card, kind, width, percent }: { card: Card; kind: Kind; width: number; percent?: number }) {
   const router = useRouter()
-  const status = percent === undefined ? card.status : statuses.downloading(percent)
+  const progress = percent ?? card.progress
+  const status = progress === undefined ? card.status : statuses.downloading(progress)
+  // The reason of a failure is on the title's own page.
+  const label = progress !== undefined ? `${Math.floor(progress)}%` : card.state === 'failed' ? statuses.failed().label : status.label
   return (
-    <PosterTile
-      title={card.title}
-      subtitle={card.year > 0 ? String(card.year) : undefined}
-      poster={card.poster}
-      kind={kind}
-      width={width}
-      status={card.state === 'downloaded' ? null : status}
-      progress={percent}
-      accessibilityLabel={`${card.title}, ${status.label}`}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[card.title, card.year > 0 && String(card.year), !card.playable && status.label].filter(Boolean).join(', ')}
       onPress={() => router.push(kind === 'movie' ? routes.movie(card.id) : routes.series(card.id))}
-    />
+      style={({ pressed }) => pressed && styles.pressed}>
+      <Poster src={card.poster} title={card.title} kind={kind} width={width} rounded={radius.lg} />
+      {!card.playable && (
+        <View style={styles.waiting}>
+          <Text variant="label" numberOfLines={2} style={[styles.status, { color: colors[toneColor[status.tone]] }]}>
+            {label}
+          </Text>
+          {progress !== undefined && <ProgressBar percent={progress} label={`${card.title} download`} />}
+        </View>
+      )}
+    </Pressable>
   )
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  content: { padding: space.lg, paddingBottom: space.xxl },
-  header: { gap: space.md, marginBottom: space.lg },
-  rowGap: { height: space.lg },
-  toolbar: { gap: space.md },
-  summary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.md,
-  },
-  count: { fontVariant: ['tabular-nums'] },
-  sortButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    minHeight: 32,
-    paddingHorizontal: space.sm + 2,
-    borderRadius: radius.full,
-    backgroundColor: colors.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  sortLabel: { fontWeight: '600' },
-  pressed: { opacity: 0.7 },
+  content: { paddingHorizontal: space.lg, paddingBottom: space.xxl },
+  header: { gap: space.md, marginBottom: space.md + 2 },
+  count: { fontSize: 13, lineHeight: 18, fontVariant: ['tabular-nums'] },
+  arrange: { gap: space.sm },
+  row: { gap },
+  rowGap: { height: gap },
+  waiting: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end', gap: space.xs + 1, padding: space.sm + 1, borderRadius: radius.lg, backgroundColor: 'rgba(10,10,11,0.62)' },
+  status: { fontWeight: '600', fontVariant: ['tabular-nums'] },
+  pressed: { opacity: 0.84, transform: [{ scale: 0.97 }] },
 })

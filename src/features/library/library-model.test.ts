@@ -198,6 +198,12 @@ describe('transfers', () => {
     expect(withTransfer(none, list, { ...transfer, id: 'j2' })).toBe(none)
   })
 
+  it('can be played once any of it is on disk, whatever it still waits for', () => {
+    expect(movieCard(movie({ status: 'downloading', files: [file(5)] })).playable).toBe(true)
+    expect(movieCard(movie({ status: 'available', files: [{ ...file(5), missing: true }] })).playable).toBe(false)
+    expect([seriesCard(series({ downloaded: 1 })).playable, seriesCard(series({ downloaded: 0 })).playable]).toEqual([true, false])
+  })
+
   it('shows the live percentage only on the movie downloading through that job', () => {
     expect(liveProgress(movie({ jobId: 'j1', status: 'downloading', progress: 10 }), { j1: 55 })).toBe(55)
     expect(liveProgress(movie({ jobId: 'j1', status: 'downloading', progress: 10 }), {})).toBe(10)

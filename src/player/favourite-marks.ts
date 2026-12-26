@@ -7,6 +7,8 @@ import { saveFavourite, type AudioItem, type JellyfinSession } from '@/api/jelly
 export const marksKey = ['playback', 'favourite-marks'] as const
 // The Favourites view's list; a saved favourite makes it stale, so it is read again the next time it shows.
 export const favouritesKey = ['playback', 'favourites', 'list'] as const
+// The albums they last played (recent.ts), which end with the account as their hearts do.
+export const recentKey = ['playback', 'recent'] as const
 
 export type Marks = Partial<Record<string, boolean>>
 
@@ -34,7 +36,7 @@ const booksOf = (queries: QueryClient, owner: Owner) => {
   if (found) return found
   const fresh: Books = { wanted: new Map(), confirmed: new Map(), pending: new Map(), settled: new Map(), reads: 0, turns: new Map() }
   all.set(owner, fresh)
-  const forget = () => void Promise.all([queries.resetQueries({ queryKey: marksKey }), queries.resetQueries({ queryKey: ['playback', 'favourites'] })])
+  const forget = () => void Promise.all([queries.resetQueries({ queryKey: marksKey }), queries.resetQueries({ queryKey: ['playback', 'favourites'] }), queries.resetQueries({ queryKey: recentKey })])
   owner.signal.addEventListener('abort', forget, { once: true })
   return fresh
 }

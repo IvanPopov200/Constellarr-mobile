@@ -11,6 +11,7 @@ import { MusicProvider } from '@/player'
 import { LiveProvider } from '@/session/live'
 import { SessionProvider, useSession } from '@/session/session'
 import { colors } from '@/theme/tokens'
+import { sheetOptions } from '@/ui/sheet'
 
 SplashScreen.preventAutoHideAsync()
 
@@ -38,6 +39,8 @@ function Routes() {
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
       <Stack.Protected guard={connected}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="account" options={sheetOptions} />
+        <Stack.Screen name="manage" options={sheetOptions} />
         <Stack.Screen name="player" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
         <Stack.Screen name="now-playing" options={{ presentation: 'modal', animation: Platform.OS === 'android' ? 'slide_from_bottom' : 'default' }} />
       </Stack.Protected>

@@ -32,6 +32,7 @@ export const radius = { sm: 5, md: 8, lg: 10, xl: 14, xxl: 18, full: 999 } as co
 
 // Sizes follow docs/DESIGN.md; the system font is SF Pro on iOS and Roboto on Android.
 export const type = {
+  display: { fontSize: 38, lineHeight: 42, fontWeight: '800', letterSpacing: -1.2 },
   heroTitle: { fontSize: 32, lineHeight: 36, fontWeight: '800', letterSpacing: -0.8 },
   pageTitle: { fontSize: 30, lineHeight: 36, fontWeight: '700', letterSpacing: -0.6 },
   mediaTitle: { fontSize: 26, lineHeight: 31, fontWeight: '700', letterSpacing: -0.5 },

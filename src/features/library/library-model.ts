@@ -5,7 +5,7 @@ import type { Stream } from '@/api/subtitles'
 import type { Episode, Series } from '@/api/tv'
 import { formatBytes, formatRelative, parseInstant } from '@/ui/format'
 import { statuses, type Status } from '@/ui/status'
-import { bestFile, movieState, movieStatus, releaseDay, seriesState, seriesStatus, type State } from '@/ui/title-status'
+import { bestFile, movieState, movieStatus, releaseDay, seriesState, seriesStatus, usableFiles, type State } from '@/ui/title-status'
 
 // The status derivations live in src/ui/title-status, shared with Home.
 export { bestFile, episodeState, episodeStatus, movieState, movieStatus, releaseDay, seasonState, seriesState, seriesStatus, statusFor, upcomingDay, usableFiles, type State } from '@/ui/title-status'
@@ -42,12 +42,13 @@ export const filters: { value: Filter; label: string }[] = [
 
 export type Sort = 'added' | 'title' | 'released' | 'rating' | 'size'
 
-export const sorts: { value: Sort; label: string }[] = [
-  { value: 'added', label: 'Recently added' },
-  { value: 'title', label: 'Title' },
-  { value: 'released', label: 'Release date' },
-  { value: 'rating', label: 'Rating' },
-  { value: 'size', label: 'Size' },
+// order says how the titles run, after how many there are.
+export const sorts: { value: Sort; label: string; order: string }[] = [
+  { value: 'title', label: 'Title', order: 'A to Z' },
+  { value: 'added', label: 'Recently added', order: 'last added first' },
+  { value: 'released', label: 'Release date', order: 'newest first' },
+  { value: 'rating', label: 'Rating', order: 'best rated first' },
+  { value: 'size', label: 'Size', order: 'largest first' },
 ]
 
 // A poster in the library grid with what sorting, filtering, and search need.
@@ -58,13 +59,16 @@ export type Card = {
   poster: string
   state: State
   status: Status
+  // Something of it is on disk, so it can be played whatever else it still waits for.
+  playable: boolean
   added: string
   released: string | null
   rating: number | null
   size: number | null
   search: string
-  // The running transfer, whose live percentage replaces the one in status.
+  // The running transfer and how far it was when the list loaded; live percentages replace that.
   job?: string
+  progress?: number
 }
 
 const searchText = (title: Movie['metadata'], extra: (string | null | undefined)[] = []) =>
@@ -79,12 +83,14 @@ export const movieCard = (movie: Movie): Card => ({
   poster: movie.metadata.poster,
   state: movieState(movie),
   status: movieStatus(movie),
+  playable: usableFiles(movie.files).length > 0,
   added: movie.addedAt,
   released: releaseDay(movie.metadata.released),
   rating: positive(movie.metadata.rating),
   size: bestFile(movie.files)?.size ?? null,
   search: searchText(movie.metadata, [movie.collection, ...(movie.tags ?? [])]),
   job: movie.status === 'downloading' ? movie.jobId : undefined,
+  progress: movie.status === 'downloading' ? movie.progress : undefined,
 })
 
 export const seriesCard = (series: Series): Card => ({
@@ -94,6 +100,7 @@ export const seriesCard = (series: Series): Card => ({
   poster: series.metadata.poster,
   state: seriesState(series),
   status: seriesStatus(series),
+  playable: series.downloaded > 0,
   added: series.addedAt,
   released: releaseDay(series.metadata.released) ?? (series.metadata.year > 0 ? `${series.metadata.year}-01-01` : null),
   rating: positive(series.metadata.rating),

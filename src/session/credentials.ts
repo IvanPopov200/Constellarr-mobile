@@ -11,7 +11,7 @@ const writeTries = 3
 // A cancelled sign-in the keystore kept although asked again, so the next launch may open signed in with it.
 export class UndoFailed extends Error {
   constructor() {
-    super('This phone could not remove the cancelled sign-in, so the app may open signed in to that server next time. If it does, sign out in More.')
+    super('This phone could not remove the cancelled sign-in, so the app may open signed in to that server next time. If it does, sign out from your account on Home.')
   }
 }
 

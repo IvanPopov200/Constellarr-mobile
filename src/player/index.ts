@@ -5,6 +5,7 @@ export type { EngineHandle, EngineProps, PlaybackEngine, PlayerTrack, PlayerTrac
 
 export { MusicProvider, useMusic, useMusicProgress, useMusicQueued, type MusicProgress, type MusicSnapshot, type QueueEntry, type Song, type Songs } from '@/player/music'
 export { useAccount, useFavourite, useFavouriteItems, useFavouriteMarks, useToggleFavourite } from '@/player/favourites'
+export { useRecentlyPlayed } from '@/player/recent'
 export { playerHref } from '@/player/route'
 
 export const Engine: PlaybackEngine = VlcEngine

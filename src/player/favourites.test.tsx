@@ -19,7 +19,6 @@ jest.mock('@/player', () => ({ ...jest.requireActual('@/player/favourites'), ...
 jest.mock('@/session/consent', () => ({ maySendSecret: jest.fn(async () => true) }))
 jest.mock('@/ui/confirm', () => ({ notify: jest.fn() }))
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
-jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default)
 const mockSession = { client: null as { get: jest.Mock; post?: jest.Mock } | null, connection: { serverURL: 'https://constellarr.example' } }
 jest.mock('@/session/session', () => ({ useSession: () => mockSession, useApi: () => mockSession.client }))
 const mockSubscribers = new Set<MusicEvents>()

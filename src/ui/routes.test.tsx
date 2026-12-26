@@ -6,12 +6,13 @@ import { act, getMockContext, renderRouter, testRouter } from 'expo-router/testi
 import * as nativeIntent from '@/app/+native-intent'
 import { parseLink } from '@/session/setup'
 import * as tabs from '@/app/(tabs)/_layout'
-import * as tabStack from '@/app/(tabs)/(home,explore,library,downloads,more)/_layout'
+import * as tabStack from '@/app/(tabs)/(home,explore,library,music,activity)/_layout'
 import { jobReleasesHref, routes } from '@/ui/routes'
 
 // The layouts hold the music bar, which needs the music engine; routing does not.
 jest.mock('@/features/music/mini-player', () => ({ MusicBar: () => null, MusicAccessory: () => null, usesAccessory: false }))
 jest.mock('@/player', () => ({ useMusicQueued: () => false }))
+jest.mock('@/ui/needs-you', () => ({ useNeedsYou: () => ({ waiting: { count: 0 } }) }))
 
 // The app's real route files with empty screens, and the real tab and stack layouts.
 const files = getMockContext('src/app').keys()
@@ -20,7 +21,7 @@ const context = Object.fromEntries(files.map((f) => [f.replace(/^\.\/|\.tsx?$/g,
 Object.assign(context, {
   '_layout': () => <Stack screenOptions={{ headerShown: false }} />,
   '(tabs)/_layout': tabs,
-  '(tabs)/(home,explore,library,downloads,more)/_layout': tabStack,
+  '(tabs)/(home,explore,library,music,activity)/_layout': tabStack,
   '+native-intent': nativeIntent,
   'now-playing/_layout': () => <Stack />,
   connect: function Connect() {
@@ -50,22 +51,27 @@ describe('tab routes', () => {
     ['/', '(home)', ['index']],
     ['/explore', '(explore)', ['explore/index']],
     ['/library', '(library)', ['library/index']],
-    ['/downloads', '(downloads)', ['downloads/index']],
-    ['/more', '(more)', ['more/index']],
-    ['/calendar', '(more)', ['more/index', 'calendar/index']],
+    ['/music', '(music)', ['music/index']],
+    ['/activity', '(activity)', ['activity/index']],
+    ['/downloads', '(activity)', ['activity/index', 'downloads/index']],
+    ['/calendar', '(activity)', ['activity/index', 'calendar/index']],
+    ['/music/albums', '(music)', ['music/index', 'music/albums/index']],
+    ['/music/albums/5', '(music)', ['music/index', 'music/albums/[id]']],
     ['/movies/7', '(library)', ['library/index', 'movies/[id]']],
     ['/explore/movie/603', '(explore)', ['explore/index', 'explore/[type]/[tmdbId]']],
-    ['/requests/4', '(more)', ['more/index', 'requests/[id]']],
-    ['/downloads/policy', '(downloads)', ['downloads/index', 'downloads/policy']],
-    ['/downloads/torrent/abc', '(downloads)', ['downloads/index', 'downloads/[protocol]/[id]']],
+    ['/requests/4', '(activity)', ['activity/index', 'requests/[id]']],
+    ['/downloads/policy', '(activity)', ['activity/index', 'downloads/policy']],
+    ['/downloads/torrent/abc', '(activity)', ['activity/index', 'downloads/[protocol]/[id]']],
     ['constellarr://movies/7', '(library)', ['library/index', 'movies/[id]']],
-    ['constellarr://requests/4?__expo_disable_fab=1', '(more)', ['more/index', 'requests/[id]']],
+    ['constellarr://requests/4?__expo_disable_fab=1', '(activity)', ['activity/index', 'requests/[id]']],
     // A development build's launcher wraps the link it was asked to open.
     [`constellarr://expo-development-client/?url=${encodeURIComponent('http://10.0.0.5:8081/--/movies/7')}`, '(library)', ['library/index', 'movies/[id]']],
-    [`constellarr://open?__expo_url=${encodeURIComponent('http://10.0.0.5:8081/--/downloads/usenet/12')}`, '(downloads)', ['downloads/index', 'downloads/[protocol]/[id]']],
+    [`constellarr://open?__expo_url=${encodeURIComponent('http://10.0.0.5:8081/--/downloads/usenet/12')}`, '(activity)', ['activity/index', 'downloads/[protocol]/[id]']],
     [`constellarr://expo-development-client/?url=${encodeURIComponent('http://10.0.0.5:8081')}`, '(home)', ['index']],
-    // Now Playing shows this phone's queue, so no link opens it.
+    // Now Playing shows this phone's queue and the sheets belong to the page under them, so no link opens them.
     ['/now-playing', '(home)', ['index']],
+    ['/account', '(home)', ['index']],
+    ['/manage?kind=movie&id=7', '(home)', ['index']],
     ['constellarr://now-playing/queue', '(home)', ['index']],
   ])('a cold link to %s opens %s', async (url, tab, stack) => {
     const state = await at(url)
@@ -83,15 +89,15 @@ describe('tab routes', () => {
     await testRouter.push('/explore/tv/1399')
     expect(state()).toEqual({ tab: '(explore)', stack: ['explore/index', 'explore/[type]/[tmdbId]'] })
 
-    await act(() => router.navigate('/more'))
+    await act(() => router.navigate('/activity'))
     await testRouter.push('/calendar')
     await testRouter.push('/movies/7')
-    expect(state()).toEqual({ tab: '(more)', stack: ['more/index', 'calendar/index', 'movies/[id]'] })
+    expect(state()).toEqual({ tab: '(activity)', stack: ['activity/index', 'calendar/index', 'movies/[id]'] })
 
-    await act(() => router.navigate('/downloads'))
-    await testRouter.push('/downloads/policy')
-    await testRouter.push('/downloads/usenet/12')
-    expect(state()).toEqual({ tab: '(downloads)', stack: ['downloads/index', 'downloads/policy', 'downloads/[protocol]/[id]'] })
+    await act(() => router.navigate('/music'))
+    await testRouter.push('/music/albums')
+    await testRouter.push('/music/albums/5')
+    expect(state()).toEqual({ tab: '(music)', stack: ['music/index', 'music/albums/index', 'music/albums/[id]'] })
   })
 })
 
@@ -107,39 +113,32 @@ describe('Now Playing', () => {
     })
     expect(state()).toEqual({ tab: '(library)', stack: ['library/index', 'music/albums/[id]'] })
 
-    await act(() => router.navigate('/more'))
+    await act(() => router.navigate('/activity'))
     await testRouter.push('/now-playing')
     await act(() => {
       router.back()
       router.push(routes.artist('2'))
     })
-    expect(state()).toEqual({ tab: '(more)', stack: ['more/index', 'music/artists/[id]'] })
+    expect(state()).toEqual({ tab: '(activity)', stack: ['activity/index', 'music/artists/[id]'] })
   })
 })
 
 describe('jobReleasesHref', () => {
-  it('opens the release picker on the matching movie, album, season, episode, or series route', () => {
-    expect(jobReleasesHref({ mediaType: 'movie', libraryId: 'm1' })).toEqual({ pathname: '/movies/[id]', params: { id: 'm1', releases: '1' } })
-    expect(jobReleasesHref({ mediaType: 'music', libraryId: 'a1' })).toEqual({ pathname: '/music/albums/[id]', params: { id: 'a1', releases: '1' } })
-    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 2, episode: 4 }] })).toEqual({
-      pathname: '/tv/[id]/season/[season]',
-      params: { id: 's1', season: '2', releases: '1', episode: '4' },
-    })
-    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 2, episode: 1 }, { season: 2, episode: 2 }] })).toEqual({
-      pathname: '/tv/[id]/season/[season]',
-      params: { id: 's1', season: '2', releases: '1' },
-    })
-    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 1, episode: 1 }, { season: 2, episode: 1 }] })).toEqual({
-      pathname: '/tv/[id]',
-      params: { id: 's1', releases: '1' },
-    })
-    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1' })).toEqual({ pathname: '/tv/[id]', params: { id: 's1', releases: '1' } })
+  it('opens the release picker for the movie, album, episode, season or series a download was for', () => {
+    const manage = (params: Record<string, string>) => ({ pathname: '/manage', params: { ...params, releases: '1' } })
+    expect(jobReleasesHref({ mediaType: 'movie', libraryId: 'm1' })).toEqual(manage({ kind: 'movie', id: 'm1' }))
+    expect(jobReleasesHref({ mediaType: 'music', libraryId: 'a1' })).toEqual(manage({ kind: 'album', id: 'a1' }))
+    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 2, episode: 4 }] })).toEqual(manage({ kind: 'season', id: 's1', season: '2', episode: '4' }))
+    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 2, episode: 1 }, { season: 2, episode: 2 }] })).toEqual(manage({ kind: 'season', id: 's1', season: '2' }))
+    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 1, episode: 1 }, { season: 2, episode: 1 }] })).toEqual(manage({ kind: 'series', id: 's1' }))
+    expect(jobReleasesHref({ mediaType: 'tv', libraryId: 's1' })).toEqual(manage({ kind: 'series', id: 's1' }))
   })
 
-  it('pushes release-picker recovery links inside the Downloads tab', async () => {
+  it('rises over the page it was opened from, which stays where it was', async () => {
     const state = await at('/downloads')
     await act(() => router.push(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 2, episode: 4 }] })))
-    expect(state()).toEqual({ tab: '(downloads)', stack: ['downloads/index', 'tv/[id]/season/[season]'] })
+    await act(() => router.back())
+    expect(state()).toEqual({ tab: '(activity)', stack: ['activity/index', 'downloads/index'] })
   })
 })
 

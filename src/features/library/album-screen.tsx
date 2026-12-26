@@ -1,24 +1,27 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { ActivityIndicator, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
-import { albumPlayback, album as loadAlbum, coverPath, grabRelease, searchAlbum, type Album } from '@/api/music'
+import { album as loadAlbum, albumPlayback, coverPath, type Album } from '@/api/music'
+import { RequestAlbum } from '@/features/library/album-request'
 import { albumSongs, albumStatus, plural, trackRows, typeLabel } from '@/features/library/music'
-import { PlayControls, SongMenu, useMusicActions, type MusicActions } from '@/features/library/music-play'
-import { libraryPoll, usePlaybackSupported } from '@/features/library/queries'
+import { PlayControls, SongMenu, stillAdding, useMusicActions, type MusicActions } from '@/features/library/music-play'
+import { libraryPoll } from '@/features/library/queries'
+import { FailedDownload, ManageAction, ManageRow } from '@/features/library/title-parts'
 import { useFavouriteMarks, useMusic, type Song } from '@/player'
-import { ReleaseSearch } from '@/features/library/release-search'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
-import { BackdropArtwork } from '@/ui/cinematic'
-import { Callout } from '@/ui/callout'
+import { Ambient } from '@/ui/ambient'
+import { Button } from '@/ui/button'
 import { EmptyState } from '@/ui/empty-state'
 import { FavouriteButton, FavouriteMark } from '@/ui/favourite-button'
-import { formatBytes, formatDuration } from '@/ui/format'
+import { formatBytes, formatClock } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
+import { usePageSize } from '@/ui/page'
+import { usePlaybackSupported } from '@/ui/playback-support'
 import { Poster } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
 import { routes } from '@/ui/routes'
@@ -38,8 +41,8 @@ function Tracks({ album, songs, actions }: { album: Album; songs: Song[]; action
   const discs = [...new Set(rows.map((row) => row.disc))]
   return discs.map((disc) => (
     <View key={disc} style={styles.block}>
-      <SectionHeader title={discs.length > 1 ? `Disc ${disc}` : 'Tracks'} />
-      <List>
+      {discs.length > 1 && <SectionHeader title={`Disc ${disc}`} />}
+      <List plain>
         {rows
           .filter((row) => row.disc === disc)
           .map((row) => {
@@ -73,7 +76,7 @@ function Tracks({ album, songs, actions }: { album: Album; songs: Song[]; action
                     {song && <FavouriteMark itemId={song.itemId} />}
                     {row.duration > 0 && (
                       <Text variant="label" tone="mutedForeground" style={styles.figures}>
-                        {formatDuration(row.duration)}
+                        {formatClock(row.duration)}
                       </Text>
                     )}
                   </View>
@@ -87,13 +90,14 @@ function Tracks({ album, songs, actions }: { album: Album; songs: Song[]; action
   ))
 }
 
-function AlbumView({ album, openReleases }: { album: Album; openReleases: boolean }) {
+function AlbumView({ album }: { album: Album }) {
   const { can } = useSession()
   const router = useRouter()
   const client = useApi()
   const queries = useQueryClient()
-  const { width } = useWindowDimensions()
+  const { width, height } = usePageSize()
   const actions = useMusicActions()
+  const write = can('library.write')
   const rows = trackRows(album)
   const onDisk = rows.some((row) => row.hasFile)
   // Never fresh: right after an import Jellyfin is still adding the album, so each press asks again.
@@ -101,13 +105,12 @@ function AlbumView({ album, openReleases }: { album: Album; openReleases: boolea
   const playback = useQuery({ ...playbackQuery, enabled: usePlaybackSupported('music') === 'supported' && onDisk })
   const { songs, missing } = playback.data ? albumSongs(album, playback.data) : { songs: [], missing: 0 }
   useFavouriteMarks(playback.data ? [playback.data.itemId, ...songs.map((song) => song.itemId)] : [])
-  const none = 'Jellyfin is still adding this album. Press Play again in a minute.'
   const playNote = playback.error
     ? playback.error instanceof ApiError
       ? playback.error.message
       : undefined
     : playback.data && songs.length === 0
-      ? none
+      ? stillAdding
       : missing > 0
         ? `Jellyfin is still adding ${missing === 1 ? 'one of these songs, so Play leaves it' : `${missing} of these songs, so Play leaves them`} out for now.`
         : undefined
@@ -116,104 +119,79 @@ function AlbumView({ album, openReleases }: { album: Album; openReleases: boolea
     const answer = await albumPlayback(client, album.id, signal)
     if (!signal.aborted) queries.setQueryData(playbackQuery.queryKey, answer)
     const { songs: latest } = albumSongs(album, answer)
-    if (latest.length === 0) throw new ApiError('notFound', none)
+    if (latest.length === 0) throw new ApiError('notFound', stillAdding)
     return latest
   }
   const seconds = rows.reduce((total, row) => total + row.duration, 0)
-  const failed = album.status === 'failed'
-  const reason = failureText(album.error)
-  const facts = [
-    rows.length > 0 ? `${plural(rows.length, 'song')}${seconds > 0 ? `, ${Math.round(seconds / 60)} min` : ''}` : '',
-    album.format.toUpperCase(),
-    album.size > 0 ? formatBytes(album.size) : '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const status = albumStatus(album)
+  const absent = !onDisk && (status === statuses.missing || status === statuses.unmonitored)
+  const target = { kind: 'album', id: album.id } as const
+  const facts = [album.type.toLowerCase() !== 'album' && album.type && typeLabel(album.type), album.year || '', rows.length > 0 && plural(rows.length, 'song'), seconds > 0 && `${Math.round(seconds / 60)} min`].filter(Boolean).join(' · ')
   return (
     <>
+      <Ambient cover={coverPath(album)} height={520} />
       <View style={styles.hero}>
-        <BackdropArtwork poster={coverPath(album)} width={width} />
-        <View style={styles.heroInner}>
-          <Poster src={coverPath(album)} title={album.title} kind="music" width={212} elevated rounded={radius.xl} />
-          <View style={styles.heading}>
-            <Text variant="label" tone="mutedForeground" style={styles.centered}>
-              {[typeLabel(album.type), album.year || ''].filter(Boolean).join(' · ')}
+        <Poster src={coverPath(album)} title={album.title} kind="music" width={Math.round(Math.min(300, height * 0.5, width * 0.6))} elevated rounded={radius.xl + 2} />
+        <View style={styles.heading}>
+          <Text variant="mediaTitle" accessibilityRole="header" style={styles.title}>
+            {album.title}
+          </Text>
+          <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push(routes.artist(album.artistId))}>
+            <Text style={styles.artist}>{album.artistName}</Text>
+          </Pressable>
+          {facts !== '' && (
+            <Text variant="label" tone="mutedForeground" style={styles.facts}>
+              {facts}
             </Text>
-            <Text variant="mediaTitle" accessibilityRole="header" style={styles.centered}>
-              {album.title}
-            </Text>
-            <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push(routes.artist(album.artistId))} style={styles.artist}>
-              <Text tone="mutedForeground" style={styles.artistName}>
-                {album.artistName}
-              </Text>
-            </Pressable>
-            {facts !== '' && (
-              <Text variant="label" tone="faintForeground" style={styles.centered}>
-                {facts}
-              </Text>
-            )}
-            <StatusLabel status={failed && reason ? statuses.failed() : albumStatus(album)} wrap />
-          </View>
+          )}
+          {album.status !== 'failed' && status !== statuses.downloaded && <StatusLabel status={status} wrap />}
         </View>
       </View>
-      {failed && (
-        <Callout tone="danger" title="Download failed">
-          {reason || 'The download could not complete.'}
-        </Callout>
-      )}
       {onDisk && (
         <PlayControls
           title={album.title}
           actions={actions}
           songs={load}
           note={playNote}
-          accessory={playback.data?.itemId ? <FavouriteButton itemId={playback.data.itemId} title={album.title} /> : undefined}
+          accessory={
+            playback.data?.itemId ? (
+              <View style={styles.heart}>
+                <FavouriteButton itemId={playback.data.itemId} title={album.title} size={20} />
+              </View>
+            ) : undefined
+          }
         />
       )}
-      {can('library.write') && (
-        <ReleaseSearch
-          label={failed ? 'Choose another release' : 'Choose a release'}
-          root="music"
-          search={() => searchAlbum(client, album.id)}
-          grab={(release) => grabRelease(client, album.id, release.id, !release.decision.allowed)}
-          hasFiles={album.size > 0}
-          variant={failed ? 'primary' : 'outline'}
-          autoSearch={openReleases}
-        />
-      )}
+      {absent && (write ? <Button label="Choose a release" onPress={() => router.push(routes.manage(target, { releases: true }))} /> : <RequestAlbum album={album} size="md" />)}
+      {album.status === 'failed' && <FailedDownload reason={failureText(album.error)} target={target} write={write} />}
       <Tracks album={album} songs={songs} actions={actions} />
+      <ManageRow target={target} write={write} title={onDisk ? 'In your library' : 'Not in your library yet'} note={onDisk ? [album.format.toUpperCase(), album.size > 0 && formatBytes(album.size)].filter(Boolean).join(' · ') : status.label} />
     </>
   )
 }
 
 export function AlbumScreen() {
-  const { id, releases } = useLocalSearchParams<{ id: string; releases?: string }>()
+  const { id } = useLocalSearchParams<{ id: string }>()
   const client = useApi()
   const query = useQuery({ queryKey: ['music', 'album', id], queryFn: ({ signal }) => loadAlbum(client, id, signal), refetchInterval: usePollInterval(libraryPoll) })
+  const title = query.data?.title ?? ''
   return (
-    <Screen onRefresh={query.refetch} bleedTop={Boolean(query.data)}>
-      <Stack.Screen options={{ title: query.data?.title ?? '', headerLargeTitle: false }} />
-      <QueryView query={query}>{(album) => <AlbumView album={album} openReleases={releases === '1'} />}</QueryView>
+    <Screen onRefresh={query.refetch} top="floating">
+      <Stack.Screen options={{ title, headerRight: query.data && (() => <ManageAction target={{ kind: 'album', id }} title={title} />) }} />
+      <QueryView query={query}>{(album) => <AlbumView album={album} />}</QueryView>
     </Screen>
   )
 }
 
 const styles = StyleSheet.create({
-  hero: {
-    marginHorizontal: -space.lg,
-    paddingHorizontal: space.lg,
-    paddingTop: space.xl,
-    paddingBottom: space.lg,
-    overflow: 'hidden',
-    backgroundColor: colors.card,
-  },
-  heroInner: { alignItems: 'center', gap: space.lg, zIndex: 2 },
-  heading: { alignItems: 'center', gap: space.xs },
-  centered: { textAlign: 'center' },
-  artist: { alignSelf: 'center' },
-  artistName: { fontWeight: '600' },
-  block: { gap: space.md },
-  number: { width: 22, alignItems: 'flex-end' },
+  hero: { alignItems: 'center', gap: space.lg + 2 },
+  heading: { alignItems: 'center', gap: 3 },
+  title: { fontSize: 22, lineHeight: 28, textAlign: 'center' },
+  artist: { fontWeight: '600', color: 'rgba(245,245,247,0.84)' },
+  facts: { fontSize: 13, lineHeight: 18, fontVariant: ['tabular-nums'], textAlign: 'center' },
+  heart: { width: 48, height: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'rgba(28,28,30,0.78)' },
+  block: { gap: space.sm },
+  number: { width: 22, alignItems: 'center' },
   trailing: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  figures: { fontVariant: ['tabular-nums'] },
+  figures: { fontSize: 13, lineHeight: 18, fontVariant: ['tabular-nums'] },
 })
