@@ -70,9 +70,29 @@ unzip -p <app.aab> base/assets/fingerprint
 npm run ota -- record <ios|android> <fingerprint>
 ```
 
-Then commit `ota/builds.json`.
+Then commit `ota/builds.json` to `main`, where publishing looks for it from any branch.
 
-## Publish
+## Release
+
+Publishing a release on GitHub sends it out (`.github/workflows/release.yml`):
+
+| On GitHub | Who gets it |
+| --- | --- |
+| Pre-release, such as `v1.3.1-rc1` | Testers |
+| Full release, or a pre-release turned into one | Everyone |
+| Either, when it needs a store build on any platform | Nobody; the run fails and says why |
+
+The tag must start with `v`. The checks have to pass first. A platform that has no
+released build yet is skipped, and so is a release whose code the builds already
+have, unless an update is already out for them. A store build is still made and
+uploaded by hand: record it, then rerun the failed run of its release if there is one.
+Let one release finish before publishing the next.
+
+The job that installs packages and exports the update has no secret. A second job
+installs nothing, signs, and uploads. The key is in the GitHub environment
+`updates`, which only `v*` tags can use, and Google accepts an upload only from there.
+
+## Publish by hand
 
 ```sh
 npm run ota -- publish <ios|android> beta  # testers only
@@ -116,6 +136,8 @@ Cloud. Publishing reads it from `~/.config/constellarr/ota-signing-key.pem`; the
 owner's private infrastructure notes hold the copy to restore it from. Uploading
 needs `gcloud` signed in to an account that can write to the bucket.
 
+GitHub holds another copy as the secret `OTA_SIGNING_KEY` of the environment `updates`.
+
 - **Lost key:** installed builds can no longer be updated over the air. Make a new
   key and ship a store build.
 - **Leaked key:** delete the Cloud Run service so that no phone is offered anything,
@@ -123,7 +145,7 @@ needs `gcloud` signed in to an account that can write to the bucket.
   store build. Builds with the old certificate stay exposed to whoever controls the
   update address.
 - **New key:** `npx expo-updates codesigning:generate`, replace
-  `ota/certificate.crt`, and change `keyid` in `app.json`. Both change the
+  `ota/certificate.crt` and the GitHub secret, and change `keyid` in `app.json`. Both change the
   fingerprint, so old builds keep to updates signed with the old key.
 
 The certificate expires in December 2046.

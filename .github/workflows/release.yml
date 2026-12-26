@@ -1,0 +1,77 @@
+name: Publish release
+
+# A pre-release goes to testers, a full release to everyone. Turning a pre-release into a full release counts as one.
+on:
+  release:
+    types: [published, released]
+
+permissions:
+  contents: read
+
+env:
+  EXPO_NO_TELEMETRY: "1"
+  AUDIENCE: ${{ github.event.release.prerelease && 'beta' || '' }}
+
+jobs:
+  check:
+    # A new full release fires both events, so it runs on released alone. No concurrency group: it could drop the wrong one.
+    if: github.event.action == 'released' || github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm ci --no-fund --no-audit
+      - run: npm run check
+
+  # Runs other people's packages, so it gets no secret.
+  prepare:
+    if: github.event.action == 'released' || github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, android]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: node ota/ota.js prepare ${{ matrix.platform }} "$RUNNER_TEMP/update" $AUDIENCE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-${{ matrix.platform }}
+          path: ${{ runner.temp }}/update
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Has the signing key and the upload access, so it installs nothing. The environment admits release tags only.
+  send:
+    needs: [check, prepare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: updates
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: update-*
+          path: ${{ runner.temp }}/updates
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_PUBLISH_SA }}
+      - env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: |
+          for update in "$RUNNER_TEMP"/updates/*/; do
+            [ -e "$update" ] || continue
+            node ota/ota.js send "$update"
+          done
