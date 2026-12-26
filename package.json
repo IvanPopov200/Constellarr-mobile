@@ -10,6 +10,7 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
+    "ota": "node ota/ota.js",
     "test": "jest",
     "check": "npm run typecheck && npm run lint && npm test",
     "postinstall": "patch-package --error-on-fail --error-on-warn"
