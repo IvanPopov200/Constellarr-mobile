@@ -41,7 +41,7 @@ function BetaUpdates() {
   return (
     <ListRow
       title="Beta updates"
-      subtitle="Get small updates early and help test them. Changes the next time the app starts."
+      subtitle="Get small updates early and help test them. The first one arrives after you restart the app twice."
       wrap
       trailing={
         <Switch accessibilityLabel="Beta updates" value={on ?? false} disabled={on === undefined} trackColor={{ false: colors.secondary, true: colors.success }} thumbColor={colors.foreground} onValueChange={change} />
