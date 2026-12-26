@@ -19,7 +19,7 @@ const boundary = 'constellarr-update';
 const types = { png: 'image/png', svg: 'image/svg+xml' };
 
 const run = (command, ...args) => execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1 << 28 }).trim();
-const upload = (...options) => run('gcloud', 'storage', 'cp', '--quiet', ...options);
+const upload = (...options) => run('gcloud', 'storage', 'cp', '--no-user-output-enabled', ...options);
 const hash = (algorithm, data, encoding) => crypto.createHash(algorithm).update(data).digest(encoding);
 
 // The app checks the signature against the certificate it was built with, so nothing leaves here, or comes back, unless that passes.
@@ -122,9 +122,9 @@ async function publish(platform) {
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
   const manifest = { id, createdAt, runtimeVersion, ...describe(exported, platform, folder), metadata: { commit }, extra: { expoClient } };
-  const forever = ['--no-clobber', '--cache-control=public, max-age=31536000, immutable'];
-  upload(...forever, `${folder}/images/*`, `${bucket}/assets/`);
-  upload(...forever, '--content-type=application/javascript', '--content-encoding=br', `${folder}/bundle/*`, `${bucket}/assets/`);
+  const forever = '--cache-control=public, max-age=31536000, immutable';
+  upload(forever, `${folder}/images/*`, `${bucket}/assets/`);
+  upload(forever, '--content-type=application/javascript', '--content-encoding=br', `${folder}/bundle/*`, `${bucket}/assets/`);
   await offer(folder, platform, runtimeVersion, id, createdAt, sign('manifest', manifest));
   fs.rmSync(work, { recursive: true });
   console.log(`Published ${id} from ${commit} to ${builds.map(label).join(', ')}.`);
@@ -133,7 +133,7 @@ async function publish(platform) {
 // Every update offered so far, oldest first.
 function history() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-'));
-  run('gcloud', 'storage', 'rsync', '--quiet', '--recursive', '--exclude=.*/current$', `${bucket}/updates`, folder);
+  run('gcloud', 'storage', 'rsync', '--no-user-output-enabled', '--recursive', '--exclude=.*/current$', `${bucket}/updates`, folder);
   const updates = ['ios', 'android'].flatMap((platform) => {
     const place = path.join(folder, platform);
     if (!fs.existsSync(place)) return [];
