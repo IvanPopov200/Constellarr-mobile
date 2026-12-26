@@ -51,6 +51,10 @@ the acceptance list in `docs/PLAYER.md`.
   only while that stream is down, and nothing polls in the background. Local
   state stays in React; add a store only when a screen needs one. See
   `docs/ARCHITECTURE.md`.
+- Updates: JavaScript-only changes reach phones over the air through
+  `expo-updates`, signed and served from our own server; native changes need a
+  store build. Record every released build in `ota/builds.json`. See
+  `docs/UPDATES.md`.
 - Credentials: the server address and device token live in the platform
   keystore through `expo-secure-store`, and nowhere else.
 - Styling: `StyleSheet` with the tokens in `src/theme/tokens.ts`, which mirror
@@ -78,6 +82,7 @@ src/player/         the video and music seams and their engine adapters
 src/session/        server address, device token, and the signed-in user
 src/ui/             design-system primitives shared by every feature
 src/theme/          tokens mirrored from the web app
+ota/                publishing over-the-air updates, and the released builds that take them
 docs/               lasting documentation
 ```
 

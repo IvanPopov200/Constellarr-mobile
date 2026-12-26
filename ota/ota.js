@@ -1,0 +1,202 @@
+/* global Buffer, __dirname */
+// Publishes signed updates to installed apps and takes them back. docs/UPDATES.md says when and how.
+const { execFileSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const zlib = require('zlib');
+
+const root = path.join(__dirname, '..');
+const { url, codeSigningCertificate, codeSigningMetadata } = require('../app.json').expo.updates;
+const buildsPath = path.join(__dirname, 'builds.json');
+const keyPath = path.join(os.homedir(), '.config/constellarr/ota-signing-key.pem');
+const server = 'constellarr-updates:mobile/';
+
+const boundary = 'constellarr-update';
+const types = { png: 'image/png', svg: 'image/svg+xml' };
+
+const run = (command, ...args) => execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1 << 28 }).trim();
+const hash = (algorithm, data, encoding) => crypto.createHash(algorithm).update(data).digest(encoding);
+
+// The app checks the signature against the certificate it was built with, so nothing leaves here, or comes back, unless that passes.
+function verify(body, signature, certificate = fs.readFileSync(path.join(root, codeSigningCertificate))) {
+  if (!crypto.verify('sha256', Buffer.from(body), certificate, Buffer.from(signature, 'base64')))
+    throw new Error('The signature does not match the certificate in the app.');
+}
+
+// The server hands this file out as it is: https://docs.expo.dev/technical-specs/expo-updates-1/
+function sign(name, content, key = fs.readFileSync(keyPath), certificate) {
+  const body = JSON.stringify(content);
+  const signature = crypto.sign('sha256', Buffer.from(body), key).toString('base64');
+  verify(body, signature, certificate);
+  return [
+    `--${boundary}`,
+    `content-disposition: form-data; name="${name}"`,
+    'content-type: application/json',
+    `expo-signature: sig="${signature}", keyid="${codeSigningMetadata.keyid}", alg="${codeSigningMetadata.alg}"`,
+    '',
+    body,
+    `--${boundary}--`,
+    '',
+  ].join('\r\n');
+}
+
+// The server is not trusted: an update it holds is read, and put back, only when we signed it.
+function read(answer, certificate) {
+  const [, signature, body] = /expo-signature: sig="([^"]+)".*\r\n\r\n(.*)\r\n--/.exec(answer) ?? [];
+  if (!body) throw new Error('The server holds a file that is not an update.');
+  verify(body, signature, certificate);
+  return JSON.parse(body);
+}
+
+// Copies an exported platform's files into folder under names that follow their content, and describes them the way the app expects.
+function describe(exported, platform, folder) {
+  const { bundle, assets } = JSON.parse(fs.readFileSync(path.join(exported, 'metadata.json'), 'utf8')).fileMetadata[platform];
+  fs.mkdirSync(path.join(folder, 'assets'), { recursive: true });
+  const asset = (file, extension, contentType) => {
+    const data = fs.readFileSync(path.join(exported, file));
+    const digest = hash('sha256', data, 'base64url');
+    const name = `assets/${digest}.${extension}`;
+    fs.writeFileSync(path.join(folder, name), data);
+    // The key is the name the bundle asks for: Metro's own MD5 of the file.
+    return { hash: digest, key: hash('md5', data, 'hex'), contentType, url: `${url}/${name}`, name, data };
+  };
+  const { name, data, ...launchAsset } = asset(bundle, 'js', 'application/javascript');
+  fs.writeFileSync(path.join(folder, `${name}.br`), zlib.brotliCompressSync(data));
+  return {
+    launchAsset,
+    assets: assets.map((entry) => {
+      const { name, data, ...described } = asset(entry.path, entry.ext, types[entry.ext] ?? 'application/octet-stream');
+      return { ...described, fileExtension: `.${entry.ext}` };
+    }),
+  };
+}
+
+const readBuilds = () => JSON.parse(fs.readFileSync(buildsPath, 'utf8'));
+const label = ({ platform, version, build }) => `${platform} ${version} (${build})`;
+const isAncestor = (older, newer) => {
+  try {
+    run('git', 'merge-base', '--is-ancestor', older, newer);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Every released build with this fingerprint takes the update, so one must exist and none may hold newer code than the update.
+function buildsFor(platform, runtimeVersion, commit, builds = readBuilds(), older = isAncestor) {
+  const matching = builds.filter((build) => build.platform === platform && build.runtimeVersion === runtimeVersion);
+  if (!matching.length) throw new Error(`No released ${platform} build has the fingerprint ${runtimeVersion}. This change needs a store build.`);
+  const newer = matching.filter((build) => !older(build.commit, commit));
+  if (newer.length) throw new Error(`${newer.map(label).join(', ')} was built from code that ${commit} does not contain, so this update would take it back.`);
+  return matching;
+}
+
+const fingerprint = (platform) => JSON.parse(run('npx', 'expo-updates', 'runtimeversion:resolve', '--platform', platform)).runtimeVersion;
+
+function pushedCommit() {
+  if (run('git', 'status', '--porcelain')) throw new Error('Commit or remove the local changes first: an update must match a commit.');
+  if (!run('git', 'branch', '--remotes', '--contains', 'HEAD')) throw new Error('Push this commit first, so that people can find what the update contains.');
+  return run('git', 'rev-parse', '--short=9', 'HEAD');
+}
+
+// Everything an update refers to arrives before the file that offers it.
+async function offer(folder, platform, runtimeVersion, id, createdAt, answer) {
+  const place = path.join(folder, platform, runtimeVersion);
+  fs.mkdirSync(place, { recursive: true });
+  fs.writeFileSync(path.join(place, `${createdAt.replace(/\D/g, '')}-${id}`), answer);
+  run('rsync', '-r', '--chmod=D755,F644', '--ignore-existing', `${folder}/`, server);
+  fs.writeFileSync(path.join(place, 'current'), answer);
+  run('rsync', '-r', '--chmod=D755,F644', '--checksum', `${folder}/${platform}`, server);
+  const response = await fetch(url, { headers: { 'expo-protocol-version': '1', 'expo-platform': platform, 'expo-runtime-version': runtimeVersion } });
+  if ((await response.text()) !== answer) throw new Error(`${url} does not answer with the new file (HTTP ${response.status}).`);
+}
+
+async function publish(platform) {
+  const commit = pushedCommit();
+  run('npm', 'ci');
+  const runtimeVersion = fingerprint(platform);
+  const builds = buildsFor(platform, runtimeVersion, commit);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-'));
+  const [exported, folder] = [path.join(work, 'export'), path.join(work, 'server')];
+  run('npx', 'expo', 'export', '--platform', platform, '--output-dir', exported);
+  const { exp: expoClient } = require('expo/config').getConfig(root, { isPublicConfig: true });
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const manifest = { id, createdAt, runtimeVersion, ...describe(exported, platform, folder), metadata: { commit }, extra: { expoClient } };
+  await offer(folder, platform, runtimeVersion, id, createdAt, sign('manifest', manifest));
+  fs.rmSync(work, { recursive: true });
+  console.log(`Published ${id} from ${commit} to ${builds.map(label).join(', ')}.`);
+}
+
+// Every update the server has offered, oldest first.
+function history() {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-'));
+  run('rsync', '-r', '--exclude=/assets', '--exclude=current', server, folder);
+  const updates = ['ios', 'android'].flatMap((platform) => {
+    const place = path.join(folder, platform);
+    if (!fs.existsSync(place)) return [];
+    return fs.readdirSync(place).flatMap((runtimeVersion) =>
+      fs.readdirSync(path.join(place, runtimeVersion)).sort().map((file) => ({ platform, runtimeVersion, file, content: read(fs.readFileSync(path.join(place, runtimeVersion, file), 'utf8')) })),
+    );
+  });
+  fs.rmSync(folder, { recursive: true });
+  return updates;
+}
+
+function list() {
+  const updates = history();
+  for (const { platform, runtimeVersion } of new Map(readBuilds().map((build) => [build.runtimeVersion, build])).values()) {
+    console.log(`\n${runtimeVersion}  ${readBuilds().filter((build) => build.runtimeVersion === runtimeVersion).map(label).join(', ')}`);
+    for (const { content } of updates.filter((update) => update.platform === platform && update.runtimeVersion === runtimeVersion))
+      console.log(content.id ? `  ${content.createdAt}  ${content.id}  ${content.metadata.commit}` : `  ${content.parameters.commitTime}  back to the code in the build`);
+  }
+}
+
+// Phones only ever move to something newer, so going back means offering the old code again under a new date.
+// target is the id of an earlier update, or a fingerprint to return its builds to the code they were installed with.
+async function rollback(target) {
+  const createdAt = new Date().toISOString();
+  const id = crypto.randomUUID();
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-'));
+  const build = readBuilds().find(({ runtimeVersion }) => runtimeVersion === target);
+  if (build) {
+    await offer(folder, build.platform, target, id, createdAt, sign('directive', { type: 'rollBackToEmbedded', parameters: { commitTime: createdAt } }));
+  } else {
+    const update = history().find(({ content }) => content.id === target);
+    if (!update) throw new Error(`${target} is neither a published update nor the fingerprint of a released build. See npm run ota -- list.`);
+    buildsFor(update.platform, update.runtimeVersion, update.content.metadata.commit);
+    await offer(folder, update.platform, update.runtimeVersion, id, createdAt, sign('manifest', { ...update.content, id, createdAt }));
+  }
+  fs.rmSync(folder, { recursive: true });
+  console.log(`Rolled back to ${build ? 'the code in the installed builds' : target}.`);
+}
+
+// built is the fingerprint inside the released file, which proves that this checkout is what it was made from.
+function record(platform, built) {
+  const commit = pushedCommit();
+  const runtimeVersion = fingerprint(platform);
+  if (built !== runtimeVersion) throw new Error(`The build has the fingerprint ${built}, but this checkout has ${runtimeVersion}. Check out the commit it was built from and run npm ci.`);
+  const { version, ios, android } = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo;
+  const build = { platform, version, build: platform === 'ios' ? ios.buildNumber : String(android.versionCode), commit, runtimeVersion };
+  fs.writeFileSync(buildsPath, `${JSON.stringify([...readBuilds(), build], null, 2)}\n`);
+  console.log(`Recorded ${label(build)}. Commit ota/builds.json.`);
+}
+
+async function main([command, target, built]) {
+  const platform = ['ios', 'android'].includes(target);
+  if (command === 'publish' && platform) return publish(target);
+  if (command === 'record' && platform && built) return record(target, built);
+  if (command === 'rollback' && target) return rollback(target);
+  if (command === 'list') return list();
+  throw new Error('Usage: npm run ota -- publish <ios|android> | list | rollback <update id|fingerprint> | record <ios|android> <fingerprint>');
+}
+
+module.exports = { buildsFor, describe, read, sign };
+
+if (require.main === module)
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
