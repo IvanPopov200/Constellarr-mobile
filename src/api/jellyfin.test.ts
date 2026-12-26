@@ -1,4 +1,4 @@
-import { artworkURL, audioFormat, audioItems, audioSource, favouriteItems, playsOriginal, saveFavourite } from '@/api/jellyfin'
+import { artworkURL, audioFormat, audioItems, audioSource, favouriteItems, playsOriginal, recentlyPlayed, saveFavourite } from '@/api/jellyfin'
 
 const session = { serverURL: 'https://jf.example/', userId: 'u1', accessToken: 'jf_secret' }
 
@@ -81,6 +81,15 @@ describe('favourites', () => {
     const url = new URL(fetcher.mock.calls[0][0])
     expect(url.pathname).toBe('/Items')
     expect(Object.fromEntries(url.searchParams)).toMatchObject({ userId: 'u1', filters: 'IsFavorite', includeItemTypes: 'Audio,MusicAlbum', sortBy: 'SortName', fields: 'MediaSources', recursive: 'true' })
+  })
+
+  it('lists the songs played last, latest first, with when that was', async () => {
+    const items = [{ Id: 's1', AlbumId: 'al1', UserData: { LastPlayedDate: '2026-12-25T10:00:00Z' } }]
+    const fetcher = answer({ Items: items })
+    await expect(recentlyPlayed(session, undefined, fetcher as unknown as typeof fetch)).resolves.toEqual(items)
+    const url = new URL(fetcher.mock.calls[0][0])
+    expect(url.pathname).toBe('/Items')
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ userId: 'u1', filters: 'IsPlayed', includeItemTypes: 'Audio', sortBy: 'DatePlayed', sortOrder: 'Descending', enableUserData: 'true', recursive: 'true' })
   })
 
   it('adds with POST and removes with DELETE, following no redirect, and reads what Jellyfin holds', async () => {

@@ -2,30 +2,32 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Image } from 'expo-image'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { type ReactNode } from 'react'
-import { Linking, PixelRatio, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 
 import { getTitle, getTitleRows, type TitlePerson, type TitleType, type TitleView } from '@/api/discovery'
 import { ExploreAccess, useExploreAllowed } from '@/features/explore/access'
 import { RequestButton } from '@/features/explore/request-button'
 import { cardHref, Rail } from '@/features/explore/rail'
-import { cardStatus, notSetUp, seasonScope } from '@/features/explore/state'
+import { cardStatus, notSetUp } from '@/features/explore/state'
 import { usePollInterval } from '@/session/live'
 import { useApi, useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
 import { Avatar } from '@/ui/avatar'
 import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
-import { BackdropArtwork, RatingBadge, StatusBadge, TagPill } from '@/ui/cinematic'
 import { EmptyState } from '@/ui/empty-state'
+import { formatDuration } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { List, ListRow } from '@/ui/list'
 import { artworkSource } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
+import { seasonScope } from '@/ui/request-status'
 import { routes } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
 import { SectionHeader } from '@/ui/section-header'
 import { SkeletonPosters } from '@/ui/skeleton'
 import { Text } from '@/ui/text'
+import { Plot, TitleHero } from '@/ui/title-hero'
 
 // A section TMDB fills after the card: a placeholder while it loads, its failure with a retry, nothing when it is empty.
 function Extra<T>({ query, title, children }: { query: UseQueryResult<T>; title: string; children: (data: T) => ReactNode }) {
@@ -33,11 +35,7 @@ function Extra<T>({ query, title, children }: { query: UseQueryResult<T>; title:
   return (
     <View style={styles.section}>
       <SectionHeader title={title} />
-      {query.isError ? (
-        <Callout tone="warning" title={`${title} did not load`} action={<Button label="Try again" variant="outline" busy={query.isFetching} onPress={() => query.refetch()} />} />
-      ) : (
-        <SkeletonPosters count={4} />
-      )}
+      {query.isError ? <Callout tone="warning" title={`${title} did not load`} action={<Button label="Try again" variant="outline" busy={query.isFetching} onPress={() => query.refetch()} />} /> : <SkeletonPosters count={4} />}
     </View>
   )
 }
@@ -66,67 +64,45 @@ function PersonTile({ person }: { person: TitlePerson }) {
 
 function TitlePage({ view, refetch }: { view: TitleView; refetch: () => Promise<unknown> }) {
   const client = useApi()
-  const { width } = useWindowDimensions()
   const { card } = view
   const { can } = useSession()
   const router = useRouter()
   const related = useQuery({ queryKey: ['explore', 'related', card.mediaType, card.tmdbId], queryFn: ({ signal }) => getTitleRows(client, card.mediaType, card.tmdbId, signal) })
-  const status = cardStatus(card)
-  const logoSource = artworkSource(client.authorized, view.logo, 240 * PixelRatio.get())
-  const heroHeight = Math.min(400, Math.max(320, Math.round(width * 0.85)))
-  const facts = [card.year ? String(card.year) : null, card.mediaType === 'movie' ? 'Movie' : 'Series', view.metadata?.runtime ? `${view.metadata.runtime} min` : null, view.studio || null].filter(Boolean).join(' · ')
+  const runtime = view.metadata?.runtime ?? 0
   const trailers = view.trailers.slice(0, 6)
-  const keywords = [...new Set([...(card.genres ?? []), ...view.keywords])].slice(0, 8)
 
   return (
-    <Screen onRefresh={() => Promise.all([refetch(), related.refetch()])} bleedTop>
-      <Stack.Screen options={{ title: card.title, headerLargeTitle: false }} />
-      <View style={[styles.hero, { minHeight: heroHeight }]}>
-        <BackdropArtwork backdrop={view.backdrop || card.backdrop} poster={card.poster} width={width} />
-        <View style={styles.heroContent}>
-          <View style={styles.heroBadges}>
-            {status ? <StatusBadge status={status} /> : null}
-            <RatingBadge rating={card.rating} />
-          </View>
-          {logoSource ? (
-            <Image source={logoSource} style={styles.logo} contentFit="contain" contentPosition="left bottom" accessibilityLabel={card.title} />
-          ) : (
-            <Text variant="heroTitle" numberOfLines={3} accessibilityRole="header" style={styles.titleShadow}>
-              {card.title}
-            </Text>
-          )}
-          {facts ? (
-            <Text variant="label" tone="mutedForeground" style={styles.figures}>
-              {facts}
-            </Text>
-          ) : null}
-          {view.tagline ? (
-            <Text variant="label" style={styles.tagline}>
-              {view.tagline}
-            </Text>
-          ) : null}
-        </View>
-      </View>
-
-      {card.libraryId && <Button label="Open in library" variant="outline" onPress={() => router.push(cardHref(card))} />}
+    <Screen top="floating" bleedTop onRefresh={() => Promise.all([refetch(), related.refetch()])}>
+      <Stack.Screen options={{ title: card.title }} />
+      <TitleHero
+        backdrop={view.backdrop || card.backdrop}
+        poster={card.poster}
+        kind={card.mediaType}
+        title={card.title}
+        facts={[card.year ? String(card.year) : null, runtime > 0 ? formatDuration(runtime * 60) : card.mediaType === 'movie' ? 'Movie' : 'Series', card.genres?.[0], view.studio]}
+        rating={card.rating}
+        status={cardStatus(card)}
+        progress={card.libraryStatus === 'downloading' ? card.progress : undefined}
+      />
+      {card.libraryId && <Button label="Open in library" pill onPress={() => router.push(cardHref(card))} />}
       {card.requestId && can('requests.read') && (
         <List>
           <ListRow title="Your request" subtitle={[card.mediaType === 'tv' && seasonScope(card.requestSeasons), card.requestNote].filter(Boolean).join(' · ') || undefined} href={routes.request(card.requestId)} chevron wrap />
         </List>
       )}
-      {card.imdbId ? <RequestButton card={card} seasons={view.seasons} /> : !card.libraryId && can('requests.write') ? (
-        <Callout tone="warning" title="No IMDb match">This title can be requested once TMDB lists its IMDb ID.</Callout>
+      {card.imdbId ? (
+        <RequestButton card={card} seasons={view.seasons} pill />
+      ) : !card.libraryId && can('requests.write') ? (
+        <Callout tone="warning" title="No IMDb match">
+          This title can be requested once TMDB lists its IMDb ID.
+        </Callout>
       ) : null}
-
-      {card.overview ? <Text style={styles.overview}>{card.overview}</Text> : null}
-
-      {keywords.length > 0 && (
-        <View style={styles.tags}>
-          {keywords.map((keyword) => (
-            <TagPill key={keyword} label={keyword} />
-          ))}
+      {view.tagline || card.overview ? (
+        <View style={styles.story}>
+          {view.tagline ? <Text style={styles.tagline}>{view.tagline}</Text> : null}
+          <Plot text={card.overview} />
         </View>
-      )}
+      ) : null}
 
       {trailers.length > 0 && (
         <View style={styles.section}>
@@ -189,38 +165,22 @@ export function ExploreTitleScreen() {
   if (!allowed)
     return (
       <>
-        <Stack.Screen options={{ title: '', headerLargeTitle: false }} />
+        <Stack.Screen options={{ title: '' }} />
         <ExploreAccess />
       </>
     )
   if (view.data) return <TitlePage view={view.data} refetch={view.refetch} />
   return (
-    <Screen onRefresh={view.refetch}>
-      <Stack.Screen options={{ title: '', headerLargeTitle: false }} />
+    <Screen top="floating" onRefresh={view.refetch}>
+      <Stack.Screen options={{ title: '' }} />
       {reason ? <EmptyState title="Explore is not set up yet" note={reason} /> : <QueryView query={view}>{() => null}</QueryView>}
     </Screen>
   )
 }
 
 const styles = StyleSheet.create({
-  hero: {
-    marginHorizontal: -space.lg,
-    justifyContent: 'flex-end',
-    overflow: 'hidden',
-    backgroundColor: colors.card,
-  },
-  heroContent: { paddingHorizontal: space.lg, paddingBottom: space.md, gap: space.xs + 2, zIndex: 2 },
-  heroBadges: { flexDirection: 'row', alignItems: 'center', gap: space.xs + 2 },
-  logo: { width: 240, height: 72 },
-  titleShadow: {
-    textShadowColor: 'rgba(0,0,0,0.7)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 10,
-  },
-  figures: { fontVariant: ['tabular-nums'] },
+  story: { gap: space.sm },
   tagline: { fontStyle: 'italic', color: 'rgba(245,245,247,0.78)' },
-  overview: { color: 'rgba(245,245,247,0.88)', lineHeight: 23 },
-  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs + 2 },
   section: { gap: space.md },
   bleed: { marginHorizontal: -space.lg },
   rail: { paddingHorizontal: space.lg, gap: space.md },

@@ -1,203 +1,149 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Stack } from 'expo-router'
-import { useEffect, useState } from 'react'
-import { Platform, StyleSheet, View } from 'react-native'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useState } from 'react'
+import { StyleSheet, View } from 'react-native'
 
-import { deviceRegion, getExplore, searchTitles } from '@/api/discovery'
+import { deviceRegion, getExplore, searchTitles, type ExploreCard, type ExploreRow, type Explore as ExploreRows } from '@/api/discovery'
+import { listMovies } from '@/api/movies'
+import { listSeries } from '@/api/tv'
 import { ExploreAccess, useExploreAllowed } from '@/features/explore/access'
 import { cardKey, curateExplore, filterCards, topGenres, type MediaFilter } from '@/features/explore/explore-model'
-import { cardHref, Rail } from '@/features/explore/rail'
-import { RequestButton } from '@/features/explore/request-button'
-import { CinemaBanner, EditorialSpotlights, FilteredGrid, LandscapeRail, SpotlightCarousel, StreamingHub } from '@/features/explore/showcase'
+import { cardHref, Rail, TopTen } from '@/features/explore/rail'
+import { FeatureCard, FilteredGrid, LandscapeRail, StreamingHub } from '@/features/explore/showcase'
 import { cardStatus, notSetUp } from '@/features/explore/state'
+import { WatchTonight } from '@/features/explore/watch-tonight'
 import { useApi } from '@/session/session'
-import { colors, space } from '@/theme/tokens'
-import { Button } from '@/ui/button'
+import { space } from '@/theme/tokens'
 import { ChipRow } from '@/ui/cinematic'
 import { EmptyState } from '@/ui/empty-state'
 import { List, ListRow } from '@/ui/list'
 import { Poster } from '@/ui/poster'
 import { QueryView } from '@/ui/query-view'
 import { Recommendations } from '@/ui/recommendations'
+import { RoundButton } from '@/ui/round-button'
 import { Screen } from '@/ui/screen'
 import { SearchInput } from '@/ui/search-input'
-import { Segmented } from '@/ui/segmented'
+import { useSettled } from '@/ui/settled'
 import { SkeletonPosters } from '@/ui/skeleton'
+import { TabHeader } from '@/ui/tab-header'
 
 const region = deviceRegion()
 
-const filterOptions: { value: MediaFilter; label: string }[] = [
-  { value: 'all', label: 'All' },
+const kinds: { value: MediaFilter; label: string }[] = [
+  { value: 'all', label: 'For you' },
   { value: 'movie', label: 'Movies' },
-  { value: 'tv', label: 'TV Series' },
+  { value: 'tv', label: 'TV' },
 ]
+const everything = kinds.map((kind) => (kind.value === 'all' ? { ...kind, label: 'All' } : kind))
 
-// Waits until typing pauses so each search is one request.
-function useSettled(value: string, ms = 400) {
-  const [settled, setSettled] = useState(value)
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), ms)
-    return () => clearTimeout(timer)
-  }, [value, ms])
-  return value ? settled : ''
+export function ExploreScreen() {
+  const allowed = useExploreAllowed()
+  return allowed ? <Explore /> : <ExploreAccess tab="Explore" />
 }
 
-function SearchResults({ text }: { text: string }) {
+function Explore() {
   const client = useApi()
-  const [type, setType] = useState<MediaFilter>('all')
-  const results = useQuery({ queryKey: ['explore', 'search', type, text], queryFn: ({ signal }) => searchTitles(client, type, text, signal) })
+  const queries = useQueryClient()
+  const [search, setSearch] = useState<string>()
+  const [kind, setKind] = useState<MediaFilter>('all')
+  const text = useSettled(search?.trim() ?? '')
+  const explore = useQuery({ queryKey: ['explore', 'rows', region], queryFn: ({ signal }) => getExplore(client, region, signal) })
+  const results = useQuery({ queryKey: ['explore', 'search', kind, text], queryFn: ({ signal }) => searchTitles(client, kind, text, signal), enabled: text !== '' })
+  const searching = search !== undefined
+  const refresh = () => (text ? results.refetch() : Promise.all([explore.refetch(), queries.invalidateQueries({ queryKey: ['recommendations', 'explore'] })]))
 
   return (
-    <Screen onRefresh={results.refetch}>
-      <Segmented options={filterOptions} value={type} onChange={setType} />
-      <QueryView query={results} empty={{ when: (hits) => hits.length === 0, title: 'No matches', note: `Nothing matches “${text}”.` }}>
-        {(hits) => {
-          const topMatch = hits.find((hit) => Boolean(hit.backdrop)) ?? hits[0]
-          const rest = topMatch ? hits.filter((hit) => cardKey(hit) !== cardKey(topMatch)) : hits
-          return (
-            <View style={styles.sections}>
-              {topMatch ? <CinemaBanner card={topMatch} eyebrow="Top Match" /> : null}
-              {rest.map((hit) => {
-                const status = cardStatus(hit)
-                const facts = [hit.mediaType === 'movie' ? 'Movie' : 'Series', hit.year, hit.rating > 0 && `★ ${hit.rating.toFixed(1)}`, status?.label].filter(Boolean).join(' · ')
-                return (
-                  <View key={cardKey(hit)} style={styles.hitMeta}>
-                    <List>
-                      <ListRow
-                        title={hit.title}
-                        subtitle={facts}
-                        leading={<Poster src={hit.poster} title={hit.title} kind={hit.mediaType} width={48} />}
-                        href={cardHref(hit)}
-                        chevron
-                        wrap
-                      />
-                    </List>
-                    <RequestButton card={hit} compact />
-                  </View>
-                )
-              })}
-            </View>
-          )
-        }}
-      </QueryView>
+    <Screen top="none" onRefresh={refresh}>
+      <View style={styles.header}>
+        <TabHeader title="Explore">
+          <RoundButton
+            label={searching ? 'Close search' : 'Search movies and TV'}
+            ios={searching ? 'xmark' : 'magnifyingglass'}
+            android={searching ? 'close' : 'search'}
+            onPress={() => {
+              setSearch(searching ? undefined : '')
+              setKind('all')
+            }}
+          />
+        </TabHeader>
+        {searching && <SearchInput value={search} onChangeText={setSearch} placeholder="Search movies and TV" busy={results.isFetching} autoFocus />}
+        <ChipRow options={searching ? everything : kinds} value={kind} onChange={setKind} />
+      </View>
+      {text ? <Results query={results} text={text} /> : searching ? null : <Browse query={explore} kind={kind} key={kind} />}
     </Screen>
   )
 }
 
-export function ExploreScreen() {
+function Results({ query, text }: { query: UseQueryResult<ExploreCard[]>; text: string }) {
+  return (
+    <QueryView query={query} empty={{ when: (hits) => hits.length === 0, title: 'No matches', note: `Nothing matches “${text}”.` }}>
+      {(hits) => (
+        <List>
+          {hits.map((hit) => (
+            <ListRow
+              key={cardKey(hit)}
+              title={hit.title}
+              subtitle={[hit.mediaType === 'movie' ? 'Movie' : 'Series', hit.year, hit.rating > 0 && `★ ${hit.rating.toFixed(1)}`, cardStatus(hit)?.label].filter(Boolean).join(' · ')}
+              leading={<Poster src={hit.poster} title={hit.title} kind={hit.mediaType} width={48} />}
+              href={cardHref(hit)}
+              chevron
+              wrap
+            />
+          ))}
+        </List>
+      )}
+    </QueryView>
+  )
+}
+
+function Browse({ query, kind }: { query: UseQueryResult<ExploreRows>; kind: MediaFilter }) {
+  const reason = query.data === undefined && notSetUp(query.error)
+  if (reason) return <EmptyState title="Explore is not set up yet" note={reason} />
+  return (
+    <QueryView query={query} loading={<SkeletonPosters count={6} />} empty={{ when: (data) => data.rows.length === 0, title: 'Nothing to explore yet', note: 'TMDB lists appear here once the server has loaded them.' }}>
+      {({ rows }) => (kind === 'all' ? <ForYou rows={rows} /> : <OneKind rows={rows} kind={kind} />)}
+    </QueryView>
+  )
+}
+
+function ForYou({ rows }: { rows: ExploreRow[] }) {
   const client = useApi()
-  const queries = useQueryClient()
-  const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState<MediaFilter>('all')
-  const [genre, setGenre] = useState('')
-  const text = useSettled(search.trim())
-  const allowed = useExploreAllowed()
-  const explore = useQuery({ queryKey: ['explore', 'rows', region], queryFn: ({ signal }) => getExplore(client, region, signal), enabled: allowed })
-  const reason = explore.data === undefined && notSetUp(explore.error)
-  if (!allowed) return <ExploreAccess />
-
-  const rows = explore.data?.rows ?? []
-  const curated = curateExplore(rows)
-  const genres = topGenres(curated.allCards, filter)
-  const activeGenre = genres.includes(genre) ? genre : ''
-  const isFiltered = filter !== 'all' || Boolean(activeGenre)
-  const filtered = filterCards(curated.allCards, filter, activeGenre)
-  const filteredLabel = [activeGenre, filter === 'movie' ? 'Movies' : filter === 'tv' ? 'TV Series' : 'Titles'].filter(Boolean).join(' ')
-  const showHero = !text && !isFiltered && curated.heroSlides.length > 0
-
-  const refresh = () => Promise.all([explore.refetch(), queries.invalidateQueries({ queryKey: ['recommendations', 'explore'] })])
-
-  const genreOptions = [{ value: '', label: 'All genres' }, ...genres.map((name) => ({ value: name, label: name }))]
-
+  const movies = useQuery({ queryKey: ['movies', 'list'], queryFn: ({ signal }) => listMovies(client, signal) })
+  const series = useQuery({ queryKey: ['tv', 'list'], queryFn: ({ signal }) => listSeries(client, signal) })
+  const { feature, topTen, trendingDay, gems, streamingRows, popularMovies, popularTV, upcoming, extraRows } = curateExplore(rows)
+  const rail = (id: string, title: string, cards: ExploreCard[]) => cards.length > 0 && <Rail key={id} row={{ id, title, cards }} />
   return (
     <>
-      <Stack.Screen options={{ title: 'Explore', headerLargeTitle: !showHero }} />
-      <Stack.SearchBar placeholder="Search movies and TV" onChangeText={(event) => setSearch(event.nativeEvent.text)} onCancelButtonPress={() => setSearch('')} />
-      {text ? (
-        <View style={styles.flex}>
-          {Platform.OS === 'web' && (
-            <View style={styles.webSearch}>
-              <SearchInput value={search} onChangeText={setSearch} placeholder="Search movies and TV" />
-            </View>
-          )}
-          <SearchResults text={text} />
-        </View>
-      ) : (
-        <Screen onRefresh={refresh} bleedTop={showHero}>
-          {Platform.OS === 'web' && !showHero && <SearchInput value={search} onChangeText={setSearch} placeholder="Search movies and TV" />}
-          {reason ? (
-            <EmptyState title="Explore is not set up yet" note={reason} />
-          ) : (
-            <QueryView
-              query={explore}
-              loading={<SkeletonPosters count={6} />}
-              empty={{ when: (data) => data.rows.length === 0, title: 'Nothing to explore yet', note: 'TMDB lists appear here once the server has loaded them.' }}>
-              {() => (
-                <>
-                  {showHero && <SpotlightCarousel slides={curated.heroSlides} />}
-                  {Platform.OS === 'web' && showHero && <SearchInput value={search} onChangeText={setSearch} placeholder="Search movies and TV" />}
-                  <View style={styles.filters}>
-                    <ChipRow options={filterOptions} value={filter} onChange={setFilter} />
-                    {genres.length > 0 && <ChipRow options={genreOptions} value={activeGenre} onChange={(next) => setGenre(next === activeGenre ? '' : next)} />}
-                  </View>
-
-                  {isFiltered ? (
-                    filtered.length === 0 ? (
-                      <EmptyState
-                        title={`No ${filteredLabel.toLowerCase()} right now`}
-                        note="Reset filters or search TMDB directly above."
-                        action={
-                          <Button
-                            label="Reset filters"
-                            variant="outline"
-                            onPress={() => {
-                              setFilter('all')
-                              setGenre('')
-                            }}
-                          />
-                        }
-                      />
-                    ) : (
-                      <FilteredGrid
-                        label={filteredLabel}
-                        cards={filtered}
-                        onReset={() => {
-                          setFilter('all')
-                          setGenre('')
-                        }}
-                      />
-                    )
-                  ) : (
-                    <View style={styles.sections}>
-                      {curated.topTen.length > 0 && <Rail row={{ id: 'top-ten', title: 'Top 10 This Week', cards: curated.topTen }} ranked />}
-                      <Recommendations scope="explore" />
-                      {curated.gems.length > 0 && <Rail row={{ id: 'acclaimed', title: 'Critically Acclaimed', cards: curated.gems }} />}
-                      {curated.trendingDay.length > 0 && <LandscapeRail title="Trending Today" cards={curated.trendingDay} />}
-                      <EditorialSpotlights items={curated.duo} />
-                      <StreamingHub rows={curated.streamingRows} />
-                      {curated.popularMovies.length > 0 && <Rail row={{ id: 'popular-movies', title: 'Popular Movies', cards: curated.popularMovies }} />}
-                      {curated.upcomingLead && <CinemaBanner card={curated.upcomingLead} eyebrow="Coming Soon Spotlight" />}
-                      {curated.upcomingRest.length > 0 && <Rail row={{ id: 'upcoming', title: 'Upcoming Releases', cards: curated.upcomingRest }} />}
-                      {curated.popularTV.length > 0 && <Rail row={{ id: 'popular-tv', title: 'Popular Series', cards: curated.popularTV }} />}
-                      {curated.extraRows.map((row) => (
-                        <Rail key={row.id} row={row} />
-                      ))}
-                    </View>
-                  )}
-                </>
-              )}
-            </QueryView>
-          )}
-        </Screen>
-      )}
+      {feature && <FeatureCard card={feature} />}
+      <WatchTonight movies={movies.data ?? []} series={series.data ?? []} />
+      {topTen.length > 0 && <TopTen cards={topTen} />}
+      <Recommendations scope="explore" />
+      {rail('acclaimed', 'Critically acclaimed', gems)}
+      {trendingDay.length > 0 && <LandscapeRail title="Trending today" cards={trendingDay} />}
+      <StreamingHub rows={streamingRows} />
+      {rail('popular-movies', 'Popular movies', popularMovies)}
+      {rail('popular-tv', 'Popular series', popularTV)}
+      {rail('upcoming', 'Upcoming releases', upcoming)}
+      {extraRows.map((row) => (
+        <Rail key={row.id} row={row} />
+      ))}
     </>
   )
 }
 
-const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.background },
-  webSearch: { paddingHorizontal: space.lg, paddingTop: space.md },
-  filters: { gap: space.sm },
-  sections: { gap: space.xl },
-  hitMeta: { gap: 3 },
-})
+// Everything on the page of one kind, narrowed by genre.
+function OneKind({ rows, kind }: { rows: ExploreRow[]; kind: MediaFilter }) {
+  const [genre, setGenre] = useState('')
+  const { allCards } = curateExplore(rows)
+  const genres = topGenres(allCards, kind)
+  const active = genres.includes(genre) ? genre : ''
+  const cards = filterCards(allCards, kind, active)
+  if (cards.length === 0) return <EmptyState title={`No ${kind === 'movie' ? 'movies' : 'series'} right now`} note="Search finds everything TMDB lists." />
+  return (
+    <>
+      {genres.length > 0 && <ChipRow options={[{ value: '', label: 'All genres' }, ...genres.map((name) => ({ value: name, label: name }))]} value={active} onChange={(next) => setGenre(next === active ? '' : next)} />}
+      <FilteredGrid cards={cards} />
+    </>
+  )
+}
+
+const styles = StyleSheet.create({ header: { gap: space.md + 2 } })

@@ -1,5 +1,5 @@
 import type { Album, Artist, MusicRelease } from '@/api/music'
-import { albumCount, albumGroups, albumSongs, albumStatus, artistStatus, favouriteMusic, monitorOption, musicCount, musicItems, releaseDetail, trackRows, unmonitoredAlbums } from '@/features/library/music'
+import { albumCount, albumGroups, albumSongs, albumStatus, artistStatus, favouriteMusic, monitorOption, musicCount, missingAlbums, musicItems, releaseDetail, trackRows } from '@/features/library/music'
 import { statuses } from '@/ui/status'
 
 // The status words come with their label component, whose pulse needs the native animation runtime.
@@ -131,19 +131,22 @@ describe('musicItems', () => {
     expect(ids(musicItems(library, 'albums', 'zola'))).toEqual(['z1'])
   })
 
-  it('lists only unmonitored catalog albums without files, newest first', () => {
+  it('offers albums and EPs nobody asked for yet, newest first', () => {
     const catalog = [
       artist({
         id: 'a1',
         albums: [
           album({ id: 'u-old', artistName: 'Alpha', title: 'Old', year: 1995, monitored: false, status: 'unmonitored', size: 0 }),
           album({ id: 'u-new', artistName: 'Alpha', title: 'New', year: 2024, monitored: false, status: 'unmonitored', size: 0 }),
+          album({ id: 'u-ep', type: 'EP', artistName: 'Alpha', title: 'Short', year: 2020, monitored: false, status: 'unmonitored', size: 0 }),
+          album({ id: 'u-single', type: 'Single', artistName: 'Alpha', title: 'Single', year: 2026, monitored: false, status: 'unmonitored', size: 0 }),
           album({ id: 'owned', artistName: 'Alpha', title: 'Owned', year: 2025, monitored: false, status: 'unmonitored', size: 10 }),
           album({ id: 'wanted', artistName: 'Alpha', title: 'Wanted', year: 2025, monitored: true, status: 'wanted', size: 0 }),
         ],
       }),
     ]
-    expect(ids(unmonitoredAlbums(catalog))).toEqual(['u-new', 'u-old'])
+    expect(ids(missingAlbums(catalog))).toEqual(['u-new', 'u-ep', 'u-old'])
+    expect(ids(missingAlbums(catalog, 1))).toEqual(['u-new'])
   })
 })
 

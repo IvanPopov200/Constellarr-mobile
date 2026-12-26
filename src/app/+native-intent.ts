@@ -4,11 +4,12 @@ import { unwrapDevLaunchURL } from 'expo-linking'
 const owners: Record<string, string> = {
   movies: '(library)',
   tv: '(library)',
-  music: '(library)',
+  music: '(music)',
   explore: '(explore)',
-  calendar: '(more)',
-  requests: '(more)',
-  downloads: '(downloads)',
+  activity: '(activity)',
+  calendar: '(activity)',
+  requests: '(activity)',
+  downloads: '(activity)',
 }
 
 // The route a link names: after a development launcher's /--/ (http://10.0.0.5:8081/--/movies/7), after the scheme
@@ -22,7 +23,7 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
     const params = [...new URLSearchParams(query)].map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(encodeURIComponent(value))}`)
     return `/connect${params.length ? `?${params.join('&')}` : ''}`
   }
-  // Now Playing belongs to the queue on this phone, so a link to it opens Home instead.
-  if (first === 'now-playing') return '/'
+  // Now Playing belongs to the queue on this phone, and the other sheets to the page under them, so a link to one opens Home.
+  if (['now-playing', 'account', 'manage'].includes(first)) return '/'
   return owners[first] ? `/${owners[first]}/${rest}` : path
 }

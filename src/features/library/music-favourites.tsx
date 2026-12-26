@@ -1,15 +1,15 @@
-import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { useRouter } from 'expo-router'
-import type { ReactElement, ReactNode } from 'react'
-import { ActivityIndicator, FlatList, StyleSheet, View, useWindowDimensions, type RefreshControlProps } from 'react-native'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Stack, useRouter } from 'expo-router'
+import { useState, type ReactNode } from 'react'
+import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native'
 
 import { ApiError } from '@/api/client'
 import { needs } from '@/api/jellyfin'
-import { musicPlayback, type Album, type Artist } from '@/api/music'
+import { musicPlayback, type Album } from '@/api/music'
 import { AlbumTile } from '@/features/library/album-tile'
 import { favouriteMusic, plural } from '@/features/library/music'
 import { PlayControls, SongMenu, useMusicActions } from '@/features/library/music-play'
-import { playbackNote, usePlaybackSupported } from '@/features/library/queries'
+import { playbackNote, usePlaybackSupported } from '@/ui/playback-support'
 import { useFavouriteItems, useMusic, type Song } from '@/player'
 import { useApi } from '@/session/session'
 import { colors, space } from '@/theme/tokens'
@@ -17,9 +17,10 @@ import { Button } from '@/ui/button'
 import { Callout } from '@/ui/callout'
 import { EmptyState } from '@/ui/empty-state'
 import { describeError } from '@/ui/errors'
-import { formatDuration } from '@/ui/format'
+import { formatClock } from '@/ui/format'
 import { Icon } from '@/ui/icon'
 import { ListItem, ListRow } from '@/ui/list'
+import { useArtists } from '@/ui/music-library'
 import { Poster, posterGrid } from '@/ui/poster'
 import { ErrorState } from '@/ui/query-view'
 import { routes } from '@/ui/routes'
@@ -32,10 +33,12 @@ const none: Song[] = []
 // The list's rows: each song, then the albums' heading and their covers a grid row at a time, so neither is mounted at once.
 type Row = { kind: 'song'; song: Song; index: number } | { kind: 'albums heading' } | { kind: 'albums'; albums: Album[] }
 
-// The person's favourite songs and albums from their Jellyfin account, limited to music Constellarr manages. It is the screen's
-// scrolling list, with header (the Music segment's controls) on top; artists is the segment's query, whose albums carry the
-// titles and covers. Songs and albums are virtualized, so thousands of favourites scroll as smoothly as a few.
-export function MusicFavourites({ artists, header, refreshControl }: { artists: UseQueryResult<Artist[]>; header: ReactNode; refreshControl: ReactElement<RefreshControlProps> }) {
+// The person's favourite songs and albums from their Jellyfin account, limited to music Constellarr manages; the library's
+// albums carry the titles and covers. Songs and albums are virtualized, so thousands of favourites scroll as smoothly as a few.
+export function FavouritesScreen() {
+  const queries = useQueryClient()
+  const artists = useArtists()
+  const [refreshing, setRefreshing] = useState(false)
   const client = useApi()
   const router = useRouter()
   const music = useMusic()
@@ -54,18 +57,20 @@ export function MusicFavourites({ artists, header, refreshControl }: { artists: 
     ...Array.from({ length: Math.ceil(albums.length / columns) }, (_, i): Row => ({ kind: 'albums', albums: albums.slice(i * columns, (i + 1) * columns) })),
   ]
 
+  const refresh = async () => {
+    setRefreshing(true)
+    await Promise.all([artists.refetch(), queries.invalidateQueries({ queryKey: ['playback', 'favourites'] }), queries.invalidateQueries({ queryKey: ['music', 'playback'] })])
+    setRefreshing(false)
+  }
+
   // Everything but the list itself: the states before there is one, or what heads it.
   const state = (): ReactNode => {
-    if (supported && supported !== 'supported') return <EmptyState title="Favourites" note={playbackNote(supported, 'music')} />
+    if (supported && supported !== 'supported') return <EmptyState title="Favourites are not available" note={playbackNote(supported, 'music')} />
     // Reading them would ask about an unencrypted address or for the Jellyfin password, which only a press may do.
     if (query.data === null || needs(query.error, 'passwordRequired')) {
       return (
         <View style={styles.block}>
-          <EmptyState
-            title="Your favourites are on Jellyfin"
-            note="Showing them needs your Jellyfin sign-in."
-            action={<Button label="Show favourites" variant="outline" busy={actions.pending === 'show'} onPress={() => void actions.run('show', show)} />}
-          />
+          <EmptyState title="Your favourites are on Jellyfin" note="Showing them needs your Jellyfin sign-in." action={<Button label="Show favourites" variant="outline" busy={actions.pending === 'show'} onPress={() => void actions.run('show', show)} />} />
           {actions.problem}
         </View>
       )
@@ -105,65 +110,63 @@ export function MusicFavourites({ artists, header, refreshControl }: { artists: 
   )
 
   return (
-    <FlatList
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      contentInsetAdjustmentBehavior="automatic"
-      refreshControl={refreshControl}
-      data={rows}
-      extraData={[actions.pending, music.current?.itemId]}
-      keyExtractor={(row) => (row.kind === 'song' ? row.song.key : row.kind === 'albums' ? row.albums[0].id : row.kind)}
-      ListHeaderComponent={
-        <View style={styles.header}>
-          {header}
-          {state()}
-        </View>
-      }
-      renderItem={({ item: row }) => {
-        if (row.kind === 'albums heading')
+    <>
+      <Stack.Screen options={{ title: 'Favourites' }} />
+      <FlatList
+        style={styles.screen}
+        contentContainerStyle={styles.content}
+        contentInsetAdjustmentBehavior="automatic"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.mutedForeground} />}
+        data={rows}
+        extraData={[actions.pending, music.current?.itemId]}
+        keyExtractor={(row) => (row.kind === 'song' ? row.song.key : row.kind === 'albums' ? row.albums[0].id : row.kind)}
+        ListHeaderComponent={<View style={styles.header}>{state()}</View>}
+        renderItem={({ item: row }) => {
+          if (row.kind === 'albums heading')
+            return (
+              <View style={styles.albumsHeading}>
+                <SectionHeader title="Albums" />
+              </View>
+            )
+          if (row.kind === 'albums')
+            return (
+              <View style={[styles.grid, { gap }]}>
+                {row.albums.map((album) => (
+                  <AlbumTile key={album.id} album={album} subtitle={album.artistName} width={width} />
+                ))}
+              </View>
+            )
+          const { song, index } = row
           return (
-            <View style={styles.albumsHeading}>
-              <SectionHeader title="Albums" />
-            </View>
+            <ListItem index={index} count={songs.length}>
+              <ListRow
+                title={song.title}
+                subtitle={`${song.artist} · ${song.album}`}
+                onPress={() => void actions.run(song.key, (signal) => music.play(songs, { index, signal }))}
+                leading={
+                  <View>
+                    <Poster src={song.cover} title={song.album} kind="music" width={40} />
+                    {actions.pending === song.key && <ActivityIndicator style={StyleSheet.absoluteFill} color={colors.foreground} />}
+                  </View>
+                }
+                trailing={
+                  <View style={styles.trailing}>
+                    {music.current?.itemId === song.itemId && <Icon ios="speaker.wave.2.fill" android="volume_up" size={14} />}
+                    {song.duration > 0 && (
+                      <Text variant="label" tone="mutedForeground" style={styles.figures}>
+                        {formatClock(song.duration)}
+                      </Text>
+                    )}
+                  </View>
+                }
+                menu={<SongMenu song={song} actions={actions} more={[{ label: 'Go to album', onPress: () => router.push(routes.album(song.albumId)) }]} />}
+              />
+            </ListItem>
           )
-        if (row.kind === 'albums')
-          return (
-            <View style={[styles.grid, { gap }]}>
-              {row.albums.map((album) => (
-                <AlbumTile key={album.id} album={album} subtitle={album.artistName} width={width} />
-              ))}
-            </View>
-          )
-        const { song, index } = row
-        return (
-          <ListItem index={index} count={songs.length}>
-            <ListRow
-              title={song.title}
-              subtitle={`${song.artist} · ${song.album}`}
-              onPress={() => void actions.run(song.key, (signal) => music.play(songs, { index, signal }))}
-              leading={
-                <View>
-                  <Poster src={song.cover} title={song.album} kind="music" width={40} />
-                  {actions.pending === song.key && <ActivityIndicator style={StyleSheet.absoluteFill} color={colors.foreground} />}
-                </View>
-              }
-              trailing={
-                <View style={styles.trailing}>
-                  {music.current?.itemId === song.itemId && <Icon ios="speaker.wave.2.fill" android="volume_up" size={14} />}
-                  {song.duration > 0 && (
-                    <Text variant="label" tone="mutedForeground" style={styles.figures}>
-                      {formatDuration(song.duration)}
-                    </Text>
-                  )}
-                </View>
-              }
-              menu={<SongMenu song={song} actions={actions} more={[{ label: 'Go to album', onPress: () => router.push(routes.album(song.albumId)) }]} />}
-            />
-          </ListItem>
-        )
-      }}
-      ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : undefined}
-    />
+        }}
+        ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : undefined}
+      />
+    </>
   )
 }
 

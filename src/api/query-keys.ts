@@ -1,7 +1,7 @@
 import type { ChangeTopic } from '@/api/events'
 
 // Every query key starts with the server area it reads: ['movies', 'list'], ['tv', 'detail', id], ['downloads', 'queue'].
-export type QueryRoot = 'auth' | 'movies' | 'tv' | 'music' | 'subtitles' | 'downloads' | 'torrents' | 'requests' | 'recommendations' | 'explore' | 'calendar' | 'alerts' | 'home' | 'playback'
+export type QueryRoot = 'auth' | 'movies' | 'tv' | 'music' | 'subtitles' | 'downloads' | 'torrents' | 'requests' | 'recommendations' | 'explore' | 'calendar' | 'alerts' | 'home' | 'playback' | 'artwork'
 
 declare module '@tanstack/react-query' {
   interface Register {

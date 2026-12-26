@@ -1,15 +1,19 @@
 import { useRouter, type Href } from 'expo-router'
-import { Children, type ReactNode } from 'react'
+import { Children, createContext, use, type ReactNode } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 
 import { colors, radius, space } from '@/theme/tokens'
 import { Icon } from '@/ui/icon'
 import { Text } from '@/ui/text'
 
-// Grouped rows in one rounded container, separated by hairlines.
-export function List({ children }: { children: ReactNode }) {
+// A list's surface, which a sheet makes lighter to stand out from its own.
+export const ListSurface = createContext<string>(colors.card)
+
+// Grouped rows in one rounded container, separated by hairlines; plain lays them straight on the page, edge to edge.
+export function List({ plain = false, children }: { plain?: boolean; children: ReactNode }) {
+  const surface = use(ListSurface)
   return (
-    <View style={styles.list}>
+    <View style={plain ? styles.plain : [styles.list, { backgroundColor: surface }]}>
       {Children.toArray(children).map((child, index) => (
         <View key={index} style={index > 0 && styles.separator}>
           {child}
@@ -96,7 +100,8 @@ export function ListRow({ title, subtitle, leading, trailing, wrap = false, chev
 }
 
 const styles = StyleSheet.create({
-  list: { backgroundColor: colors.card, borderRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, overflow: 'hidden' },
+  plain: { marginHorizontal: -space.lg },
+  list: { borderRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, overflow: 'hidden' },
   separator: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   item: { backgroundColor: colors.card, borderLeftWidth: StyleSheet.hairlineWidth, borderRightWidth: StyleSheet.hairlineWidth, borderColor: colors.border, overflow: 'hidden' },
   first: { borderTopWidth: StyleSheet.hairlineWidth, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl },

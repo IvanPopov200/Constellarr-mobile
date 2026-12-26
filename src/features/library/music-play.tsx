@@ -1,9 +1,13 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Modal, StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/client'
 import { needs } from '@/api/jellyfin'
-import { playbackNote, usePlaybackSupported } from '@/features/library/queries'
+import { album as loadAlbum, albumPlayback, type Album } from '@/api/music'
+import { albumSongs } from '@/features/library/music'
+import { useApi } from '@/session/session'
+import { playbackNote, usePlaybackSupported } from '@/ui/playback-support'
 import { useAccount, useMusic, type Song, type Songs } from '@/player'
 import { colors, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
@@ -80,6 +84,36 @@ export function useMusicActions() {
 
 export type MusicActions = ReturnType<typeof useMusicActions>
 
+// Reads an album with its tracks and what Jellyfin has of it, for a page that lists albums without them; what its page already
+// loaded is used as it is. signal ends with the press, so a lookup that finishes after the page or the account has gone fills
+// no cache.
+export function useAlbumDetail() {
+  const client = useApi()
+  const queries = useQueryClient()
+  return async (id: string, signal: AbortSignal) => {
+    const key = ['music', 'album', id] as const
+    const known = queries.getQueryData<Album>(key)
+    if (known) return known
+    const detail = await loadAlbum(client, id, signal)
+    if (!signal.aborted) queries.setQueryData(key, detail)
+    return detail
+  }
+}
+
+export const stillAdding = 'Jellyfin is still adding this album. Press Play again in a minute.'
+
+// An album's songs, looked up as Play is pressed.
+export function useAlbumSongs() {
+  const client = useApi()
+  const detail = useAlbumDetail()
+  return async (id: string, signal: AbortSignal) => {
+    const [album, playback] = await Promise.all([detail(id, signal), albumPlayback(client, id, signal)])
+    const { songs } = albumSongs(album, playback)
+    if (songs.length === 0) throw new ApiError('notFound', stillAdding)
+    return songs
+  }
+}
+
 // Play in order and Shuffle over songs loaded on press; the queue holds the start from the press, so a later press wins. A
 // server that cannot stream, or an account that may not, gets them disabled with the reason, as film pages do.
 // accessory sits at the end of the buttons' row, such as the album's heart.
@@ -95,6 +129,7 @@ export function PlayControls({ title, actions, songs, note, accessory }: { title
           <Button
             label="Play"
             accessibilityLabel={`Play ${title}`}
+            pill
             icon={<Icon ios="play.fill" android="play_arrow" size={15} tone="primaryForeground" />}
             busy={supported === undefined || actions.pending === 'play'}
             disabled={unavailable}
@@ -105,7 +140,8 @@ export function PlayControls({ title, actions, songs, note, accessory }: { title
           <Button
             label="Shuffle"
             accessibilityLabel={`Shuffle ${title}`}
-            variant="outline"
+            variant="glass"
+            pill
             icon={<Icon ios="shuffle" android="shuffle" size={15} />}
             busy={actions.pending === 'shuffle'}
             disabled={unavailable}
@@ -151,7 +187,7 @@ export function SongMenu({ song, actions, more = [] }: { song: Song; actions: Mu
 
 const styles = StyleSheet.create({
   controls: { gap: space.sm },
-  buttons: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  buttons: { flexDirection: 'row', alignItems: 'center', gap: space.sm + 2 },
   button: { flex: 1 },
   sheet: { flex: 1, backgroundColor: colors.background },
 })

@@ -127,7 +127,7 @@ export function audioSource(session: JellyfinSession, { itemId, format, lossless
 export const artworkURL = (session: JellyfinSession, itemId: string) => jellyfin(session).url(`/Items/${encodeURIComponent(itemId)}/Images/Primary`, { maxWidth: '600' })
 
 // What the music queue reads about songs and albums: Jellyfin's loudness measurement, in decibels to -18 LUFS, and the person's own marks.
-export type AudioItem = { Id: string; AlbumId?: string; NormalizationGain?: number; UserData?: { IsFavorite?: boolean } }
+export type AudioItem = { Id: string; AlbumId?: string; NormalizationGain?: number; UserData?: { IsFavorite?: boolean; LastPlayedDate?: string } }
 
 // A favourite song or album as the Favourites view reads it.
 export type FavouriteItem = AudioItem & {
@@ -151,6 +151,18 @@ export const favouriteItems = (session: JellyfinSession, signal?: AbortSignal, f
       'GET',
       '/Items',
       { userId: session.userId, recursive: 'true', filters: 'IsFavorite', includeItemTypes: 'Audio,MusicAlbum', sortBy: 'SortName', fields: 'MediaSources', enableImages: 'false', enableUserData: 'true' },
+      undefined,
+      signal,
+    )
+    .then((answer) => answer?.Items ?? [])
+
+// The songs the person last played, newest first; enough of them to reach back through a couple of dozen albums.
+export const recentlyPlayed = (session: JellyfinSession, signal?: AbortSignal, fetcher: typeof fetch = fetch) =>
+  jellyfin(session, fetcher)
+    .request<{ Items?: AudioItem[] }>(
+      'GET',
+      '/Items',
+      { userId: session.userId, recursive: 'true', filters: 'IsPlayed', includeItemTypes: 'Audio', sortBy: 'DatePlayed', sortOrder: 'Descending', limit: '300', enableImages: 'false', enableUserData: 'true' },
       undefined,
       signal,
     )

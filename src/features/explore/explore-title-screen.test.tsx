@@ -11,8 +11,9 @@ const mockClient = createClient({ serverURL: 'http://nas:8080', token: 't' }, mo
 const mockSession = { user: { id: 'u1', permissions: ['requests.read'] } as object | null, unreachable: false, recheck: jest.fn(), can: (permission: string) => (mockSession.user as { permissions: string[] } | null)?.permissions.includes(permission) ?? false }
 jest.mock('@/session/session', () => ({ useApi: () => mockClient, useSession: () => mockSession }))
 jest.mock('@/session/live', () => ({ usePollInterval: () => false }))
+jest.mock('@/player', () => ({}))
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
-jest.mock('expo-router', () => ({ Stack: { Screen: () => null, SearchBar: () => null }, useLocalSearchParams: () => ({ type: 'movie', tmdbId: '27205' }), useRouter: () => ({}) }))
+jest.mock('expo-router', () => ({ Stack: { Screen: () => null }, useLocalSearchParams: () => ({ type: 'movie', tmdbId: '27205' }), useRouter: () => ({}) }))
 
 it.each([
   ['a title page', <ExploreTitleScreen key="title" />],

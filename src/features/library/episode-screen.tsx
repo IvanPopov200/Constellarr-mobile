@@ -1,86 +1,62 @@
-import { Stack, useLocalSearchParams } from 'expo-router'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 
-import { grabTvRelease, searchTvReleases, type Episode, type Series } from '@/api/tv'
-import { useApi, useSession } from '@/session/session'
-import { Callout } from '@/ui/callout'
+import type { Episode, Series } from '@/api/tv'
+import { useSession } from '@/session/session'
+import { useBackdrop } from '@/ui/backdrop'
+import { Button } from '@/ui/button'
 import { EmptyState } from '@/ui/empty-state'
-import { formatDate } from '@/ui/format'
+import { formatBytes, formatDate } from '@/ui/format'
 import { QueryView } from '@/ui/query-view'
+import { routes, type ManageTarget } from '@/ui/routes'
 import { Screen } from '@/ui/screen'
-import { statuses } from '@/ui/status'
+import { TitleHero } from '@/ui/title-hero'
 import { failureText } from '@/ui/transfer-failure'
+import { progressOf, useWatching } from '@/ui/watching'
 
-import { bestFile, episodeCode, episodeState, episodeStatus, usableFiles } from './library-model'
-import { useSeries, useSeriesHistory } from './queries'
-import { ReleaseSearch } from './release-search'
-import { SubtitlesSection } from './subtitles-section'
-import { FileSection, HistorySection, PlayButton, Section, TitleHero } from './title-parts'
+import { bestFile, episodeCode, episodeState, episodeStatus } from './library-model'
+import { useSeries } from './queries'
+import { FailedDownload, ManageAction, ManageRow, PlayButton } from './title-parts'
 
 export function EpisodeScreen() {
-  const { id, episodeId, releases } = useLocalSearchParams<{ id: string; episodeId: string; releases?: string }>()
+  const { id, episodeId } = useLocalSearchParams<{ id: string; episodeId: string }>()
   const series = useSeries(id)
   const episode = series.data?.episodes?.find((item) => item.id === episodeId)
+  const title = episode ? episodeCode(episode) : ''
   return (
-    <Screen onRefresh={series.refetch} bleedTop={Boolean(episode)}>
-      <Stack.Screen options={{ title: episode ? episodeCode(episode) : '', headerLargeTitle: false }} />
-      <QueryView query={series}>
-        {(data) =>
-          episode ? (
-            <EpisodeDetail series={data} episode={episode} openReleases={releases === '1'} />
-          ) : (
-            <EmptyState title="This episode is no longer listed" note="The series may have been refreshed or removed it." />
-          )
-        }
-      </QueryView>
+    <Screen onRefresh={series.refetch} top="floating" bleedTop={Boolean(episode)}>
+      <Stack.Screen options={{ title, headerRight: episode && (() => <ManageAction target={{ kind: 'episode', id, episodeId }} title={title} />) }} />
+      <QueryView query={series}>{(data) => (episode ? <EpisodeDetail series={data} episode={episode} /> : <EmptyState title="This episode is no longer listed" note="The series may have been refreshed or removed it." />)}</QueryView>
     </Screen>
   )
 }
 
-function EpisodeDetail({ series, episode, openReleases }: { series: Series; episode: Episode; openReleases: boolean }) {
-  const api = useApi()
-  const { can } = useSession()
-  const history = useSeriesHistory(series.id)
-  const write = can('library.write')
-  const files = episode.files ?? []
-  const best = bestFile(files)
+function EpisodeDetail({ series, episode }: { series: Series; episode: Episode }) {
+  const router = useRouter()
+  const write = useSession().can('library.write')
+  const watching = useWatching()
+  const backdrop = useBackdrop('tv', series.metadata.imdbId)
+  const best = bestFile(episode.files)
   const title = episode.title || `Episode ${episode.number}`
-  const target = { season: episode.season, episode: episode.number }
   const state = episodeState(episode)
-  const failed = state === 'failed'
-  const reason = failureText(episode.error)
-
+  const target: ManageTarget = { kind: 'episode', id: series.id, episodeId: episode.id }
   return (
     <>
       <TitleHero
+        backdrop={backdrop}
         poster={series.metadata.poster}
         kind="tv"
         title={title}
         facts={[series.metadata.title, episodeCode(episode), episode.airDate && formatDate(episode.airDate)]}
         rating={episode.rating}
-        status={failed && reason ? statuses.failed() : episodeStatus(episode)}
+        status={state === 'failed' || (best && ['downloaded', 'upgrade', 'unmonitored'].includes(state)) ? null : episodeStatus(episode)}
       />
-      {best && <PlayButton target={{ kind: 'episode', seriesId: series.id, episodeId: episode.id }} title={title} />}
-      {failed && (
-        <Callout tone="danger" title="Download failed">
-          {reason || 'The download could not complete.'}
-        </Callout>
+      {best ? (
+        <PlayButton target={{ kind: 'episode', seriesId: series.id, episodeId: episode.id }} title={title} watched={progressOf(watching.data, series.id, episode.id)} />
+      ) : (
+        write && (state === 'missing' || state === 'soon' || state === 'unmonitored') && <Button label="Choose a release" pill onPress={() => router.push(routes.manage(target, { releases: true }))} />
       )}
-      {write && (
-        <Section title="Releases">
-          <ReleaseSearch
-            label={failed ? 'Choose another release' : state === 'upgrade' ? 'Find an upgrade' : 'Choose a release'}
-            root="tv"
-            search={() => searchTvReleases(api, series.id, target)}
-            grab={(release) => grabTvRelease(api, series.id, target, release)}
-            hasFiles={usableFiles(files).length > 0}
-            variant={failed && !best ? 'primary' : 'outline'}
-            autoSearch={openReleases}
-          />
-        </Section>
-      )}
-      {files.length > 0 && <FileSection kind="episode" id={episode.id} files={files} />}
-      {best && <SubtitlesSection kind="episode" id={episode.id} />}
-      <HistorySection query={history} only={(entry) => entry.episodeId === episode.id} />
+      {state === 'failed' && <FailedDownload reason={failureText(episode.error)} target={target} write={write} />}
+      <ManageRow target={target} write={write} title={best ? 'In your library' : 'Not in your library yet'} note={best ? [best.quality, formatBytes(best.size)].filter(Boolean).join(' · ') : 'Releases and history'} />
     </>
   )
 }

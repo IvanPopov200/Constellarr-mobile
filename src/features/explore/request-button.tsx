@@ -4,11 +4,12 @@ import { useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native'
 
 import { requestTitle, type ExploreCard, type TitleView } from '@/api/discovery'
-import { activeRequest, canRequest, seasonScope } from '@/features/explore/state'
+import { activeRequest, canRequest } from '@/features/explore/state'
 import { useApi, useSession } from '@/session/session'
 import { colors, radius, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { confirm, notify } from '@/ui/confirm'
+import { seasonScope } from '@/ui/request-status'
 import { routes } from '@/ui/routes'
 import { Text } from '@/ui/text'
 

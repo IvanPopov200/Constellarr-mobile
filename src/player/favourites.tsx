@@ -1,55 +1,17 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { ApiError } from '@/api/client'
-import { audioItems, favouriteItems, saveFavourite, unencryptedRefused, type JellyfinSession } from '@/api/jellyfin'
+import { audioItems, favouriteItems, saveFavourite } from '@/api/jellyfin'
 import type { Account } from '@/player/account'
 import { favouritesKey, marksKey, reading, toggleFavourite, type Marks } from '@/player/favourite-marks'
 import { useQueue } from '@/player/music'
-import { maySendSecret } from '@/session/consent'
-import { sendsInTheClear } from '@/session/setup'
+import { either, operation, settled } from '@/player/operation'
 
 // The person's favourites live on their Jellyfin account. Every read or write captures the account when it starts and works
 // only for it: it signs in through that account, checks its signal after each await and hands it to fetch, so nothing begun
 // before a sign-out or a switch reaches another person's Jellyfin or changes their hearts, and it ends without a word.
 
-// One operation's sign-in: the queue's while music is queued, so the person is not asked again, otherwise the account's own,
-// which is let go when the operation ends. Unprompted it gives up (null) wherever the person would be asked something, the
-// "Not encrypted" warning or the password step; prompted it asks.
-function operation(account: Account, queued: JellyfinSession | null, prompt: boolean) {
-  let quiet = false
-  const hold = account.hold(async (serverURL) => {
-    if (!sendsInTheClear(serverURL)) return true
-    quiet = !prompt
-    if (prompt && !(await maySendSecret(serverURL, 'Jellyfin sign-in'))) throw unencryptedRefused('Your favourites did not change')
-    return prompt
-  })
-  let asked: Promise<JellyfinSession | null> | undefined
-  const signedIn = () =>
-    (asked ??= queued
-      ? Promise.resolve(queued)
-      : hold.signedIn().catch((error: unknown) => {
-          if (quiet) return null
-          throw error
-        }))
-  return { signedIn, signal: account.signal, release: hold.release }
-}
-
-// Aborts when either does, so a query cancelled by its screen or ended with its account stops its request.
-function either(first: AbortSignal | undefined, second: AbortSignal) {
-  const both = new AbortController()
-  const abort = () => both.abort()
-  for (const signal of [first, second]) {
-    if (signal?.aborted) abort()
-    signal?.addEventListener('abort', abort, { once: true })
-  }
-  return both.signal
-}
-
 const ended = () => new ApiError('unauthorized', 'Connect to your server to see favourites.')
-
-// The provider connects a new account in an effect, which runs after the effects of the screens below it that start these
-// queries; a tick later all of them have run.
-const settled = () => Promise.resolve()
 
 // Whether a Jellyfin song or album is a favourite; undefined until known.
 export const useFavourite = (itemId: string | undefined) =>
