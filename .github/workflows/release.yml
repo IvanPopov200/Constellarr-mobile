@@ -8,17 +8,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: publish-release
-  cancel-in-progress: false
-
 env:
   EXPO_NO_TELEMETRY: "1"
   AUDIENCE: ${{ github.event.release.prerelease && 'beta' || '' }}
 
 jobs:
   check:
-    # A new full release fires both events, so it runs on released alone.
+    # A new full release fires both events, so it runs on released alone. No concurrency group: it could drop the wrong one.
     if: github.event.action == 'released' || github.event.release.prerelease
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -35,6 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         platform: [ios, android]
     steps:
