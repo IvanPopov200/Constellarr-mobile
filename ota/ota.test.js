@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import zlib from 'zlib'
 
 import { buildsFor, describe as describeExport, read, sign } from './ota'
 
@@ -23,7 +24,7 @@ describe('signing', () => {
     expect(body.endsWith('\r\n--constellarr-update--\r\n')).toBe(true)
   })
 
-  it('reads back what it signed and refuses anything changed on the server', () => {
+  it('reads back what it signed and refuses anything changed in the bucket', () => {
     expect(read(answer, ours.publicKey)).toEqual({ id: 'one', note: 'Čas · 時' })
     expect(() => read(answer.replace('"one"', '"two"'), ours.publicKey)).toThrow('does not match')
     expect(() => read('not an update', ours.publicKey)).toThrow('not an update')
@@ -52,7 +53,7 @@ describe('released builds', () => {
 
 it('names files by their content and gives assets the key the bundle asks for', () => {
   const exported = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-test-'))
-  const folder = path.join(exported, 'server')
+  const folder = path.join(exported, 'files')
   fs.writeFileSync(path.join(exported, 'main.hbc'), 'bundle')
   fs.writeFileSync(path.join(exported, 'image'), 'image')
   fs.writeFileSync(path.join(exported, 'metadata.json'), JSON.stringify({ fileMetadata: { ios: { bundle: 'main.hbc', assets: [{ path: 'image', ext: 'png' }] } } }))
@@ -60,8 +61,9 @@ it('names files by their content and gives assets the key the bundle asks for', 
   const { launchAsset, assets } = describeExport(exported, 'ios', folder)
   const digest = (algorithm, text, encoding) => crypto.createHash(algorithm).update(text).digest(encoding)
   const [bundle, image] = [digest('sha256', 'bundle', 'base64url'), digest('sha256', 'image', 'base64url')]
-  expect(launchAsset).toEqual({ hash: bundle, key: digest('md5', 'bundle', 'hex'), contentType: 'application/javascript', url: `https://updates.constellarr.stream/mobile/assets/${bundle}.js` })
-  expect(assets).toEqual([{ hash: image, key: digest('md5', 'image', 'hex'), contentType: 'image/png', fileExtension: '.png', url: `https://updates.constellarr.stream/mobile/assets/${image}.png` }])
-  expect(fs.readdirSync(path.join(folder, 'assets')).sort()).toEqual([`${bundle}.js`, `${bundle}.js.br`, `${image}.png`].sort())
+  expect(launchAsset).toEqual({ hash: bundle, key: digest('md5', 'bundle', 'hex'), contentType: 'application/javascript', url: `https://storage.googleapis.com/constellarr-updates/mobile/assets/${bundle}.js` })
+  expect(assets).toEqual([{ hash: image, key: digest('md5', 'image', 'hex'), contentType: 'image/png', fileExtension: '.png', url: `https://storage.googleapis.com/constellarr-updates/mobile/assets/${image}.png` }])
+  expect(fs.readFileSync(path.join(folder, 'images', `${image}.png`), 'utf8')).toBe('image')
+  expect(zlib.brotliDecompressSync(fs.readFileSync(path.join(folder, 'bundle', `${bundle}.js`))).toString()).toBe('bundle')
   fs.rmSync(exported, { recursive: true })
 })

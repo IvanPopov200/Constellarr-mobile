@@ -11,12 +11,15 @@ const root = path.join(__dirname, '..');
 const { url, codeSigningCertificate, codeSigningMetadata } = require('../app.json').expo.updates;
 const buildsPath = path.join(__dirname, 'builds.json');
 const keyPath = path.join(os.homedir(), '.config/constellarr/ota-signing-key.pem');
-const server = 'constellarr-updates:mobile/';
+// The app gets bundles and images straight from the bucket. Everything offered to a fingerprint is under updates/, the live one as current.
+const bucket = 'gs://constellarr-updates/mobile';
+const files = 'https://storage.googleapis.com/constellarr-updates/mobile/assets';
 
 const boundary = 'constellarr-update';
 const types = { png: 'image/png', svg: 'image/svg+xml' };
 
 const run = (command, ...args) => execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1 << 28 }).trim();
+const upload = (...options) => run('gcloud', 'storage', 'cp', '--quiet', ...options);
 const hash = (algorithm, data, encoding) => crypto.createHash(algorithm).update(data).digest(encoding);
 
 // The app checks the signature against the certificate it was built with, so nothing leaves here, or comes back, unless that passes.
@@ -25,7 +28,7 @@ function verify(body, signature, certificate = fs.readFileSync(path.join(root, c
     throw new Error('The signature does not match the certificate in the app.');
 }
 
-// The server hands this file out as it is: https://docs.expo.dev/technical-specs/expo-updates-1/
+// The phone gets this file as it is: https://docs.expo.dev/technical-specs/expo-updates-1/
 function sign(name, content, key = fs.readFileSync(keyPath), certificate) {
   const body = JSON.stringify(content);
   const signature = crypto.sign('sha256', Buffer.from(body), key).toString('base64');
@@ -42,34 +45,30 @@ function sign(name, content, key = fs.readFileSync(keyPath), certificate) {
   ].join('\r\n');
 }
 
-// The server is not trusted: an update it holds is read, and put back, only when we signed it.
+// The bucket is not trusted: an update in it is read, and put back, only when we signed it.
 function read(answer, certificate) {
   const [, signature, body] = /expo-signature: sig="([^"]+)".*\r\n\r\n(.*)\r\n--/.exec(answer) ?? [];
-  if (!body) throw new Error('The server holds a file that is not an update.');
+  if (!body) throw new Error('The bucket holds a file that is not an update.');
   verify(body, signature, certificate);
   return JSON.parse(body);
 }
 
 // Copies an exported platform's files into folder under names that follow their content, and describes them the way the app expects.
+// The bucket does not compress what it serves, so the bundle is stored compressed; its hash is of the content the app unpacks.
 function describe(exported, platform, folder) {
   const { bundle, assets } = JSON.parse(fs.readFileSync(path.join(exported, 'metadata.json'), 'utf8')).fileMetadata[platform];
-  fs.mkdirSync(path.join(folder, 'assets'), { recursive: true });
-  const asset = (file, extension, contentType) => {
+  const asset = (kind, file, extension, contentType, encode = (data) => data) => {
     const data = fs.readFileSync(path.join(exported, file));
     const digest = hash('sha256', data, 'base64url');
-    const name = `assets/${digest}.${extension}`;
-    fs.writeFileSync(path.join(folder, name), data);
+    const name = `${digest}.${extension}`;
+    fs.mkdirSync(path.join(folder, kind), { recursive: true });
+    fs.writeFileSync(path.join(folder, kind, name), encode(data));
     // The key is the name the bundle asks for: Metro's own MD5 of the file.
-    return { hash: digest, key: hash('md5', data, 'hex'), contentType, url: `${url}/${name}`, name, data };
+    return { hash: digest, key: hash('md5', data, 'hex'), contentType, url: `${files}/${name}` };
   };
-  const { name, data, ...launchAsset } = asset(bundle, 'js', 'application/javascript');
-  fs.writeFileSync(path.join(folder, `${name}.br`), zlib.brotliCompressSync(data));
   return {
-    launchAsset,
-    assets: assets.map((entry) => {
-      const { name, data, ...described } = asset(entry.path, entry.ext, types[entry.ext] ?? 'application/octet-stream');
-      return { ...described, fileExtension: `.${entry.ext}` };
-    }),
+    launchAsset: asset('bundle', bundle, 'js', 'application/javascript', zlib.brotliCompressSync),
+    assets: assets.map(({ path: file, ext }) => ({ ...asset('images', file, ext, types[ext] ?? 'application/octet-stream'), fileExtension: `.${ext}` })),
   };
 }
 
@@ -101,14 +100,12 @@ function pushedCommit() {
   return run('git', 'rev-parse', '--short=9', 'HEAD');
 }
 
-// Everything an update refers to arrives before the file that offers it.
+// Keeps the answer for a later rollback, then puts it in front of the phones. Without no-store Google would cache it for an hour.
 async function offer(folder, platform, runtimeVersion, id, createdAt, answer) {
-  const place = path.join(folder, platform, runtimeVersion);
-  fs.mkdirSync(place, { recursive: true });
-  fs.writeFileSync(path.join(place, `${createdAt.replace(/\D/g, '')}-${id}`), answer);
-  run('rsync', '-r', '--chmod=D755,F644', '--ignore-existing', `${folder}/`, server);
-  fs.writeFileSync(path.join(place, 'current'), answer);
-  run('rsync', '-r', '--chmod=D755,F644', '--checksum', `${folder}/${platform}`, server);
+  const file = path.join(folder, 'answer');
+  fs.writeFileSync(file, answer);
+  for (const name of [`${createdAt.replace(/\D/g, '')}-${id}`, 'current'])
+    upload('--cache-control=no-store', `--content-type=multipart/mixed; boundary=${boundary}`, file, `${bucket}/updates/${platform}/${runtimeVersion}/${name}`);
   const response = await fetch(url, { headers: { 'expo-protocol-version': '1', 'expo-platform': platform, 'expo-runtime-version': runtimeVersion } });
   if ((await response.text()) !== answer) throw new Error(`${url} does not answer with the new file (HTTP ${response.status}).`);
 }
@@ -125,15 +122,18 @@ async function publish(platform) {
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
   const manifest = { id, createdAt, runtimeVersion, ...describe(exported, platform, folder), metadata: { commit }, extra: { expoClient } };
+  const forever = ['--no-clobber', '--cache-control=public, max-age=31536000, immutable'];
+  upload(...forever, `${folder}/images/*`, `${bucket}/assets/`);
+  upload(...forever, '--content-type=application/javascript', '--content-encoding=br', `${folder}/bundle/*`, `${bucket}/assets/`);
   await offer(folder, platform, runtimeVersion, id, createdAt, sign('manifest', manifest));
   fs.rmSync(work, { recursive: true });
   console.log(`Published ${id} from ${commit} to ${builds.map(label).join(', ')}.`);
 }
 
-// Every update the server has offered, oldest first.
+// Every update offered so far, oldest first.
 function history() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-'));
-  run('rsync', '-r', '--exclude=/assets', '--exclude=current', server, folder);
+  run('gcloud', 'storage', 'rsync', '--quiet', '--recursive', '--exclude=.*/current$', `${bucket}/updates`, folder);
   const updates = ['ios', 'android'].flatMap((platform) => {
     const place = path.join(folder, platform);
     if (!fs.existsSync(place)) return [];
