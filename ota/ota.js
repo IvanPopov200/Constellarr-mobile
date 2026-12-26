@@ -100,18 +100,25 @@ function pushedCommit() {
   return run('git', 'rev-parse', '--short=9', 'HEAD');
 }
 
-// Keeps the answer for a later rollback, then puts it in front of the phones. Without no-store Google would cache it for an hour.
-async function offer(folder, platform, runtimeVersion, id, createdAt, answer) {
+// Phones drop an update marked beta once they stop being testers; anything unmarked runs everywhere.
+const metadata = (commit, beta) => (beta ? { commit, channel: 'beta' } : { commit });
+
+// Keeps the answer for a later rollback, then puts it in front of the testers or, with them, everyone.
+// Without no-store Google would cache it for an hour.
+async function offer(folder, platform, runtimeVersion, id, createdAt, answer, beta) {
+  const live = beta ? ['beta'] : ['current', 'beta'];
   const file = path.join(folder, 'answer');
   fs.writeFileSync(file, answer);
-  for (const name of [`${createdAt.replace(/\D/g, '')}-${id}`, 'current'])
+  for (const name of [`${createdAt.replace(/\D/g, '')}-${id}`, ...live])
     upload('--cache-control=no-store', `--content-type=multipart/mixed; boundary=${boundary}`, file, `${bucket}/updates/${platform}/${runtimeVersion}/${name}`);
-  const headers = { 'expo-protocol-version': '1', 'expo-platform': platform, 'expo-runtime-version': runtimeVersion };
-  const served = await fetch(url, { headers }).then((response) => response.text(), (error) => String(error.cause ?? error));
-  if (served !== answer) throw new Error(`Uploaded, so phones may already get it, but ${url} did not answer with the new file: ${served.slice(0, 200)}`);
+  for (const name of live) {
+    const headers = { 'expo-protocol-version': '1', 'expo-platform': platform, 'expo-runtime-version': runtimeVersion, ...(name === 'beta' && { 'expo-extra-params': 'channel="beta"' }) };
+    const served = await fetch(url, { headers }).then((response) => response.text(), (error) => String(error.cause ?? error));
+    if (served !== answer) throw new Error(`Uploaded, so phones may already get it, but ${url} did not answer with the new file: ${served.slice(0, 200)}`);
+  }
 }
 
-async function publish(platform) {
+async function publish(platform, beta) {
   const commit = pushedCommit();
   run('npm', 'ci');
   const runtimeVersion = fingerprint(platform);
@@ -122,24 +129,27 @@ async function publish(platform) {
   const { exp: expoClient } = require('expo/config').getConfig(root, { isPublicConfig: true });
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
-  const manifest = { id, createdAt, runtimeVersion, ...describe(exported, platform, folder), metadata: { commit }, extra: { expoClient } };
+  const manifest = { id, createdAt, runtimeVersion, ...describe(exported, platform, folder), metadata: metadata(commit, beta), extra: { expoClient } };
   const forever = '--cache-control=public, max-age=31536000, immutable';
   upload(forever, `${folder}/images/*`, `${bucket}/assets/`);
   upload(forever, '--content-type=application/javascript', '--content-encoding=br', `${folder}/bundle/*`, `${bucket}/assets/`);
-  await offer(folder, platform, runtimeVersion, id, createdAt, sign('manifest', manifest));
+  await offer(folder, platform, runtimeVersion, id, createdAt, sign('manifest', manifest), beta);
   fs.rmSync(work, { recursive: true });
-  console.log(`Published ${id} from ${commit} to ${builds.map(label).join(', ')}.`);
+  console.log(`Published ${id} from ${commit} to ${beta ? 'testers' : 'everyone'} with ${builds.map(label).join(', ')}.`);
 }
 
-// Every update offered so far, oldest first.
+// Every update offered so far, oldest first, then the ones that are live as beta and current.
 function history() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-'));
-  run('gcloud', 'storage', 'rsync', '--no-user-output-enabled', '--recursive', '--exclude=.*/current$', `${bucket}/updates`, folder);
+  run('gcloud', 'storage', 'rsync', '--no-user-output-enabled', '--recursive', `${bucket}/updates`, folder);
   const updates = ['ios', 'android'].flatMap((platform) => {
     const place = path.join(folder, platform);
     if (!fs.existsSync(place)) return [];
     return fs.readdirSync(place).flatMap((runtimeVersion) =>
-      fs.readdirSync(path.join(place, runtimeVersion)).sort().map((file) => ({ platform, runtimeVersion, file, content: read(fs.readFileSync(path.join(place, runtimeVersion, file), 'utf8')) })),
+      fs.readdirSync(path.join(place, runtimeVersion)).sort().map((file) => {
+        const answer = fs.readFileSync(path.join(place, runtimeVersion, file), 'utf8');
+        return { platform, runtimeVersion, file, answer, content: read(answer) };
+      }),
     );
   });
   fs.rmSync(folder, { recursive: true });
@@ -150,28 +160,32 @@ function list() {
   const updates = history();
   for (const { platform, runtimeVersion } of new Map(readBuilds().map((build) => [build.runtimeVersion, build])).values()) {
     console.log(`\n${runtimeVersion}  ${readBuilds().filter((build) => build.runtimeVersion === runtimeVersion).map(label).join(', ')}`);
-    for (const { content } of updates.filter((update) => update.platform === platform && update.runtimeVersion === runtimeVersion))
-      console.log(content.id ? `  ${content.createdAt}  ${content.id}  ${content.metadata.commit}` : `  ${content.parameters.commitTime}  back to the code in the build`);
+    const own = updates.filter((update) => update.platform === platform && update.runtimeVersion === runtimeVersion);
+    const live = (name) => own.find(({ file }) => file === name)?.answer;
+    for (const { answer, content } of own.filter(({ file }) => !['current', 'beta'].includes(file))) {
+      const update = content.id ? `${content.createdAt}  ${content.id}  ${content.metadata.commit}` : `${content.parameters.commitTime}  back to the code in the build`;
+      console.log(`  ${update}${answer === live('current') ? '  <- everyone' : ''}${answer === live('beta') ? '  <- testers' : ''}`);
+    }
   }
 }
 
 // Phones only ever move to something newer, so going back means offering the old code again under a new date.
 // target is the id of an earlier update, or a fingerprint to return its builds to the code they were installed with.
-async function rollback(target) {
+async function rollback(target, beta) {
   const createdAt = new Date().toISOString();
   const id = crypto.randomUUID();
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-'));
   const build = readBuilds().find(({ runtimeVersion }) => runtimeVersion === target);
   if (build) {
-    await offer(folder, build.platform, target, id, createdAt, sign('directive', { type: 'rollBackToEmbedded', parameters: { commitTime: createdAt } }));
+    await offer(folder, build.platform, target, id, createdAt, sign('directive', { type: 'rollBackToEmbedded', parameters: { commitTime: createdAt } }), beta);
   } else {
     const update = history().find(({ content }) => content.id === target);
     if (!update) throw new Error(`${target} is neither a published update nor the fingerprint of a released build. See npm run ota -- list.`);
     buildsFor(update.platform, update.runtimeVersion, update.content.metadata.commit);
-    await offer(folder, update.platform, update.runtimeVersion, id, createdAt, sign('manifest', { ...update.content, id, createdAt }));
+    await offer(folder, update.platform, update.runtimeVersion, id, createdAt, sign('manifest', { ...update.content, id, createdAt, metadata: metadata(update.content.metadata.commit, beta) }), beta);
   }
   fs.rmSync(folder, { recursive: true });
-  console.log(`Rolled back to ${build ? 'the code in the installed builds' : target}.`);
+  console.log(`Rolled ${beta ? 'testers' : 'everyone'} back to ${build ? 'the code in the installed builds' : target}.`);
 }
 
 // built is the fingerprint inside the released file, which proves that this checkout is what it was made from.
@@ -185,13 +199,14 @@ function record(platform, built) {
   console.log(`Recorded ${label(build)}. Commit ota/builds.json.`);
 }
 
-async function main([command, target, built]) {
+async function main([command, target, extra]) {
   const platform = ['ios', 'android'].includes(target);
-  if (command === 'publish' && platform) return publish(target);
-  if (command === 'record' && platform && built) return record(target, built);
-  if (command === 'rollback' && target) return rollback(target);
+  const beta = extra === 'beta';
+  if (command === 'publish' && platform && (beta || !extra)) return publish(target, beta);
+  if (command === 'rollback' && target && (beta || !extra)) return rollback(target, beta);
+  if (command === 'record' && platform && extra) return record(target, extra);
   if (command === 'list') return list();
-  throw new Error('Usage: npm run ota -- publish <ios|android> | list | rollback <update id|fingerprint> | record <ios|android> <fingerprint>');
+  throw new Error('Usage: npm run ota -- publish <ios|android> [beta] | list | rollback <update id|fingerprint> [beta] | record <ios|android> <fingerprint>');
 }
 
 module.exports = { buildsFor, describe, read, sign };

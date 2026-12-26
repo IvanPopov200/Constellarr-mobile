@@ -21,8 +21,9 @@ macOS give the same fingerprint for this project (checked 2026-12-26).
 
 The **Account** sheet, behind the initials on Home, shows the installed build
 under "App version" and the date and commit of the running update under
-"Downloaded update". "None" means the app runs the code it was installed with. `Constants.expoConfig` describes the running
-update, not the installed build; read the build from `expo-application`.
+"Downloaded update", with `beta` added when it is one for testers. "None" means the
+app runs the code it was installed with. `Constants.expoConfig` describes the
+running update, not the installed build; read the build from `expo-application`.
 
 ## Over the air or store build
 
@@ -35,6 +36,25 @@ update, not the installed build; read the build from `expo-application`.
 Apple's developer agreement allows downloaded JavaScript that keeps the app's
 purpose, but App Review guideline 2.5.2 is worded more strictly. Reviewers must be
 able to see every feature that matters in a build they reviewed.
+
+## Testers first
+
+An update can go to testers before everyone else.
+
+- **iPhone:** whoever installed the app from TestFlight is a tester. TestFlight and
+  the App Store hand out the same build, so the app asks iOS where it came from at
+  every start. Apple's reviewers count as testers too.
+- **Android:** an app cannot tell a Google Play test from a normal install, so people
+  choose with **Beta updates** in the account sheet. The switch is not shown on
+  iPhone, because App Review guideline 2.2 keeps betas in TestFlight.
+
+A new tester gets the first beta update after two restarts. An update for everyone
+also replaces the beta. Someone who stops being a tester goes back to what everyone
+has, after the next two restarts.
+
+The app only adds `channel="beta"` to the update check (`src/session/beta-updates.ts`).
+Do not use `setUpdateRequestHeadersOverride` for this: while an override is active,
+`expo-updates` refuses to start the code inside the build.
 
 ## After every released build
 
@@ -55,7 +75,8 @@ Then commit `ota/builds.json`.
 ## Publish
 
 ```sh
-npm run ota -- publish <ios|android>
+npm run ota -- publish <ios|android> beta  # testers only
+npm run ota -- publish <ios|android>       # everyone, testers included
 ```
 
 Publish each platform on its own, from a commit that is pushed and has no local
@@ -78,6 +99,8 @@ npm run ota -- list
 npm run ota -- rollback <update id>    # offer that earlier update again
 npm run ota -- rollback <fingerprint>  # return those builds to the code they were installed with
 ```
+
+Add `beta` to either to roll back testers only. Rolling back everyone includes them.
 
 A rollback travels like an update: phones pick it up at the next start and use it
 at the one after. It does not undo what the bad update wrote on the phone. An
@@ -117,8 +140,8 @@ Both parts run on Google Cloud:
 - **The files** are in the public Cloud Storage bucket `constellarr-updates`, and
   phones download them straight from there. Anyone can fetch a file by name, nobody
   can list them. `mobile/updates/<platform>/<fingerprint>/` keeps every offered
-  answer, with the live one as `current`; `mobile/assets/` holds bundles and images
-  under names that follow their content.
+  answer, with the live ones as `current` for everyone and `beta` for testers;
+  `mobile/assets/` holds bundles and images under names that follow their content.
 
 Files are signed before they are uploaded, so Google never holds the key, and
 changing a file there only makes phones refuse it.
