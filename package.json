@@ -10,6 +10,7 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
+    "ota": "node ota/ota.js",
     "test": "jest",
     "check": "npm run typecheck && npm run lint && npm test",
     "postinstall": "patch-package --error-on-fail --error-on-warn"
@@ -23,6 +24,7 @@
   "dependencies": {
     "@tanstack/react-query": "^5.108.6",
     "expo": "~58.1.5",
+    "expo-application": "~58.1.2",
     "expo-build-properties": "~58.0.12",
     "expo-constants": "~58.0.16",
     "expo-dev-client": "~58.0.23",
@@ -36,6 +38,7 @@
     "expo-status-bar": "~58.0.6",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
+    "expo-updates": "~58.0.25",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
