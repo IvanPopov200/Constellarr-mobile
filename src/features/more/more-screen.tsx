@@ -22,7 +22,12 @@ import { Text } from '@/ui/text'
 
 // The app config describes the running update, so the installed build is read from the binary. Only an update names a commit.
 const commit = (manifest as { metadata?: { commit?: string } }).metadata?.commit
-const pages = { support: 'Support', privacy: 'Privacy policy', terms: 'Terms of use' }
+const pages = {
+  Support: 'https://constellarr.stream/support/',
+  'Privacy policy': 'https://constellarr.stream/privacy/',
+  'Terms of use': 'https://constellarr.stream/terms/',
+  'Source code': 'https://github.com/IvanPopov200/Constellarr-mobile',
+}
 
 function ServerVersion() {
   const api = useApi()
@@ -133,10 +138,9 @@ export function MoreScreen() {
       <View style={styles.section}>
         <SectionHeader title="Help and information" />
         <List>
-          {Object.entries(pages).map(([path, title]) => {
-            const url = `https://constellarr.stream/${path}/`
-            return <ListRow key={path} title={title} chevron onPress={() => void Linking.openURL(url).catch(() => notify('Cannot open page', url))} />
-          })}
+          {Object.entries(pages).map(([title, url]) => (
+            <ListRow key={url} title={title} chevron onPress={() => void Linking.openURL(url).catch(() => notify('Cannot open page', url))} />
+          ))}
         </List>
         {/* TMDB's API terms require this notice and its logo. */}
         <View style={styles.credit}>
