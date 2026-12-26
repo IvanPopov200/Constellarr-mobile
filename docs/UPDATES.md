@@ -82,7 +82,7 @@ npm run ota -- rollback <fingerprint>  # return those builds to the code they we
 A rollback travels like an update: phones pick it up at the next start and use it
 at the one after. It does not undo what the bad update wrote on the phone. An
 update that crashes before its first screen is dropped by the app itself, which
-then starts with the previous code.
+goes back to the previous code; on Android it closes once first.
 
 ## The signing key
 
