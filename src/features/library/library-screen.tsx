@@ -153,7 +153,10 @@ const RowGap = () => <View style={styles.rowGap} />
 // The poster names the title; only one that cannot be played yet is dimmed and says why.
 function GridPoster({ card, kind, width, percent }: { card: Card; kind: Kind; width: number; percent?: number }) {
   const router = useRouter()
-  const status = percent === undefined ? card.status : statuses.downloading(percent)
+  const progress = percent ?? card.progress
+  const status = progress === undefined ? card.status : statuses.downloading(progress)
+  // The reason of a failure is on the title's own page.
+  const label = progress !== undefined ? `${Math.floor(progress)}%` : card.state === 'failed' ? statuses.failed().label : status.label
   return (
     <Pressable
       accessibilityRole="button"
@@ -164,9 +167,9 @@ function GridPoster({ card, kind, width, percent }: { card: Card; kind: Kind; wi
       {!card.playable && (
         <View style={styles.waiting}>
           <Text variant="label" numberOfLines={2} style={[styles.status, { color: colors[toneColor[status.tone]] }]}>
-            {status.label}
+            {label}
           </Text>
-          {percent !== undefined && <ProgressBar percent={percent} label={`${card.title} download`} />}
+          {progress !== undefined && <ProgressBar percent={progress} label={`${card.title} download`} />}
         </View>
       )}
     </Pressable>

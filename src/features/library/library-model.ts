@@ -66,8 +66,9 @@ export type Card = {
   rating: number | null
   size: number | null
   search: string
-  // The running transfer, whose live percentage replaces the one in status.
+  // The running transfer and how far it was when the list loaded; live percentages replace that.
   job?: string
+  progress?: number
 }
 
 const searchText = (title: Movie['metadata'], extra: (string | null | undefined)[] = []) =>
@@ -89,6 +90,7 @@ export const movieCard = (movie: Movie): Card => ({
   size: bestFile(movie.files)?.size ?? null,
   search: searchText(movie.metadata, [movie.collection, ...(movie.tags ?? [])]),
   job: movie.status === 'downloading' ? movie.jobId : undefined,
+  progress: movie.status === 'downloading' ? movie.progress : undefined,
 })
 
 export const seriesCard = (series: Series): Card => ({

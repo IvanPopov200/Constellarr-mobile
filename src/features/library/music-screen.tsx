@@ -237,7 +237,7 @@ function Found({ library, search }: { library: Artist[]; search: string }) {
 const styles = StyleSheet.create({
   header: { gap: space.md + 2 },
   lead: { gap: space.lg },
-  names: { alignItems: 'center', gap: 2, marginTop: -space.sm },
+  names: { alignItems: 'center', gap: 2, marginTop: -space.xl },
   title: { fontSize: 20, lineHeight: 26 },
   note: { fontSize: 14, lineHeight: 20, color: 'rgba(245,245,247,0.78)' },
   count: { fontSize: 14, lineHeight: 19, fontVariant: ['tabular-nums'], color: colors.mutedForeground },

@@ -15,7 +15,7 @@ import { Text } from '@/ui/text'
 export const railPosterWidth = 132
 
 const scrims = {
-  hero: 'linear-gradient(180deg, rgba(10,10,11,0.34) 0%, rgba(10,10,11,0.08) 28%, rgba(10,10,11,0.68) 68%, #0a0a0b 100%)',
+  hero: 'linear-gradient(180deg, rgba(10,10,11,0.28) 0%, rgba(10,10,11,0) 24%, rgba(10,10,11,0) 46%, rgba(10,10,11,0.72) 76%, #0a0a0b 100%)',
   card: `linear-gradient(180deg, rgba(20,20,22,0) 45%, ${colors.card} 100%)`,
 }
 
