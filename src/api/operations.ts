@@ -28,3 +28,11 @@ export async function firingAlerts(client: ApiClient, signal?: AbortSignal) {
 // Keep only the public build number from the monitoring response.
 export const serverVersion = async (client: ApiClient, signal?: AbortSignal) =>
   (await client.get<{ version: string }>('/operations/about', { signal })).version
+
+// Whether this server erases a deleted file and can delete a single one, which it does from v0.1.0-alpha.20. Older servers move
+// files to a recycle folder. A build that names no release, such as "dev", counts as older, so nothing false is ever promised.
+export function erasesFiles(version: string) {
+  const [, major, minor, patch, alpha] = /^v?(\d+)\.(\d+)\.(\d+)(?:-alpha\.(\d+))?/.exec(version) ?? []
+  const release = Number(major) * 1e6 + Number(minor) * 1e3 + Number(patch)
+  return release > 1000 || (release === 1000 && (alpha === undefined || Number(alpha) >= 20))
+}

@@ -241,7 +241,8 @@ describe('confirmations', () => {
   })
 
   it('warns about the full pack and existing files before a manual grab', () => {
-    expect(grabMessage(release(true, { episodeIds: ['e1', 'e2'] }), true)).toMatch(/covers 2 episodes.*may replace existing files/)
+    expect(grabMessage(release(true, { episodeIds: ['e1', 'e2'] }), true)).toMatch(/covers 2 episodes.*may replace existing files\.$/)
+    expect(grabMessage(release(true), true, true)).toMatch(/may replace existing files, which are then permanently deleted\.$/)
   })
 })
 

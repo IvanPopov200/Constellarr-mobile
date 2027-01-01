@@ -17,6 +17,7 @@ import { Text } from '@/ui/text'
 
 import { canGrab, grabMessage, indexerWarning, releaseFacts } from './library-model'
 import { releaseDetail } from './music'
+import { useErasesFiles } from './queries'
 
 type Candidate = Release | MusicRelease
 type Props<T extends Candidate> = {
@@ -33,6 +34,7 @@ const facts = (release: Candidate) => ('album' in release ? releaseDetail(releas
 // before starting the download.
 export function ReleaseSearch<T extends Candidate>({ root, search, grab, hasFiles }: Props<T>) {
   const queries = useQueryClient()
+  const erases = useErasesFiles()
   const [filter, setFilter] = useState('')
   const [limit, setLimit] = useState(batch)
   const [choosing, setChoosing] = useState(false)
@@ -64,7 +66,7 @@ export function ReleaseSearch<T extends Candidate>({ root, search, grab, hasFile
     setChoosing(true)
     const done = await confirm({
       title: release.decision.allowed ? 'Download this release?' : 'Download anyway?',
-      message: grabMessage(release, hasFiles),
+      message: grabMessage(release, hasFiles, erases),
       confirmLabel: release.decision.allowed ? 'Download' : 'Download anyway',
       destructive: false,
       action: () => download.mutateAsync(release),

@@ -1,7 +1,7 @@
 import { View } from 'react-native'
 
-import type { SubtitleJob, VideoKind } from '@/api/subtitles'
-import { useSession } from '@/session/session'
+import { deleteSubtitle, type SubtitleJob, type VideoKind } from '@/api/subtitles'
+import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
 import { Callout } from '@/ui/callout'
 import { formatRelative } from '@/ui/format'
@@ -10,8 +10,9 @@ import { QueryView } from '@/ui/query-view'
 import { SkeletonRows } from '@/ui/skeleton'
 import { StatusLabel, statuses } from '@/ui/status'
 
-import { sentence, subtitleLabel } from './library-model'
-import { useSubtitleJobs, useSubtitles } from './queries'
+import { fileName, sentence, subtitleLabel } from './library-model'
+import { useErasesFiles, useSubtitleJobs, useSubtitles } from './queries'
+import { DeleteButton } from './removal'
 
 const jobs: Record<string, string> = { sync: 'Subtitle timing', download: 'Subtitle download', translate: 'Translation', extract: 'Extraction' }
 
@@ -23,7 +24,9 @@ function JobRow({ job }: { job: SubtitleJob }) {
 }
 
 export function SubtitleList({ kind, id }: { kind: VideoKind; id: string }) {
+  const api = useApi()
   const { can } = useSession()
+  const erasable = useErasesFiles() && can('subtitles.write')
   const detail = useSubtitles(kind, id)
   const activity = useSubtitleJobs(kind, id)
   if (!can('subtitles.read')) return null
@@ -36,7 +39,23 @@ export function SubtitleList({ kind, id }: { kind: VideoKind; id: string }) {
         {(data) => (
           <List>
             {data.sidecars.map((sidecar) => (
-              <ListRow key={sidecar.path} title={subtitleLabel(sidecar)} subtitle={[sidecar.format.toUpperCase(), sidecar.source].filter(Boolean).join(' · ')} />
+              <ListRow
+                key={sidecar.path}
+                title={subtitleLabel(sidecar)}
+                subtitle={[sidecar.format.toUpperCase(), sidecar.source].filter(Boolean).join(' · ')}
+                menu={
+                  erasable && (
+                    <DeleteButton
+                      topic="subtitles"
+                      label={`Delete ${subtitleLabel(sidecar)}`}
+                      title={`Permanently delete the ${subtitleLabel(sidecar)} subtitles?`}
+                      message={`${fileName(sidecar.path)} is erased from disk. This cannot be undone.${sidecar.fileId ? ' Later searches skip this download. You can allow it again in the web app.' : ''}`}
+                      confirmLabel="Delete"
+                      action={() => deleteSubtitle(api, kind, id, sidecar.path)}
+                    />
+                  )
+                }
+              />
             ))}
             {data.wanted
               .filter((row) => row.status === 'wanted')

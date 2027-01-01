@@ -15,7 +15,7 @@ const mockFetch = jest.fn(async (url: string) => {
 const mockClient = createClient({ serverURL: 'http://nas:8080', token: 't' }, mockFetch as unknown as typeof fetch)
 let mockReadable = true
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
-jest.mock('@/session/session', () => ({ useApi: () => mockClient, useSession: () => ({ can: () => mockReadable }) }))
+jest.mock('@/session/session', () => ({ useApi: () => mockClient, useSession: () => ({ can: (permission: string) => mockReadable && permission === 'subtitles.read' }) }))
 jest.mock('@/session/live', () => ({ usePollInterval: () => false }))
 jest.mock('expo-router', () => ({ useRouter: () => ({}) }))
 

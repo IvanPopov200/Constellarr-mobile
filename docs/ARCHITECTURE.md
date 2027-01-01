@@ -47,7 +47,7 @@ A screen names itself with `<Stack.Screen options={{ title }} />`. Long lists
 
 **Calm by default.** Orange (`signal`) means live work or something that needs the
 person, and nothing else. A title says its state only while it cannot simply be
-played. Files, subtitles, history and releases of a title are in the Manage sheet
+played. Files, subtitles, history and releases of a title, and removing it, are in the Manage sheet
 (`features/library/manage-screen.tsx`), one row away on every title page, so the
 page itself is for watching and listening.
 
@@ -99,6 +99,22 @@ every 20 s), is dropped and retried, so polling takes over.
 - While `/auth/me` has not answered, `user` is null and `unreachable` says
   whether the last check failed; it is asked again when the app returns to the
   front and each time the event stream opens.
+
+## Deleting
+
+Deleting lives in the Manage sheet: a bin beside each file and subtitle (`DeleteButton` in
+`features/library/removal.tsx`) and "Remove from library" (`RemoveTitle` in `remove-title.tsx`), which leaves files
+alone unless the person turns on "Also delete its files from disk". Every one goes through `confirm()` with the name of
+what is lost, that it cannot be undone, and that a seeding torrent keeps its own copy.
+
+- Servers before v0.1.0-alpha.20 cannot delete one file and move the files of a removed title to a recycle folder.
+  `useErasesFiles` reads the version from `GET /operations/about` each time a sheet opens, and until it is known to be
+  new enough only removal that leaves the files is offered. Reading it needs `monitoring.read`, so an account with
+  `library.write` but without that permission never sees permanent deletion.
+- A removal refetches every root in `staleAfter` for its area, subtitles and requests, whether it worked or not. It
+  then closes the sheet and the pages of that title under it (`useLeaveRemoved` in `ui/navigation`).
+- Songs whose files were deleted leave the queue, the playing one last, so music goes on with what is left. A film or
+  episode cannot be playing on this phone while its sheet is open, since the player covers the app.
 
 ## Music
 
@@ -192,7 +208,7 @@ each cold link and push must land in.
 | `/tv/[id]` | `routes.series(id)` | Library |
 | `/tv/[id]/season/[season]` | `routes.season(seriesId, season)` | Library |
 | `/tv/[id]/episode/[episodeId]` | `routes.episode(seriesId, episodeId)` | Library |
-| `/manage` | `routes.manage(target, { releases })` — the Manage sheet of a film, series, season, episode or album; `releases` opens it searching. A link from outside opens Home instead | Library |
+| `/manage` | `routes.manage(target, { releases })` — the Manage sheet of a film, series, season, episode, artist or album; `releases` opens it searching. A link from outside opens Home instead | Library |
 | `/music` | Music tab | Library |
 | `/music/albums`, `/music/artists`, `/music/favourites` | `routes.albums`, `routes.artists`, `routes.favourites`, in the Music tab only | Library |
 | `/music/artists/[id]` | `routes.artist(id)` | Library |

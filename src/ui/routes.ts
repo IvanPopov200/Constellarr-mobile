@@ -2,9 +2,9 @@ import type { Href } from 'expo-router'
 
 import type { JobLink } from '@/api/downloads'
 
-// What the Manage sheet is about: a title, one season or episode of a series, or an album.
+// What the Manage sheet is about: a title, one season or episode of a series, an artist, or an album.
 export type ManageTarget =
-  | { kind: 'movie' | 'series' | 'album'; id: string }
+  | { kind: 'movie' | 'series' | 'artist' | 'album'; id: string }
   | { kind: 'season'; id: string; season: number; episode?: number }
   | { kind: 'episode'; id: string; episodeId: string }
 

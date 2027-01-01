@@ -55,10 +55,9 @@ const path = (id: string, suffix = '') => `/tv/${encodeURIComponent(id)}${suffix
 
 export const listSeries = async (client: ApiClient, signal?: AbortSignal) => list(await client.get<Series[] | null>('/tv', { signal }))
 
-export const getSeries = async (client: ApiClient, id: string, signal?: AbortSignal) => {
-  const series = await client.get<Series>(path(id), { signal })
-  return { ...series, episodes: list(series.episodes) }
-}
+const withEpisodes = (series: Series) => ({ ...series, episodes: list(series.episodes) })
+
+export const getSeries = async (client: ApiClient, id: string, signal?: AbortSignal) => withEpisodes(await client.get<Series>(path(id), { signal }))
 
 export const searchTvReleases = (client: ApiClient, id: string, target: Target) => withFailures((onHeaders) => client.post<Release[] | null>(path(id, '/search'), target, { onHeaders }))
 
@@ -66,3 +65,9 @@ export const grabTvRelease = (client: ApiClient, id: string, target: Target, rel
   client.post<unknown>(path(id, '/grab'), { ...target, releaseId: release.id, override: !release.decision.allowed })
 
 export const seriesHistory = async (client: ApiClient, id: string, signal?: AbortSignal) => list(await client.get<HistoryEntry[] | null>(path(id, '/history'), { signal }))
+
+export const removeSeries = (client: ApiClient, id: string, deleteFiles: boolean) => client.delete<unknown>(path(id), { query: { deleteFiles } })
+
+// Erases one file with its subtitles and stops monitoring every episode it held; needs erasesFiles.
+export const deleteEpisodeFile = async (client: ApiClient, seriesId: string, { rootId, path: file }: MediaFile) =>
+  withEpisodes(await client.delete<Series>(path(seriesId, '/file'), { query: { rootId, path: file } }))

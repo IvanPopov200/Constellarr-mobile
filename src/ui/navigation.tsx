@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react'
-import type { Stack } from 'expo-router'
+import { useNavigation, useRouter, type Stack } from 'expo-router'
 
 import { colors } from '@/theme/tokens'
 import { TopFade } from '@/ui/screen'
@@ -25,4 +25,17 @@ export const floatingHeader: Options = {
   headerLargeTitle: false,
   headerTitle: '',
   headerBackground: () => <TopFade height="100%" />,
+}
+
+// Closes a sheet together with the pages right under it that showed the title just removed; every page of a title carries its id.
+export function useLeaveRemoved() {
+  const navigation = useNavigation()
+  const router = useRouter()
+  return (id: string) => {
+    const tabs = navigation.getState()?.routes.find((route) => route.name === '(tabs)')?.state
+    const pages = tabs?.routes[tabs.index ?? 0].state?.routes ?? []
+    const gone = pages.length - 1 - pages.findLastIndex(({ params }) => (params as { id?: string } | undefined)?.id !== id)
+    router.back()
+    if (gone > 0) router.dismiss(gone)
+  }
 }

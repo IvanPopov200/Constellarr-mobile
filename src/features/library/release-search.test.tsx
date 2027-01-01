@@ -7,6 +7,8 @@ import type { Release } from '@/api/movies'
 import { ReleaseSearch } from './release-search'
 
 jest.mock('@/ui/pulse', () => ({ Pulse: () => null }))
+jest.mock('@/session/live', () => ({ usePollInterval: () => false }))
+jest.mock('@/session/session', () => ({ useApi: () => ({}), useSession: () => ({ can: () => false }) }))
 
 const pressAlert = (label: string) => {
   const calls = jest.mocked(Alert.alert).mock.calls
