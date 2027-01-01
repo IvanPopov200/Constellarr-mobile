@@ -82,7 +82,7 @@ const copies = (files: MediaFile[]) => {
 
 const releasesFold = (title: string, content: ReactNode): Fold => ({ key: 'releases', icon: symbol.releases, title, note: 'Search your indexers and pick one yourself', content })
 
-const removeFold = (note: string, content: ReactNode): Fold => ({ key: 'remove', icon: symbol.remove, title: 'Remove from library', note, content })
+const removeFold = (size: number, content: ReactNode): Fold => ({ key: 'remove', icon: symbol.remove, title: 'Remove from library', note: size > 0 ? 'The files can stay on disk' : 'Nothing of it is on disk', content })
 
 // stays says what remains in the library and is no longer monitored.
 function DeleteFile({ topic, file, stays, erase }: { topic: 'movies' | 'tv'; file: MediaFile; stays: string; erase: () => Promise<unknown> }) {
@@ -113,6 +113,7 @@ function ManageMovie({ movie }: { movie: Movie }) {
   const history = historyFold(useMovieHistory(movie.id))
   const title = movie.metadata.title || 'Untitled'
   const files = movie.files ?? []
+  const size = diskSize(files)
   const erase = async (file: MediaFile) => queries.setQueryData(['movies', 'detail', movie.id], await deleteMovieFile(api, movie.id, file))
   const best = bestFile(files)
   const state = movieState(movie)
@@ -133,8 +134,8 @@ function ManageMovie({ movie }: { movie: Movie }) {
           ),
         write &&
           removeFold(
-            'Its files can stay on disk',
-            <RemoveTitle topic="movies" id={movie.id} name={title} effect="It leaves your library, stops being monitored, and its unfinished downloads are cancelled." size={diskSize(files)} remove={(deleteFiles) => removeMovie(api, movie.id, deleteFiles)} />,
+            size,
+            <RemoveTitle topic="movies" id={movie.id} name={title} effect="It leaves your library, stops being monitored, and its unfinished downloads are cancelled." size={size} remove={(deleteFiles) => removeMovie(api, movie.id, deleteFiles)} />,
           ),
       ]}
     />
@@ -146,6 +147,7 @@ function ManageSeries({ series }: { series: Series }) {
   const { can } = useSession()
   const history = historyFold(useSeriesHistory(series.id))
   const target = { season: -1, episode: 0 }
+  const size = diskSize((series.episodes ?? []).flatMap((episode) => episode.files ?? []))
   return (
     <Folds
       poster={series.metadata.poster}
@@ -161,13 +163,13 @@ function ManageSeries({ series }: { series: Series }) {
           ),
         can('library.write') &&
           removeFold(
-            'Every season and episode, its files can stay on disk',
+            size,
             <RemoveTitle
               topic="tv"
               id={series.id}
               name={series.metadata.title || 'Untitled'}
               effect="It leaves your library, stops all monitoring, and its unfinished downloads are cancelled."
-              size={diskSize((series.episodes ?? []).flatMap((episode) => episode.files ?? []))}
+              size={size}
               remove={(deleteFiles) => removeSeries(api, series.id, deleteFiles)}
             />,
           ),
@@ -261,7 +263,7 @@ function ManageAlbum({ album }: { album: Album }) {
           ),
         can('library.write') &&
           removeFold(
-            'Its files can stay on disk',
+            album.size,
             <RemoveTitle topic="music" id={album.id} name={album.title} effect="The album leaves your library, is no longer searched, and its unfinished downloads are cancelled." size={album.size} remove={(deleteFiles) => removeAlbum(api, album.id, deleteFiles)} />,
           ),
       ]}
@@ -273,6 +275,7 @@ function ManageArtist({ artist }: { artist: Artist }) {
   const api = useApi()
   const { can } = useSession()
   const albums = artist.albums ?? []
+  const size = albums.reduce((total, album) => total + album.size, 0)
   return (
     <Folds
       poster={null}
@@ -282,13 +285,13 @@ function ManageArtist({ artist }: { artist: Artist }) {
       folds={[
         can('library.write') &&
           removeFold(
-            'The artist and every album, their files can stay on disk',
+            size,
             <RemoveTitle
               topic="music"
               id={artist.id}
               name={artist.name}
               effect={`The artist and ${albumCount(albums)} leave your library, are no longer searched, and their unfinished downloads are cancelled.`}
-              size={albums.reduce((total, album) => total + album.size, 0)}
+              size={size}
               remove={(deleteFiles) => removeArtist(api, artist.id, deleteFiles)}
             />,
           ),

@@ -41,8 +41,8 @@ export function RemoveTitle({ topic, id, name, effect, size, remove }: Removal) 
   }
   const ask = async () => {
     const done = await confirm({
-      title: deleteFiles ? `Remove ${name} and delete its files?` : `Remove ${name}?`,
-      message: deleteFiles ? `${effect} Its files (${formatBytes(size)}) are permanently deleted from disk. This cannot be undone.${queued.length > 0 ? ' Its songs leave the queue.' : ''} ${torrentCopyNote}` : `${effect}${kept}`,
+      title: deleteFiles ? `Remove ${name} and delete the files?` : `Remove ${name}?`,
+      message: deleteFiles ? `${effect} The files (${formatBytes(size)}) are permanently deleted from disk. This cannot be undone.${queued.length > 0 ? ' The songs leave the queue.' : ''} ${torrentCopyNote}` : `${effect}${kept}`,
       confirmLabel: deleteFiles ? 'Remove and delete' : 'Remove',
       action: () => removal.mutateAsync(deleteFiles),
     })
@@ -61,9 +61,9 @@ export function RemoveTitle({ topic, id, name, effect, size, remove }: Removal) 
         {erases && size > 0 && (
           <ListRow
             wrap
-            title="Also delete its files from disk"
+            title="Also delete the files from disk"
             subtitle={chosen ? `${formatBytes(size)} is permanently deleted. This cannot be undone. ${torrentCopyNote}` : 'Files on disk are left alone.'}
-            trailing={<Switch accessibilityLabel="Also delete its files from disk" value={chosen} disabled={removal.isPending} trackColor={{ false: colors.secondary, true: colors.destructive }} thumbColor={colors.foreground} onValueChange={setChosen} />}
+            trailing={<Switch accessibilityLabel="Also delete the files from disk" value={chosen} disabled={removal.isPending} trackColor={{ false: colors.borderStrong, true: colors.destructive }} thumbColor={colors.foreground} onValueChange={setChosen} />}
           />
         )}
         <ListRow title={deleteFiles ? 'Remove and delete…' : 'Remove…'} tone="destructive" disabled={removal.isPending} onPress={() => void ask()} trailing={removal.isPending ? <ActivityIndicator size="small" color={colors.foreground} /> : undefined} />

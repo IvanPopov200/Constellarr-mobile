@@ -104,7 +104,7 @@ every 20 s), is dropped and retried, so polling takes over.
 
 Deleting lives in the Manage sheet: a bin beside each file and subtitle (`DeleteButton` in
 `features/library/removal.tsx`) and "Remove from library" (`RemoveTitle` in `remove-title.tsx`), which leaves files
-alone unless the person turns on "Also delete its files from disk". Every one goes through `confirm()` with the name of
+alone unless the person turns on "Also delete the files from disk". Every one goes through `confirm()` with the name of
 what is lost, that it cannot be undone, and that a seeding torrent keeps its own copy.
 
 - Servers before v0.1.0-alpha.20 cannot delete one file and move the files of a removed title to a recycle folder.
