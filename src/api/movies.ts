@@ -124,3 +124,9 @@ export const searchMovieReleases = (client: ApiClient, id: string) => withFailur
 export const grabMovieRelease = (client: ApiClient, id: string, release: Release) => client.post<unknown>(path(id, '/grab'), { releaseId: release.id, override: !release.decision.allowed })
 
 export const movieHistory = async (client: ApiClient, id: string, signal?: AbortSignal) => list(await client.get<HistoryEntry[] | null>(path(id, '/history'), { signal }))
+
+// Without deleteFiles the files stay on disk. Servers before v0.1.0-alpha.20 recycle them instead of erasing them (erasesFiles).
+export const removeMovie = (client: ApiClient, id: string, deleteFiles: boolean) => client.delete<unknown>(path(id), { query: { deleteFiles } })
+
+// Erases one file with its subtitles and stops monitoring the movie, which the server answers with; needs erasesFiles.
+export const deleteMovieFile = (client: ApiClient, id: string, { rootId, path: file }: MediaFile) => client.delete<Movie>(path(id, '/file'), { query: { rootId, path: file } })

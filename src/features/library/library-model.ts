@@ -1,5 +1,5 @@
 import type { Transfer } from '@/api/events'
-import type { IndexerFailure, Movie, Release } from '@/api/movies'
+import type { IndexerFailure, MediaFile, Movie, Release } from '@/api/movies'
 import type { MusicRelease } from '@/api/music'
 import type { Stream } from '@/api/subtitles'
 import type { Episode, Series } from '@/api/tv'
@@ -145,6 +145,9 @@ export function seasons(episodes: Episode[]) {
 
 export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
+// What files take on disk, counting one that several episodes share once.
+export const diskSize = (files: MediaFile[]) => [...new Map(files.map((file) => [`${file.rootId}:${file.path}`, file.size])).values()].reduce((total, size) => total + size, 0)
+
 export const fileName = (path: string) => path.split(/[\\/]/).at(-1) || path
 
 // Indexers that failed or were skipped, so a short or empty result is not taken for everything there is.
@@ -161,12 +164,13 @@ export function releaseFacts(release: Release) {
 export const canGrab = (release: Release | MusicRelease) =>
   release.decision.allowed || ('album' in release ? release.decision.overridable : release.overridable !== false)
 
-export function grabMessage(release: Release | MusicRelease, hasFiles = false) {
+// erases: what an import replaces is deleted for good.
+export function grabMessage(release: Release | MusicRelease, hasFiles = false, erases = false) {
   const via = release.protocol === 'torrent' ? 'the torrent client' : 'Usenet'
   const reasons = (release.decision.reasons ?? []).join(', ') || 'no reason given'
   const episodes = 'episodeIds' in release && release.episodeIds && release.episodeIds.length > 1 ? ` This covers ${release.episodeIds.length} episodes.` : ''
   const override = release.decision.allowed ? '' : ` It does not meet the quality profile (${reasons}).`
-  return `${release.title} (${formatBytes(release.size)}) will download through ${via}.${episodes}${override}${hasFiles || release.decision.upgrade || episodes ? ' Importing it may replace existing files.' : ''}`
+  return `${release.title} (${formatBytes(release.size)}) will download through ${via}.${episodes}${override}${hasFiles || release.decision.upgrade || episodes ? ` Importing it may replace existing files${erases ? ', which are then permanently deleted' : ''}.` : ''}`
 }
 
 export const subtitleLabel = ({ language, forced, hi }: { language: string; forced: boolean; hi: boolean }) => [language.toUpperCase() || 'Unknown', forced && 'Forced', hi && 'HI'].filter(Boolean).join(' · ')

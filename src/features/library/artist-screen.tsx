@@ -8,8 +8,9 @@ import { AlbumTile } from '@/features/library/album-tile'
 import { albumCount, albumGroups, albumSongs, artistStatus, monitoringSentence } from '@/features/library/music'
 import { PlayControls, useAlbumDetail, useMusicActions } from '@/features/library/music-play'
 import { libraryPoll } from '@/features/library/queries'
+import { ManageAction } from '@/features/library/title-parts'
 import { usePollInterval } from '@/session/live'
-import { useApi } from '@/session/session'
+import { useApi, useSession } from '@/session/session'
 import { space } from '@/theme/tokens'
 import { Avatar } from '@/ui/avatar'
 import { EmptyState } from '@/ui/empty-state'
@@ -83,10 +84,11 @@ function ArtistView({ artist }: { artist: Artist }) {
 export function ArtistScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const client = useApi()
+  const write = useSession().can('library.write')
   const query = useQuery({ queryKey: ['music', 'artist', id], queryFn: ({ signal }) => loadArtist(client, id, signal), refetchInterval: usePollInterval(libraryPoll) })
   return (
     <Screen onRefresh={query.refetch}>
-      <Stack.Screen options={{ title: query.data?.name ?? '', headerLargeTitle: false }} />
+      <Stack.Screen options={{ title: query.data?.name ?? '', headerLargeTitle: false, headerRight: query.data && write ? () => <ManageAction target={{ kind: 'artist', id }} title={query.data.name} /> : undefined }} />
       <QueryView query={query} loading={<SkeletonPosters square count={6} label="Loading artist" />}>
         {(artist) => <ArtistView artist={artist} />}
       </QueryView>

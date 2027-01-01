@@ -5,7 +5,8 @@ import { list } from '@/api/movies'
 
 export type VideoKind = 'movie' | 'episode'
 
-export type Sidecar = { path: string; language: string; format: string; forced: boolean; hi: boolean; source: string; size: number; updatedAt: string }
+// fileId names the provider file a download came from.
+export type Sidecar = { path: string; language: string; format: string; forced: boolean; hi: boolean; source: string; size: number; updatedAt: string; fileId?: string }
 
 // status is wanted, satisfied, cutoff, or ignored.
 export type Wanted = { language: string; forced: boolean; hi: boolean; status: string; attempts: number; lastAttemptAt: string | null; nextAttemptAt: string | null; error: string }
@@ -43,6 +44,9 @@ export async function subtitleDetail(client: ApiClient, kind: VideoKind, id: str
   const detail = await client.get<SubtitleDetail>(path(kind, id), { signal })
   return { ...detail, sidecars: list(detail.sidecars), wanted: list(detail.wanted), outputs: list(detail.outputs), history: list(detail.history) }
 }
+
+// Needs subtitles.write; servers before v0.1.0-alpha.20 recycle the file instead of erasing it (erasesFiles).
+export const deleteSubtitle = (client: ApiClient, kind: VideoKind, id: string, file: string) => client.delete<unknown>(path(kind, id, '/file'), { query: { path: file } })
 
 export const videoStreams = async (client: ApiClient, kind: VideoKind, id: string, signal?: AbortSignal) => list(await client.get<Stream[] | null>(path(kind, id, '/streams'), { signal }))
 

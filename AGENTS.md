@@ -12,10 +12,13 @@ app, even for administrators. This includes all Constellarr Cloud settings
 and individual personalization choices. Companions can show recommendations
 already enabled in the main app.
 
-Manual release selection and download controls are the exceptions. People with
-permission can search for releases and confirm a specific download, pause or
-manage transfers (including per-torrent seeding limits), and adjust the global
-download speed cap and weekly schedule without changing other server settings.
+Manual release selection, download controls and deleting media are the
+exceptions. People with permission can search for releases and confirm a specific
+download, pause or manage transfers (including per-torrent seeding limits), and
+adjust the global download speed cap and weekly schedule without changing other
+server settings. They can also delete a movie, episode or subtitle file, and remove
+a movie, series, artist or album with or without its files. Deletion is permanent,
+so each one is confirmed with what is lost named.
 
 The app has its own video player. People keep MKV, HEVC, AV1, DTS, TrueHD, PGS,
 and ASS in a self-hosted library, and the platform players cannot open most of

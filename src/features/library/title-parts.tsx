@@ -135,7 +135,8 @@ export function Section({ title, children }: { title: string; children: ReactNod
 }
 
 // Each copy on disk, with the audio and subtitle streams of the copy the server probes when the account can read them.
-export function FileList({ kind, id, files }: { kind: VideoKind; id: string; files: MediaFile[] }) {
+// action is a control beside each copy, such as deleting it.
+export function FileList({ kind, id, files, action }: { kind: VideoKind; id: string; files: MediaFile[]; action?: (file: MediaFile) => ReactNode }) {
   const video = useSubtitles(kind, id).data?.video
   const probe = useStreams(kind, id, video && `${video.rootId}:${video.path}`)
   const streams = useSession().can('subtitles.read') ? (probe.data ?? []) : []
@@ -151,6 +152,7 @@ export function FileList({ kind, id, files }: { kind: VideoKind; id: string; fil
           wrap
           title={fileName(file.path)}
           subtitle={[file.quality || 'Unknown quality', formatBytes(file.size), `added ${formatDate(file.importedAt)}`, file.missing && 'not found on disk'].filter(Boolean).join(' · ')}
+          menu={action?.(file)}
         />
       ))}
       {audio ? <ListRow wrap title={`Audio${of}`} subtitle={audio} /> : null}

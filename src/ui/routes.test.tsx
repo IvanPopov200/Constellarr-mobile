@@ -7,6 +7,7 @@ import * as nativeIntent from '@/app/+native-intent'
 import { parseLink } from '@/session/setup'
 import * as tabs from '@/app/(tabs)/_layout'
 import * as tabStack from '@/app/(tabs)/(home,explore,library,music,activity)/_layout'
+import { useLeaveRemoved } from '@/ui/navigation'
 import { jobReleasesHref, routes } from '@/ui/routes'
 
 // The layouts hold the music bar, which needs the music engine; routing does not.
@@ -24,12 +25,17 @@ Object.assign(context, {
   '(tabs)/(home,explore,library,music,activity)/_layout': tabStack,
   '+native-intent': nativeIntent,
   'now-playing/_layout': () => <Stack />,
+  manage: function Manage() {
+    leave = useLeaveRemoved()
+    return null
+  },
   connect: function Connect() {
     linked = parseLink(useLocalSearchParams())
     return null
   },
 })
 let linked: ReturnType<typeof parseLink> = null
+let leave: (id: string) => void
 
 // A URL handed to the app as native linking routes it: through +native-intent, then reduced to a path.
 const opened = (url: string) => `/${extractExpoPathFromURL([], nativeIntent.redirectSystemPath({ path: url, initial: true }))}`
@@ -138,6 +144,25 @@ describe('jobReleasesHref', () => {
     const state = await at('/downloads')
     await act(() => router.push(jobReleasesHref({ mediaType: 'tv', libraryId: 's1', episodes: [{ season: 2, episode: 4 }] })))
     await act(() => router.back())
+    expect(state()).toEqual({ tab: '(activity)', stack: ['activity/index', 'downloads/index'] })
+  })
+})
+
+describe('removing a title from its sheet', () => {
+  it('closes every page of it in that tab, and nothing under them', async () => {
+    const state = await at('/library')
+    await testRouter.push('/movies/7')
+    await testRouter.push('/tv/s1')
+    await testRouter.push('/tv/s1/season/1')
+    await act(() => router.push(routes.manage({ kind: 'series', id: 's1' })))
+    await act(() => leave('s1'))
+    expect(state()).toEqual({ tab: '(library)', stack: ['library/index', 'movies/[id]'] })
+  })
+
+  it('stays on a page that is about something else', async () => {
+    const state = await at('/downloads')
+    await act(() => router.push(routes.manage({ kind: 'movie', id: '7' })))
+    await act(() => leave('7'))
     expect(state()).toEqual({ tab: '(activity)', stack: ['activity/index', 'downloads/index'] })
   })
 })

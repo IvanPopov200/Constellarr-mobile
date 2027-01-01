@@ -1,5 +1,5 @@
 import { createClient } from '@/api/client'
-import { firingAlerts } from '@/api/operations'
+import { erasesFiles, firingAlerts } from '@/api/operations'
 
 function server(status: number, answer: unknown) {
   const urls: string[] = []
@@ -20,4 +20,22 @@ it('keeps only enabled alerts that are firing', async () => {
 it('treats a missing alert list as none', async () => {
   const { client } = server(200, { alerts: null })
   expect(await firingAlerts(client)).toEqual([])
+})
+
+it.each([
+  ['v0.1.0-alpha.20', true],
+  ['v0.1.0-alpha.121', true],
+  ['0.1.0', true],
+  ['v0.1.0-beta.1', true],
+  ['v0.2.0-alpha.1', true],
+  ['v1.0.0', true],
+  ['v0.1.0-alpha.19', false],
+  ['v0.1.0-alpha.9', false],
+  // Built from source between the two releases, so it may not have the change.
+  ['v0.1.0-alpha.19-3-g6d5ed015', false],
+  ['v0.0.9', false],
+  ['dev', false],
+  ['', false],
+])('knows whether %j erases files', (version, erases) => {
+  expect(erasesFiles(version)).toBe(erases)
 })

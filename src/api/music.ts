@@ -128,6 +128,10 @@ export const searchAlbum = (client: ApiClient, id: string, signal?: AbortSignal)
 // The server searches again and refuses a release that no longer appears; override takes one the profile rejected.
 export const grabRelease = (client: ApiClient, albumId: string, releaseId: string, override = false) => client.post<{ id: string }>(albumPath(albumId, '/grab'), { releaseId, override })
 
+export const removeArtist = (client: ApiClient, id: string, deleteFiles: boolean) => client.delete<unknown>(artistPath(id), { query: { deleteFiles } })
+
+export const removeAlbum = (client: ApiClient, id: string, deleteFiles: boolean) => client.delete<unknown>(albumPath(id), { query: { deleteFiles } })
+
 // The imported cover, else the Cover Art Archive image; an album without either has no artwork to ask for.
 export const coverPath = (album: Pick<Album, 'id' | 'musicBrainzId' | 'coverPath'>) => (album.musicBrainzId || album.coverPath ? `/api/v1${albumPath(album.id, '/cover')}` : null)
 

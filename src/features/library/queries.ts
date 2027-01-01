@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 
 import type { ServerEvent } from '@/api/events'
 import { getMovie, listMovies, movieHistory, type Movie } from '@/api/movies'
+import { erasesFiles, serverVersion } from '@/api/operations'
 import { subtitleDetail, subtitleJobs, videoStreams, type VideoKind } from '@/api/subtitles'
 import { getSeries, listSeries, seriesHistory } from '@/api/tv'
 import { useLive, usePollInterval, useServerEvents } from '@/session/live'
@@ -66,6 +67,15 @@ export function useSubtitleJobs(kind: VideoKind, id: string) {
     enabled: useSession().can('subtitles.read'),
     refetchInterval: usePollInterval(10_000),
   })
+}
+
+// Whether the server erases files for good (erasesFiles). Only monitoring.read may ask for its version, so without it the answer
+// is no and only what every server does is offered. Asked again with each sheet, as the server may have been updated.
+export function useErasesFiles() {
+  const api = useApi()
+  const allowed = useSession().can('monitoring.read')
+  const { data } = useQuery({ queryKey: ['auth', 'version'], queryFn: ({ signal }) => serverVersion(api, signal), enabled: allowed, staleTime: 0 })
+  return allowed && data !== undefined && erasesFiles(data)
 }
 
 const noPercents: Record<string, number> = {}
